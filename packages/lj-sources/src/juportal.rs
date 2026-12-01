@@ -16,7 +16,8 @@ use crate::error::{Result, SourceError};
 
 pub const BASE_URL: &str = "https://juportal.be";
 pub const USER_AGENT: &str = "LibreJusticeBot/0.1 (+https://librejustice.fr)";
-pub const PACE: Duration = Duration::from_secs(2);
+/// The least time between two requests, unless a client is given another.
+pub const PACE: Duration = Duration::from_secs(1);
 /// The most items a feed carries; a range that reaches it is read again in halves.
 pub const FEED_LIMIT: usize = 1_000;
 pub const ECLI_CONFIG_URL: &str = "https://webgate.ec.europa.eu/ecli/assets/env-json-config.json";
@@ -25,9 +26,10 @@ pub const ECLI_SEARCH_URL: &str = "https://api.tech.ec.europa.eu/ecli/search";
 pub const ECLI_PAGE: usize = 100;
 
 /// The pauses before a request is sent again after a transport error, a dropped connection or a
-/// gateway timeout; a refusal is not sent again.
+/// gateway timeout; a refusal is not sent again. The portal drops a request it has not answered in
+/// about 60 s, and 9 in 10 of those answer when sent again through a new connection.
 const RETRY_PAUSES: [Duration; 3] = [
-    Duration::from_secs(30),
+    Duration::from_secs(5),
     Duration::from_secs(60),
     Duration::from_secs(120),
 ];
@@ -58,23 +60,38 @@ impl Answer {
     }
 }
 
-/// One request at a time to a host, at least [`PACE`] apart, and twice as long as the last answer
+/// One request at a time to a host, at least `floor` apart, and twice as long as the last answer
 /// took when the host answers slowly.
-struct Pacer(Mutex<Option<(Instant, Duration)>>);
+struct Pacer {
+    floor: Duration,
+    last: Mutex<Option<(Instant, Duration)>>,
+    /// The answers read since [`Pacer::mean`] was last asked, and the time they took.
+    answered: std::sync::Mutex<(u32, Duration)>,
+}
 
 impl Pacer {
-    fn new() -> Self {
-        Self(Mutex::new(None))
+    fn new(floor: Duration) -> Self {
+        Self {
+            floor,
+            last: Mutex::new(None),
+            answered: std::sync::Mutex::new((0, Duration::ZERO)),
+        }
+    }
+
+    /// The mean time an answer took since the last call, `None` when none was read.
+    fn mean(&self) -> Option<Duration> {
+        let (count, took) = std::mem::take(&mut *self.answered.lock().expect("an unpoisoned lock"));
+        (count > 0).then(|| took / count)
     }
 
     /// Sends `request` and reads its answer whole, again after each of [`RETRY_PAUSES`] when the
     /// connection fails. A 401, 403, 429 or 503 is a refusal and stops the caller.
     async fn send(&self, host: &str, request: reqwest::RequestBuilder) -> Result<Answer> {
-        let mut last = self.0.lock().await;
+        let mut last = self.last.lock().await;
         let mut pauses = RETRY_PAUSES.iter();
         loop {
             if let Some((at, took)) = *last {
-                tokio::time::sleep(PACE.max(took * 2).saturating_sub(at.elapsed())).await;
+                tokio::time::sleep(self.floor.max(took * 2).saturating_sub(at.elapsed())).await;
             }
             let started = Instant::now();
             let read = Self::read(
@@ -83,7 +100,19 @@ impl Pacer {
                     .expect("a request with no streamed body"),
             )
             .await;
-            *last = Some((Instant::now(), started.elapsed()));
+            let took = started.elapsed();
+            // A failure waits its retry pause rather than twice the time it took to fail.
+            let paced = if read.is_ok() {
+                took
+            } else {
+                last.map_or(Duration::ZERO, |(_, t)| t)
+            };
+            *last = Some((Instant::now(), paced));
+            if read.is_ok() {
+                let mut answered = self.answered.lock().expect("an unpoisoned lock");
+                answered.0 += 1;
+                answered.1 += took;
+            }
             match read {
                 Ok(answer) if matches!(answer.status, 401 | 403 | 429 | 503) => {
                     return Err(SourceError::Invalid(format!(
@@ -221,10 +250,11 @@ pub struct JuportalClient {
 }
 
 impl JuportalClient {
-    pub fn new(proxy: &str) -> Result<Self> {
+    /// A client sending a request `pace` after the previous answer at least.
+    pub fn new(proxy: &str, pace: Duration) -> Result<Self> {
         Ok(Self {
             http: http(proxy, "juportal.be")?.build()?,
-            pacer: Pacer::new(),
+            pacer: Pacer::new(pace),
         })
     }
 
@@ -243,6 +273,11 @@ impl JuportalClient {
             .ok("juportal.be")?;
         lj_parse::juportal_feed(&xml)
             .map_err(|e| SourceError::Invalid(format!("{e} ({from} to {to})")))
+    }
+
+    /// The mean time the portal took to answer since the last call, `None` when it answered none.
+    pub fn answer_time(&self) -> Option<Duration> {
+        self.pacer.mean()
     }
 
     /// The page of a decision in `language`, `FR` or `NL`, `None` when the portal knows no such ECLI.
@@ -330,7 +365,7 @@ impl EcliClient {
         // Asked for gzip, the search engine ends its answer by closing the connection without a TLS
         // close_notify, which rustls reads as a truncation; uncompressed, it answers chunked.
         let http = http(proxy, "the ECLI search engine")?.no_gzip().build()?;
-        let pacer = Pacer::new();
+        let pacer = Pacer::new(PACE);
         let config: Value = pacer
             .send("webgate.ec.europa.eu", http.get(ECLI_CONFIG_URL))
             .await?

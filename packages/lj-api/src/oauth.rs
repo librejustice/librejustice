@@ -61,6 +61,7 @@ pub struct RegisterResponse {
     pub client_id: String,
     pub client_id_issued_at: i64,
     pub redirect_uris: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub client_name: Option<String>,
     pub grant_types: Vec<String>,
     pub response_types: Vec<String>,
@@ -348,6 +349,7 @@ async fn register(
 /// RFC 6749 — Redirige vers la page d'approbation frontend après validations.
 async fn authorize(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<AuthorizeQuery>,
 ) -> Result<Response> {
     // Paramètres requis manquants → 422, avant tout 400 métier. Ordre :
@@ -383,8 +385,7 @@ async fn authorize(
         qs.push('&');
         qs.push_str(&form_urlencode(&[("state", st)]));
     }
-    let web_base = state.settings.web_base_url.trim_end_matches('/');
-    Ok(Redirect::to(&format!("{web_base}/authorize-mcp?{qs}")).into_response())
+    crate::hosts::to_web(&state, &headers, &format!("/authorize-mcp?{qs}")).await
 }
 
 /// Consent: HTML form → 303 to the MCP client, code issued (5 min) or refusal.

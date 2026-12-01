@@ -49,6 +49,8 @@ pub struct Referential {
     /// database orders under `en_US.utf8`, which ignores the dot and puts `CAA`
     /// before `CA.AGEN`, so a binary search over its order misses.
     seats: Vec<String>,
+    /// Decisions under each seat path, from the same snapshot.
+    seat_sizes: HashMap<String, i64>,
     /// Court label under every slug that designates its unit: code, source
     /// location, folded label. The three key spaces do not overlap, so the map
     /// stays flat. Only reader: [`crate::chronology`].
@@ -131,6 +133,7 @@ impl Referential {
                 })
                 .collect(),
             seats,
+            seat_sizes: HashMap::new(),
         }
     }
 
@@ -163,6 +166,11 @@ impl Referential {
 
     pub fn seat_nodes(&self) -> &[String] {
         &self.seats
+    }
+
+    /// Decisions under a seat path last night, none for a path it did not count.
+    pub fn seat_size(&self, path: &str) -> i64 {
+        self.seat_sizes.get(path).copied().unwrap_or(0)
     }
 
     /// Entrée `facet_value` d'un uid complet (`solution:REJET`).
@@ -204,6 +212,11 @@ impl Referential {
         self.values
             .get(&format!("jurisdiction_type:{code}"))
             .map(|e| e.label.as_str())
+    }
+
+    pub fn with_seat_sizes(mut self, counts: Vec<(String, i64)>) -> Self {
+        self.seat_sizes = counts.into_iter().collect();
+        self
     }
 
     pub fn with_case_names(mut self, keys: Vec<String>) -> Self {
@@ -545,15 +558,20 @@ async fn load(state: &AppState) -> Result<Arc<Referential>> {
     let repo = DecisionRepository::new(&conn);
     let values = repo.load_facet_values().await.map_err(ApiError::Store)?;
     let jurisdictions = repo.load_jurisdictions().await.map_err(ApiError::Store)?;
-    let seats = repo.load_seat_paths().await.map_err(ApiError::Store)?;
+    let seats = repo.load_seat_counts().await.map_err(ApiError::Store)?;
     let case_names = repo.case_name_key_set().await.map_err(ApiError::Store)?;
     let named = repo.named_decisions().await.map_err(ApiError::Store)?;
     let court_names = repo.load_court_names().await.map_err(ApiError::Store)?;
     Ok(Arc::new(
-        Referential::new(values, jurisdictions, seats)
-            .with_case_names(case_names)
-            .with_named_decisions(named)
-            .with_court_names(court_names)?,
+        Referential::new(
+            values,
+            jurisdictions,
+            seats.iter().map(|(path, _)| path.clone()).collect(),
+        )
+        .with_seat_sizes(seats)
+        .with_case_names(case_names)
+        .with_named_decisions(named)
+        .with_court_names(court_names)?,
     ))
 }
 

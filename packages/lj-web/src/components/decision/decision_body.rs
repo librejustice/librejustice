@@ -76,6 +76,7 @@ pub fn DecisionBody(
     crate::components::decision::selection::watch_selection(article_ref, selection_state);
 
     let lang = detail.lang.clone();
+    let dir = crate::components::ui::text_direction(lang.as_deref());
     let sections = StoredValue::new(sections);
     let body = move || {
         let mut hits = hits.get().into_iter();
@@ -122,7 +123,7 @@ pub fn DecisionBody(
     };
 
     view! {
-        <article node_ref=article_ref lang=lang class="prose-decision">
+        <article node_ref=article_ref lang=lang dir=dir class="prose-decision">
             {body}
         </article>
         <Show when=move || selection_state.get().is_some()>

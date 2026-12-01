@@ -12,6 +12,7 @@ pub mod annexes;
 pub mod case_names;
 pub mod chamber;
 pub mod citation;
+pub mod cite;
 pub mod dates;
 pub mod decision;
 pub mod docket_key;

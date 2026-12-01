@@ -78,7 +78,10 @@ fn jurisdiction_of(name: &str) -> String {
     format!("Juridiction : {name}")
 }
 
-fn site_description(code: &str) -> String {
+fn site_description(code: Option<&str>) -> String {
+    let Some(code) = code else {
+        return "Moteur de recherche juridique libre et gratuit : jurisprudence, textes et journaux officiels, mis à jour quotidiennement.".to_string();
+    };
     match (code, super::law_adjective(code)) {
         ("fr", _) => "Moteur de recherche libre sur le droit français : jurisprudence (Conseil d'État, Cour de cassation, cours d'appel, tribunaux) et textes (codes, lois, traités), mis à jour quotidiennement.".to_string(),
         (_, Some(adjective)) => format!("Moteur de recherche libre sur le droit {adjective} : jurisprudence et textes, mis à jour quotidiennement."),

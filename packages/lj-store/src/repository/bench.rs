@@ -72,6 +72,8 @@ pub struct EmbedScope {
     pub by_jurisdiction: bool,
     /// Only the decisions whose passages read more than one text.
     pub multilingual: bool,
+    /// With `summarised`, a summary of any generation passes.
+    pub any_generation: bool,
 }
 
 /// A text of a decision, the provenance that wrote it and the summary it carries.
@@ -700,14 +702,15 @@ impl DecisionRepository<'_> {
     /// visited at `embed_version`, a passage lacking its embedding, or passages
     /// embedded at `embed_version` without the summary their text now carries.
     /// With `stock`, also every decision visited below `embed_version` and every
-    /// passage embedded behind another summary than its text's. `scope` orders
-    /// them; [`Self::embed_scope`] narrows them.
+    /// passage embedded behind another summary than its text's, among those whose seat
+    /// paths hold `seat` when given. `scope` orders them; [`Self::embed_scope`] narrows them.
     pub async fn embed_queue(
         &self,
         embed_version: i16,
         stock: bool,
         shard: (i64, i64),
         scope: EmbedScope,
+        seat: Option<&str>,
     ) -> Result<Vec<i64>> {
         let mut sql = format!(
             "SELECT d.id FROM decisions d
@@ -743,6 +746,7 @@ impl DecisionRepository<'_> {
         }
         let sql = format!(
             "SELECT d.id FROM ({sql}) q(id) JOIN decisions d ON d.id = q.id
+             WHERE d.deleted_at IS NULL AND ($6::text IS NULL OR d.seat_paths @> ARRAY[$6::text])
              ORDER BY CASE WHEN $4::bool THEN CASE WHEN d.jurisdiction_type = 'CEDH' THEN 1
                                              WHEN d.jurisdiction_type = ANY($5::text[]) THEN 2 ELSE 0 END END,
                       CASE WHEN $4 THEN d.date_lecture END DESC NULLS LAST,
@@ -763,6 +767,7 @@ impl DecisionRepository<'_> {
                     &shard.1,
                     &scope.by_jurisdiction,
                     &rest,
+                    &seat,
                 ],
             )
             .await?;
@@ -784,7 +789,8 @@ impl DecisionRepository<'_> {
                AND NOT EXISTS (
                  SELECT 1 FROM decision_text t WHERE t.decision_id = d.id AND {embedded}
                    AND (t.summary IS NULL
-                        OR NOT (coalesce(t.summary_prompt_version, 0::int2)
+                        OR NOT ($7::bool
+                                OR coalesce(t.summary_prompt_version, 0::int2)
                                     >= CASE WHEN t.lang = 'fr' THEN $4::int2 ELSE $5::int2 END
                                 OR coalesce(t.summary_engine, 0::int2) = ANY($6::int2[]))))))
              ORDER BY k.n",
@@ -806,6 +812,7 @@ impl DecisionRepository<'_> {
                     &lj_summary::FRENCH_SUMMARY_GENERATION,
                     &lj_summary::SUMMARY_PROMPT_VERSION,
                     &collages,
+                    &scope.any_generation,
                 ],
             )
             .await?;

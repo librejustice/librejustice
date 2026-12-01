@@ -9,4 +9,6 @@ rust-version.workspace = true
 bytes = { workspace = true }
 futures = { workspace = true }
 object_store = { workspace = true }
+percent-encoding = { workspace = true }
+zstd = { workspace = true }
 lj-workspace-hack = { version = "0.1", path = "../lj-workspace-hack" }

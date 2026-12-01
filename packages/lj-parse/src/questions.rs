@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use regex::Regex;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Chamber {
     Assemblee,
     Senat,
@@ -75,7 +75,7 @@ fn plain(html: &str) -> String {
     lj_core::normalizer::normalize_chars(&html_escape::decode_html_entities(&text))
 }
 
-fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
+pub(crate) fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
     path.iter()
         .try_fold(v, |v, k| v.get(k))?
         .as_str()
@@ -84,7 +84,7 @@ fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
 }
 
 /// A repeated node of the referential: an object when it is one, an array when several.
-fn one_or_many(v: Option<&Value>) -> Vec<&Value> {
+pub(crate) fn one_or_many(v: Option<&Value>) -> Vec<&Value> {
     match v {
         Some(Value::Array(a)) => a.iter().collect(),
         Some(Value::Null) | None => Vec::new(),
@@ -93,7 +93,7 @@ fn one_or_many(v: Option<&Value>) -> Vec<&Value> {
 }
 
 /// `yyyy-mm-dd`, else `dd/mm/yyyy` as the 15th legislature writes it, a time after either ignored.
-fn day(s: &str) -> Option<Date> {
+pub(crate) fn day(s: &str) -> Option<Date> {
     let s = s.get(..10)?;
     s.parse().ok().or_else(|| {
         let (d, rest) = s.split_once('/')?;
@@ -289,6 +289,18 @@ pub fn an_legislature(on: Date) -> Option<u16> {
         (15, (2017, 6, 21)),
         (14, (2012, 6, 20)),
         (13, (2007, 6, 20)),
+        (12, (2002, 6, 19)),
+        (11, (1997, 6, 12)),
+        (10, (1993, 4, 2)),
+        (9, (1988, 6, 23)),
+        (8, (1986, 4, 2)),
+        (7, (1981, 7, 2)),
+        (6, (1978, 4, 3)),
+        (5, (1973, 4, 2)),
+        (4, (1968, 7, 11)),
+        (3, (1967, 4, 3)),
+        (2, (1962, 12, 6)),
+        (1, (1958, 12, 9)),
     ]
     .into_iter()
     .find(|&(_, (y, m, d))| on >= jiff::civil::date(y, m, d))

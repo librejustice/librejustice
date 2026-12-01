@@ -145,6 +145,16 @@ impl RaaClient {
     }
 }
 
+/// The lowest address `host` resolves to: the prefectures' hosts sit behind a few shared
+/// fronts, and the hosts resolving alike share one.
+pub async fn front(host: &str) -> Option<std::net::IpAddr> {
+    tokio::net::lookup_host((host, 443))
+        .await
+        .ok()?
+        .map(|a| a.ip())
+        .min()
+}
+
 /// The département where the publisher sits: its own for a prefecture, the
 /// regional capital's for a regional prefecture.
 pub fn seat_department(administration: &str) -> Option<&'static str> {

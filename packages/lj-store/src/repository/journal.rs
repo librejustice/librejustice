@@ -829,6 +829,7 @@ pub struct JoActRow {
     pub journal_code: String,
     pub journal_label: Option<String>,
     pub title: String,
+    pub nature: Option<String>,
     pub date_publi: Option<NaiveDate>,
     pub nor: Option<String>,
     pub issuer: Option<String>,
@@ -837,82 +838,98 @@ pub struct JoActRow {
     pub excerpt: Option<String>,
 }
 
-/// The publications a journal search reads: `$1` the text uids left out with those
-/// DILA marks protected, `$journals` the journal codes read, every journal without it,
-/// `$text` every word of the query in the title, what was printed around the articles,
-/// or the body.
-fn jo_predicate(journals: Option<usize>, text: Option<usize>) -> String {
-    let journals = journals
-        .map(|n| {
-            format!(
-                "paradedb.term_set(terms => ARRAY(
-                     SELECT paradedb.term('journal_code', c) FROM unnest(${n}::text[]) c))"
-            )
-        })
-        .unwrap_or_else(|| "paradedb.all()".to_string());
-    let words = text
-        .map(|n| {
-            format!(
-                ", paradedb.boolean(should => ARRAY[
+/// The publications a journal search reads.
+#[derive(Debug, Clone, Copy)]
+pub struct JoFilter<'a> {
+    /// Every word in the title, what was printed around the articles, or the body.
+    pub text: Option<&'a str>,
+    /// The journal codes read, every journal without them.
+    pub journals: Option<&'a [String]>,
+    /// The natures read, every nature without them.
+    pub natures: Option<&'a [String]>,
+    /// The text uids left out with those DILA marks protected.
+    pub hidden: &'a [String],
+    /// The earliest publication date kept, inclusive.
+    pub date_from: Option<NaiveDate>,
+    /// The latest publication date kept, inclusive.
+    pub date_to: Option<NaiveDate>,
+}
+
+impl<'a> JoFilter<'a> {
+    /// `params` followed by the filter's own, and the BM25 query numbering them.
+    fn query(
+        &'a self,
+        mut params: Vec<&'a (dyn ToSql + Sync)>,
+    ) -> (Vec<&'a (dyn ToSql + Sync)>, String) {
+        let set = |field: &str, n: usize| {
+            let term = format!("paradedb.term('{field}', c)"); // sql-splice-ok: a column name written below
+            format!("paradedb.term_set(terms => ARRAY(SELECT {term} FROM unnest(${n}::text[]) c))")
+        };
+        params.push(&self.hidden);
+        let hidden = set("text_uid", params.len());
+        let mut must = Vec::new();
+        match &self.journals {
+            Some(journals) => {
+                params.push(journals);
+                must.push(set("journal_code", params.len()));
+            }
+            None => must.push("paradedb.all()".to_string()),
+        }
+        if let Some(natures) = &self.natures {
+            params.push(natures);
+            must.push(set("nature", params.len()));
+        }
+        if self.date_from.is_some() || self.date_to.is_some() {
+            params.push(&self.date_from);
+            params.push(&self.date_to);
+            let n = params.len();
+            must.push(format!(
+                "paradedb.range('date_publi', daterange(${}::date, ${n}::date, '[]'))",
+                n - 1
+            ));
+        }
+        if let Some(text) = &self.text {
+            params.push(text);
+            let n = params.len();
+            must.push(format!(
+                "paradedb.boolean(should => ARRAY[
                      paradedb.match('heading', ${n}, conjunction_mode => true),
                      paradedb.match('printed', ${n}, conjunction_mode => true),
                      paradedb.match('body', ${n}, conjunction_mode => true)])"
-            )
-        })
-        .unwrap_or_default();
-    format!(
-        "p.id @@@ paradedb.boolean(
-             must => ARRAY[{journals}{words}],
-             must_not => ARRAY[
-                 paradedb.phrase('heading', ARRAY['acces', 'protege']),
-                 paradedb.term_set(terms => ARRAY(
-                     SELECT paradedb.term('text_uid', u) FROM unnest($1::text[]) u))])"
-    )
-}
-
-/// The parameters after the first `fixed`: the journals when some are named, then the
-/// words, and the predicate numbering them.
-fn jo_params<'a>(
-    fixed: Vec<&'a (dyn ToSql + Sync)>,
-    journals: &'a Option<&'a [String]>,
-    text: &'a Option<&'a str>,
-) -> (Vec<&'a (dyn ToSql + Sync)>, String) {
-    let mut params = fixed;
-    let journals_at = journals.as_ref().map(|j| {
-        params.push(j);
-        params.len()
-    });
-    let text_at = text.as_ref().map(|q| {
-        params.push(q);
-        params.len()
-    });
-    (params, jo_predicate(journals_at, text_at))
+            ));
+        }
+        let query = format!(
+            "paradedb.boolean(
+                 must => ARRAY[{}],
+                 must_not => ARRAY[paradedb.phrase('heading', ARRAY['acces', 'protege']), {hidden}])",
+            must.join(", ")
+        );
+        (params, query)
+    }
 }
 
 impl DecisionRepository<'_> {
     /// A page of official journals' publications, newest first.
-    #[tracing::instrument(name = "db.jo_acts", skip(self, hidden), fields(db.system = "postgresql"))]
+    #[tracing::instrument(name = "db.jo_acts", skip(self, f), fields(db.system = "postgresql"))]
     pub async fn jo_acts(
         &self,
-        text: Option<&str>,
-        journals: Option<&[String]>,
-        hidden: &[String],
+        f: &JoFilter<'_>,
         limit: i64,
         offset: i64,
     ) -> Result<Vec<JoActRow>> {
-        let fixed: Vec<&(dyn ToSql + Sync)> = vec![&hidden, &limit, &offset];
-        let (params, predicate) = jo_params(fixed, &journals, &text);
+        let (params, query) = f.query(vec![&limit, &offset]);
         let sql = format!(
             "SELECT p.text_uid, p.journal_code, j.label,
                     COALESCE(NULLIF(p.title_full, ''), p.title, ''), p.date_publi,
                     NULLIF(p.nor, ''), COALESCE(p.ministere, p.autorite), p.url,
                     left((SELECT a.value->>'text' FROM jsonb_each(p.articles) a
-                          ORDER BY a.key LIMIT 1), 400)
+                          ORDER BY a.key LIMIT 1), 400),
+                    NULLIF(p.nature, '')
              FROM text_publication p
              LEFT JOIN journal j ON j.code = p.journal_code
-             WHERE {predicate}
+             WHERE p.id @@@ {query}
              ORDER BY p.date_publi DESC NULLS LAST, p.id DESC
-             LIMIT $2 OFFSET $3"
+             LIMIT $1 OFFSET $2"
         );
         Ok(self
             .conn
@@ -929,22 +946,157 @@ impl DecisionRepository<'_> {
                 issuer: r.get(6),
                 url: r.get(7),
                 excerpt: r.get(8),
+                nature: r.get(9),
             })
             .collect())
     }
 
     /// How many official journals' publications the search reads.
-    #[tracing::instrument(name = "db.jo_total", skip(self, hidden), fields(db.system = "postgresql"))]
-    pub async fn jo_total(
-        &self,
-        text: Option<&str>,
-        journals: Option<&[String]>,
-        hidden: &[String],
-    ) -> Result<i64> {
-        let fixed: Vec<&(dyn ToSql + Sync)> = vec![&hidden];
-        let (params, predicate) = jo_params(fixed, &journals, &text);
-        let sql = format!("SELECT count(*) FROM text_publication p WHERE {predicate}");
+    #[tracing::instrument(name = "db.jo_total", skip(self, f), fields(db.system = "postgresql"))]
+    pub async fn jo_total(&self, f: &JoFilter<'_>) -> Result<i64> {
+        let (params, query) = f.query(Vec::new());
+        let sql = format!("SELECT count(*) FROM text_publication p WHERE p.id @@@ {query}");
         Ok(self.conn.query_one(&sql, &params).await?.get(0))
+    }
+
+    /// The publications the search reads counted by nature, its own natures left free;
+    /// a publication naming none is not counted.
+    #[tracing::instrument(name = "db.jo_natures", skip(self, f), fields(db.system = "postgresql"))]
+    pub async fn jo_natures(&self, f: &JoFilter<'_>) -> Result<Vec<(String, i64)>> {
+        let free = JoFilter {
+            natures: None,
+            ..*f
+        };
+        let (params, query) = free.query(Vec::new());
+        let sql = format!(
+            "SELECT paradedb.aggregate('text_publication_bm25', {query},
+                 '{{\"nature\": {{\"terms\": {{\"field\": \"nature\", \"size\": 500}}}}}}'::json)::text"
+        );
+        let row = self.conn.query_one(&sql, &params).await?;
+        let answer: Value = serde_json::from_str(row.get(0))
+            .map_err(|e| crate::error::StoreError::Invalid(format!("jo natures: {e}")))?;
+        let buckets = answer["nature"]["buckets"].as_array().ok_or_else(|| {
+            crate::error::StoreError::Invalid(format!("jo natures answered {answer}"))
+        })?;
+        Ok(buckets
+            .iter()
+            .filter_map(|b| Some((b["key"].as_str()?.to_string(), b["doc_count"].as_i64()?)))
+            .filter(|(nature, _)| !nature.is_empty())
+            .collect())
+    }
+
+    /// The issues of `journal` the base holds in `language`, by uid.
+    #[tracing::instrument(name = "db.journal_issue_uids", skip(self), fields(db.system = "postgresql"))]
+    pub async fn journal_issue_uids(
+        &self,
+        journal: &str,
+        language: &str,
+    ) -> Result<HashSet<String>> {
+        Ok(self
+            .conn
+            .query(
+                "SELECT issue_uid FROM journal_issue WHERE journal_code = $1 AND language = $2",
+                &[&journal, &language],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect())
+    }
+
+    /// The day and the table of contents of the issue `issue_uid` in `language`.
+    #[tracing::instrument(name = "db.journal_issue_toc", skip(self), fields(db.system = "postgresql"))]
+    pub async fn journal_issue_toc(
+        &self,
+        issue_uid: &str,
+        language: &str,
+    ) -> Result<Option<(Option<NaiveDate>, Value)>> {
+        Ok(self
+            .conn
+            .query_opt(
+                "SELECT date_publi, toc FROM journal_issue WHERE issue_uid = $1 AND language = $2",
+                &[&issue_uid, &language],
+            )
+            .await?
+            .map(|r| (r.get(0), r.get(1))))
+    }
+
+    /// The publication day in `language` of each of `uids` the base publishes.
+    #[tracing::instrument(name = "db.publication_days", skip(self, uids), fields(db.system = "postgresql", uids = uids.len()))]
+    pub async fn publication_days(
+        &self,
+        uids: &[&str],
+        language: &str,
+    ) -> Result<std::collections::HashMap<String, Option<NaiveDate>>> {
+        Ok(self
+            .conn
+            .query(
+                "SELECT text_uid, date_publi FROM text_publication
+                 WHERE text_uid = ANY($1) AND language = $2",
+                &[&uids, &language],
+            )
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
+    }
+
+    /// The issues of `journal` the base holds in `language`, by the address of their page.
+    #[tracing::instrument(name = "db.journal_issue_elis", skip(self), fields(db.system = "postgresql"))]
+    pub async fn journal_issue_elis(
+        &self,
+        journal: &str,
+        language: &str,
+    ) -> Result<HashSet<String>> {
+        Ok(self
+            .conn
+            .query(
+                "SELECT eli FROM journal_issue
+                 WHERE journal_code = $1 AND language = $2 AND eli IS NOT NULL",
+                &[&journal, &language],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect())
+    }
+
+    /// The texts of `jurisdiction` whose articles `source` wrote.
+    #[tracing::instrument(name = "db.texts_of_source", skip(self), fields(db.system = "postgresql"))]
+    pub async fn texts_of_source(
+        &self,
+        jurisdiction: &str,
+        source: &str,
+    ) -> Result<HashSet<String>> {
+        Ok(self
+            .conn
+            .query(
+                "SELECT t.text_uid FROM legal_text t
+                 WHERE t.jurisdiction = $1 AND EXISTS (
+                   SELECT 1 FROM legal_article a WHERE a.text_uid = t.text_uid AND a.source = $2)",
+                &[&jurisdiction, &source],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect())
+    }
+
+    /// `(text_uid, value)` of the `number` aliases of the texts under `prefix`.
+    #[tracing::instrument(name = "db.number_aliases", skip(self), fields(db.system = "postgresql"))]
+    pub async fn number_aliases(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let pattern = format!("{prefix}%");
+        Ok(self
+            .conn
+            .query(
+                "SELECT text_uid, value FROM legal_text_alias
+                 WHERE kind = 'number' AND text_uid LIKE $1",
+                &[&pattern],
+            )
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
     }
 
     /// The codes of the journals the referential names.

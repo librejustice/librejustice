@@ -16,6 +16,8 @@ pub struct DatesUi {
     pub typed_label: fn(&str) -> String,
     /// The button that empties a date field, from its label.
     pub clear: fn(&str) -> String,
+    /// Why a typed date was not applied, from the first and last day accepted.
+    pub out_of_span: fn(&str, &str) -> String,
     /// What stands where a date is missing.
     pub undated: &'static str,
     /// A date with its month shortened, from its year, month and day.

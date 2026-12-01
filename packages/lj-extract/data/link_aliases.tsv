@@ -173,6 +173,9 @@ acte uniforme sur les sociétés coopératives		OHADA/ACTE-UNIFORME-2010-RELATIF
 acte uniforme sur les sûretés		OHADA/ACTE-UNIFORME-2010-ORGANISATION-DES-SURETES
 acte uniforme sur les sûretés du 17 avril 1997		OHADA/ACTE-UNIFORME-1997-ORGANISATION-DES-SURETES
 acte uniforme sur les voies d'exécution		OHADA/ACTE-UNIFORME-2023-ORGANISATION-DES-PROCEDURES-SIMPLIFIEES-DE-RECOUVREMENT-ET-DES-VOIES-D-EXECUTION
+african charter on democracy, elections and governance		INTL/CADEG
+african charter on human and peoples' rights		INTL/CADHP
+african charter on the rights and welfare of the child		INTL/CADBE
 annexe 1 au code général des impôts		LEGITEXT000006069568
 annexe 1 du code général des impôts		LEGITEXT000006069568
 annexe 2 au code général des impôts		LEGITEXT000006069569
@@ -309,10 +312,20 @@ bürgerlichen gesetzbuches		DE/CODE-CIVIL-BGB
 bürgerliches gesetzbuch		DE/CODE-CIVIL-BGB
 c pc		LEGITEXT000006070716
 c.p.c		LEGITEXT000006070716
+cadbe		INTL/CADBE
+cadbee		INTL/CADBE
+cadeg		INTL/CADEG
 cedh		INTL/CEDH
 cesdh		INTL/CEDH
 ceseda		LEGITEXT000006070158
 cgi		LEGITEXT000006069577
+charte africaine de la démocratie		INTL/CADEG
+charte africaine de la démocratie, des élections et de la gouvernance		INTL/CADEG
+charte africaine des droits de i'homme et des peuples		INTL/CADHP
+charte africaine des droits de l'homme et des peuples		INTL/CADHP
+charte africaine des droits et bien-être de l'enfant		INTL/CADBE
+charte africaine des droits et du bien-être de l'enfant		INTL/CADBE
+charte africaine sur la démocratie		INTL/CADEG
 charte de l'environnement		FR/CHARTE-ENVIRONNEMENT-2004
 charte de l'environnement de 2004		FR/CHARTE-ENVIRONNEMENT-2004
 charte de l'union européenne		EU/CHARTER
@@ -1208,6 +1221,7 @@ directive tva		EU/DIR/2006-112
 directive tva 2006/112/ce du 28 novembre 2006		EU/DIR/2006-112
 directive tva)		EU/DIR/2006-112
 directives 2006/123/ce du parlement européen et du conseil		EU/DIR/2006-123
+dudh		INTL/DECLARATION-UNIVERSELLE-DROITS-HOMME-1948
 déclaration de 1789		JORFTEXT000000697056
 déclaration des droits de l'homme de 1789		JORFTEXT000000697056
 déclaration des droits de l'homme et du citoyen		JORFTEXT000000697056
@@ -1809,8 +1823,8 @@ loi ivoirienne sur l'état civil n° 64-374 du 7 octobre 1964		CI/LOI-64-374-ETA
 loi ivoirienne sur la minorité du 26 juin 2019		CI/LOI-2019-572-MINORITE
 loi malgache de 1961		MG/CODE-ETAT-CIVIL
 loi malgache du 9 octobre 1961		MG/CODE-ETAT-CIVIL
-loi malgache n° 2007-022		MG/LOI-2007-022-MARIAGE-REGIMES-MATRIMONIAUX
-loi malgache n° 2018-027		MG/LOI-2018-027-ETAT-CIVIL
+loi malgache n° 2007-022		MG/LOI-2007-022
+loi malgache n° 2018-027		MG/LOI-2018-027
 loi malgache n° 63-022 du 20 novembre 1963		MG/LOI-FILIATION
 loi malienne du 16 mars 1987		ML/LOI-ETAT-CIVIL-87-27
 loi malienne du 30 décembre 2011		ML/CODE-PERSONNES-FAMILLE
@@ -1843,6 +1857,7 @@ loi tunisienne du 30 juillet 1957		TN/CODE-ETAT-CIVIL
 loi tunisienne n° 1957-3 réglementant l'état civil		TN/CODE-ETAT-CIVIL
 loi tunisienne n° 57-3 du 1er août 1957		TN/CODE-ETAT-CIVIL
 loi tunisienne sur l'état civil		TN/CODE-ETAT-CIVIL
+maputo protocol		INTL/CADHP-FEMMES
 nouveau code de procédure civile		LEGITEXT000006070716
 nouveaucode de procédure civile		LEGITEXT000006070716
 ordonnance camerounaise 81-02 du 29 juin 1981		CM/ORDONNANCE-81-02-ETAT-CIVIL
@@ -1907,13 +1922,20 @@ ordonnance n° 81-02		CM/ORDONNANCE-81-02-ETAT-CIVIL
 pacte international des droits civils et politiques		INTL/PACTE-INTERNATIONAL-DROITS-CIVILS-POLITIQUES-1966
 pacte international relatif aux droits civils et politiques		INTL/PACTE-INTERNATIONAL-DROITS-CIVILS-POLITIQUES-1966
 pacte international relatif aux droits civiques et politiques		INTL/PACTE-INTERNATIONAL-DROITS-CIVILS-POLITIQUES-1966
+pacte international relatif aux droits économiques		INTL/PACTE-INTERNATIONAL-DROITS-ECONOMIQUES-SOCIAUX-1966
+pacte international relatif aux droits économiques, sociaux et culturels		INTL/PACTE-INTERNATIONAL-DROITS-ECONOMIQUES-SOCIAUX-1966
+pidcp		INTL/PACTE-INTERNATIONAL-DROITS-CIVILS-POLITIQUES-1966
+pidesc		INTL/PACTE-INTERNATIONAL-DROITS-ECONOMIQUES-SOCIAUX-1966
 premier protocole		INTL/CEDH-P1
 premier protocole additionnel		INTL/CEDH-P1
+protocol to the african charter on human and peoples' rights on the establishment of an african court on human and peoples' rights		INTL/CADHP-COUR
+protocol to the african charter on human and peoples' rights on the rights of women in africa		INTL/CADHP-FEMMES
 protocole additionnel n° 4		INTL/CEDH-P4
 protocole additionnel n° 4 de la convention européenne		INTL/CEDH-P4
 protocole additionnel n° 4 à cette convention		INTL/CEDH-P4
 protocole additionnel n° 7		INTL/CEDH-P7
 protocole additionnelle n° 4 à ladite convention		INTL/CEDH-P4
+protocole de maputo		INTL/CADHP-FEMMES
 protocole no 1 à la convention		INTL/CEDH-P1
 protocole no 4		INTL/CEDH-P4
 protocole no 4 à la convention		INTL/CEDH-P4
@@ -1931,8 +1953,13 @@ protocole n° 7		INTL/CEDH-P7
 protocole n° 7 annexé à ladite convention		INTL/CEDH-P7
 protocole n° 7 à la convention européenne de sauvegarde des droits de l'homme et des libertés fondamentales		INTL/CEDH-P7
 protocole n° 7)		INTL/CEDH-P7
+protocole relatif à la charte africaine des droits de l'homme et des peuples portant création d'une cour africaine des droits de l'homme et des peuples		INTL/CADHP-COUR
+protocole relatif à la charte africaine des droits de l'homme portant création d'une cour africaine des droits de l'homme et des peuples		INTL/CADHP-COUR
 protocole sur le statut de la cour de justice		EU/STATUT-CJUE
 protocole sur le statut de la cour de justice de l'union européenne		EU/STATUT-CJUE
+protocole à la charte africaine des droits de l'homme et des peuples portant création d'une cour africaine des droits de l'homme et des peuples		INTL/CADHP-COUR
+protocole à la charte africaine des droits de l'homme et des peuples portant création de la cour africaine des droits de l'homme et des peuples		INTL/CADHP-COUR
+protocole à la charte africaine des droits de l'homme et des peuples relatif aux droits des femmes en afrique		INTL/CADHP-FEMMES
 préambule de 1946		FR/PREAMBULE-1946
 préambule de la constitution de 1946		FR/PREAMBULE-1946
 préambule de la constitution du 27 octobre 1946		FR/PREAMBULE-1946
@@ -2242,7 +2269,9 @@ règlement de l'amf		FR/AMF-RG
 règlement de l'autorité des marchés financiers		FR/AMF-RG
 règlement de l'union européenne n° 1215/2012		EU/REG/1215-2012
 règlement de l'union européenne n° 1215/2012 du parlement européen et du conseil du 12 décembre 2012 concernant la compétence judiciaire		EU/REG/1215-2012
+règlement de procédure de la ccja		OHADA/REGLEMENT-1996-PROCEDURE-CCJA
 règlement de procédure de la cour		EU/RPROC/CJUE
+règlement de procédure de la cour commune de justice et d'arbitrage		OHADA/REGLEMENT-1996-PROCEDURE-CCJA
 règlement de procédure de la cour de justice		EU/RPROC/CJUE
 règlement de procédure du tribunal		EU/RPROC/TRIBUNAL
 règlement de procédure du tribunal de l'union européenne		EU/RPROC/TRIBUNAL

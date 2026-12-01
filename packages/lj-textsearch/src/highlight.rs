@@ -89,53 +89,7 @@ impl Highlight {
     /// The codepoint ranges of `text` the terms match, sorted and disjoint. A
     /// phrase is one range, from its first token to its last.
     pub fn marks(&self, text: &str) -> Vec<Range<usize>> {
-        if self.terms.is_empty() {
-            return Vec::new();
-        }
-        let toks = scan(text);
-        let mut ranges: Vec<Range<usize>> = Vec::new();
-        for term in &self.terms {
-            match term {
-                Term::Word(w) => ranges.extend(
-                    toks.iter()
-                        .filter(|t| t.folded == *w)
-                        .map(|t| t.span.clone()),
-                ),
-                Term::Prefix(p) => ranges.extend(
-                    toks.iter()
-                        .filter(|t| t.folded.starts_with(p.as_str()))
-                        .map(|t| t.span.clone()),
-                ),
-                Term::Phrase(slots) => {
-                    for w in toks.windows(slots.len()) {
-                        let hit = slots
-                            .iter()
-                            .zip(w)
-                            .all(|(s, t)| s.as_ref().is_none_or(|s| *s == t.folded));
-                        if hit {
-                            ranges.push(w[0].span.start..w[w.len() - 1].span.end);
-                        }
-                    }
-                }
-                Term::Near(words, slop) => {
-                    let window = slop + words.len();
-                    let at: Vec<Vec<usize>> = words
-                        .iter()
-                        .map(|w| (0..toks.len()).filter(|&i| toks[i].folded == *w).collect())
-                        .collect();
-                    for (wi, own) in at.iter().enumerate() {
-                        for &p in own {
-                            let joined = at.iter().enumerate().all(|(wj, other)| {
-                                wj == wi || other.iter().any(|&q| q.abs_diff(p) <= window)
-                            });
-                            if joined {
-                                ranges.push(toks[p].span.clone());
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let mut ranges: Vec<Range<usize>> = self.term_marks(text).into_iter().flatten().collect();
         ranges.sort_by_key(|r| (r.start, r.end));
         let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
         for r in ranges {
@@ -146,6 +100,67 @@ impl Highlight {
         }
         merged
     }
+
+    /// The codepoint ranges of `text` each term matches, one sorted list per term.
+    pub fn term_marks(&self, text: &str) -> Vec<Vec<Range<usize>>> {
+        if self.terms.is_empty() {
+            return Vec::new();
+        }
+        let toks = scan(text);
+        self.terms
+            .iter()
+            .map(|term| {
+                let mut ranges = term_ranges(term, &toks);
+                ranges.sort_by_key(|r| (r.start, r.end));
+                ranges
+            })
+            .collect()
+    }
+}
+
+fn term_ranges(term: &Term, toks: &[Tok]) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    match term {
+        Term::Word(w) => ranges.extend(
+            toks.iter()
+                .filter(|t| t.folded == *w)
+                .map(|t| t.span.clone()),
+        ),
+        Term::Prefix(p) => ranges.extend(
+            toks.iter()
+                .filter(|t| t.folded.starts_with(p.as_str()))
+                .map(|t| t.span.clone()),
+        ),
+        Term::Phrase(slots) => {
+            for w in toks.windows(slots.len()) {
+                let hit = slots
+                    .iter()
+                    .zip(w)
+                    .all(|(s, t)| s.as_ref().is_none_or(|s| *s == t.folded));
+                if hit {
+                    ranges.push(w[0].span.start..w[w.len() - 1].span.end);
+                }
+            }
+        }
+        Term::Near(words, slop) => {
+            let window = slop + words.len();
+            let at: Vec<Vec<usize>> = words
+                .iter()
+                .map(|w| (0..toks.len()).filter(|&i| toks[i].folded == *w).collect())
+                .collect();
+            for (wi, own) in at.iter().enumerate() {
+                for &p in own {
+                    let joined = at.iter().enumerate().all(|(wj, other)| {
+                        wj == wi || other.iter().any(|&q| q.abs_diff(p) <= window)
+                    });
+                    if joined {
+                        ranges.push(toks[p].span.clone());
+                    }
+                }
+            }
+        }
+    }
+    ranges
 }
 
 enum Item {

@@ -225,6 +225,13 @@ async fn the_queue_takes_what_was_never_visited_and_what_a_summary_now_frames() 
         },
     )
     .await;
+    let deleted = decision(&conn, "deleted", BARE).await;
+    conn.execute(
+        "UPDATE decisions SET deleted_at = now() WHERE id = $1",
+        &[&deleted],
+    )
+    .await
+    .unwrap();
 
     let repo = DecisionRepository::new(&conn);
     let ours = [
@@ -241,11 +248,15 @@ async fn the_queue_takes_what_was_never_visited_and_what_a_summary_now_frames() 
         older,
         older_summary_arrived,
         unembedded,
+        deleted,
     ];
     let scoped = |stock, shard, scope| {
         let repo = &repo;
         async move {
-            let queue = repo.embed_queue(V, stock, shard, scope).await.unwrap();
+            let queue = repo
+                .embed_queue(V, stock, shard, scope, None)
+                .await
+                .unwrap();
             let mut ids = repo.embed_scope(&queue, scope).await.unwrap();
             ids.retain(|id| ours.contains(id));
             ids
@@ -289,10 +300,28 @@ async fn the_queue_takes_what_was_never_visited_and_what_a_summary_now_frames() 
         summarised: true,
         by_jurisdiction: true,
         multilingual: false,
+        any_generation: false,
     };
     assert_eq!(
         scoped(false, (0, 1), gated).await,
         vec![english_withdrawn, both_summarised, summarised]
+    );
+
+    // The stock's hand run takes a summary of any generation; a text without one still waits.
+    let any_generation = EmbedScope {
+        any_generation: true,
+        ..gated
+    };
+    assert_eq!(
+        scoped(true, (0, 1), any_generation).await,
+        vec![
+            older_summary_arrived,
+            summary_rewritten,
+            summary_arrived,
+            english_withdrawn,
+            both_summarised,
+            summarised
+        ]
     );
 
     let multilingual = EmbedScope {

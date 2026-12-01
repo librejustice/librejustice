@@ -22,9 +22,6 @@ use flate2::{Compression, GzBuilder};
 /// Sitemaps protocol cap on the URLs of one sitemap.
 pub const MAX_URLS_PER_SITEMAP: usize = 50_000;
 
-/// Origine publique des URLs ; en dur — un site = une origine canonique.
-pub const BASE_URL: &str = "https://librejustice.fr";
-
 /// Nom de la ligne index en base ; `lj-server` la sert sous `/sitemap.xml`.
 pub const SITEMAP_INDEX_NAME: &str = "sitemap-index.xml";
 
@@ -91,7 +88,7 @@ pub trait SitemapSource {
 
 /// Indexable static pages, served by SSR but absent from the tables (so not
 /// enumerable from the base): landing, search, directory hubs, legal notice…
-/// Paths relative to [`BASE_URL`]; their `lastmod` is the run date (no per page
+/// Paths relative to the pages' origin; their `lastmod` is the run date (no per page
 /// freshness signal). The hub `/entity-index/fr/avocats` is **deliberately
 /// absent**: it pages through lawyers (natural persons), the same SEO exclusion
 /// as their profiles.
@@ -107,6 +104,11 @@ const STATIC_PATHS: &[&str] = &[
     "/journal-index/fr",
     "/norm-index/fr/codes",
     "/norm-index/fr/in-force",
+    "/fr/quantum",
+    "/fr/quantum/se",
+    "/fr/quantum/pep",
+    "/fr/quantum/pet",
+    "/fr/quantum/dft",
     "/entity-search",
     "/entity-index/fr/entreprises",
     "/entity-index/fr/personnes-publiques",
@@ -119,24 +121,24 @@ const STATIC_PATHS: &[&str] = &[
     "/open-source",
 ];
 
-fn decision_url(path: &str) -> String {
-    format!("{BASE_URL}{path}")
+fn decision_url(base: &str, path: &str) -> String {
+    format!("{base}{path}")
 }
 
-fn law_url(juris: &str, code: &str, num: &str) -> String {
-    format!("{BASE_URL}{}/{num}", lj_vocab::norm_path(juris, code))
+fn law_url(base: &str, juris: &str, code: &str, num: &str) -> String {
+    format!("{base}{}/{num}", lj_vocab::norm_path(juris, code))
 }
 
-fn entity_url(ns: &str, id: &str) -> String {
-    format!("{BASE_URL}{}", lj_vocab::entity_path(ns, id))
+fn entity_url(base: &str, ns: &str, id: &str) -> String {
+    format!("{base}{}", lj_vocab::entity_path(ns, id))
 }
 
-fn text_url(juris: &str, slug: &str) -> String {
-    format!("{BASE_URL}{}", lj_vocab::norm_path(juris, slug))
+fn text_url(base: &str, juris: &str, slug: &str) -> String {
+    format!("{base}{}", lj_vocab::norm_path(juris, slug))
 }
 
-fn static_url(path: &str) -> String {
-    format!("{BASE_URL}{path}")
+fn static_url(base: &str, path: &str) -> String {
+    format!("{base}{path}")
 }
 
 /// Une `loc` par page d'un listing paginé : `base` nue pour la première,
@@ -150,8 +152,8 @@ fn paginated(base: &str, pages: i64) -> Vec<String> {
     out
 }
 
-fn sitemap_url(filename: &str) -> String {
-    format!("{BASE_URL}/sitemaps/{filename}")
+fn sitemap_url(base: &str, filename: &str) -> String {
+    format!("{base}/sitemaps/{filename}")
 }
 
 /// Échappe `&`, `<`, `>`.
@@ -214,7 +216,7 @@ const MAX_LOC_LEN: usize = 2048;
 /// servis**.
 ///
 /// Les problèmes sont accumulés puis rapportés ensemble.
-fn validate_sitemaps(files: &[SitemapFile], today: NaiveDate) -> Result<()> {
+fn validate_sitemaps(files: &[SitemapFile], today: NaiveDate, base: &str) -> Result<()> {
     let mut problems: Vec<String> = Vec::new();
     let mut locs_seen: HashMap<String, usize> = HashMap::new();
     let produced: HashSet<&str> = files
@@ -265,7 +267,7 @@ fn validate_sitemaps(files: &[SitemapFile], today: NaiveDate) -> Result<()> {
 
         for loc in tag_values(&xml, "loc") {
             *locs_seen.entry(loc.to_string()).or_default() += 1;
-            if !loc.starts_with(BASE_URL) {
+            if !loc.starts_with(base) {
                 problems.push(format!(
                     "{} : loc hors origine canonique — {loc}",
                     f.filename
@@ -389,13 +391,17 @@ fn gzip_bytes(payload: &[u8]) -> Result<Vec<u8>> {
 /// au lieu d'une numérotation opaque. Retourne la liste des fichiers (index en
 /// dernier). L'index réfère les sub-sitemaps via leur URL publique finale, comme
 /// l'exige sitemaps.org § sitemap index (URLs absolues).
-pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Vec<SitemapFile>> {
+pub fn build_sitemaps<S: SitemapSource>(
+    repo: &S,
+    today: NaiveDate,
+    base: &str,
+) -> Result<Vec<SitemapFile>> {
     let mut files: Vec<SitemapFile> = Vec::new();
 
     // Pages statiques indexables (landing, hubs annuaire…), `lastmod` = run.
     let mut pages = SectionWriter::new("pages", today);
     for path in STATIC_PATHS {
-        pages.push(&static_url(path), Some(today))?;
+        pages.push(&static_url(base, path), Some(today))?;
     }
     files.extend(pages.finish()?);
 
@@ -403,7 +409,7 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     // `lastmod` = run : leurs listes bougent à l'ingest quotidien.
     let mut hubs = SectionWriter::new("juridictions", today);
     for (juris, code, years) in repo.iter_jurisdiction_hubs_for_sitemap()? {
-        let hub = format!("{BASE_URL}/decision-index/{juris}/{code}");
+        let hub = format!("{base}/decision-index/{juris}/{code}");
         hubs.push(&hub, Some(today))?;
         for (year, pages) in years {
             for loc in paginated(&format!("{hub}/{year}"), pages) {
@@ -418,7 +424,7 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     let mut normes = SectionWriter::new("normes", today);
     let mut last_juris: Option<String> = None;
     for (juris, fond, tokens) in repo.iter_norm_hubs_for_sitemap()? {
-        let index = format!("{BASE_URL}/norm-index/{juris}");
+        let index = format!("{base}/norm-index/{juris}");
         if last_juris.as_deref() != Some(juris.as_str()) {
             normes.push(&index, Some(today))?;
             last_juris = Some(juris);
@@ -439,11 +445,11 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     let (annonces, departements) = repo.iter_annonces_for_sitemap()?;
     let mut section = SectionWriter::new("annonces", today);
     for code in departements {
-        section.push(&format!("{BASE_URL}/journal-index/fr/{code}"), Some(today))?;
+        section.push(&format!("{base}/journal-index/fr/{code}"), Some(today))?;
     }
     for (uid, lastmod) in annonces {
         section.push(
-            &format!("{BASE_URL}{}", lj_vocab::notice_path("FR", &uid)),
+            &format!("{base}{}", lj_vocab::notice_path("FR", &uid)),
             lastmod,
         )?;
     }
@@ -452,10 +458,10 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     // Textes : pages TDM et articles, sous le segment de la juridiction.
     let mut textes = SectionWriter::new("textes", today);
     for (slug, juris, lastmod) in repo.iter_texts_for_sitemap()? {
-        textes.push(&text_url(&juris, &slug), lastmod)?;
+        textes.push(&text_url(base, &juris, &slug), lastmod)?;
     }
     for (slug, num, juris, lastmod) in repo.iter_referential_for_sitemap()? {
-        textes.push(&law_url(&juris, &slug, &num), lastmod)?;
+        textes.push(&law_url(base, &juris, &slug, &num), lastmod)?;
     }
     files.extend(textes.finish()?);
 
@@ -463,13 +469,13 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     // SQL).
     let mut entites = SectionWriter::new("entites", today);
     for (ns, id, lastmod) in repo.iter_entities_for_sitemap()? {
-        entites.push(&entity_url(&ns, &id), lastmod)?;
+        entites.push(&entity_url(base, &ns, &id), lastmod)?;
     }
     files.extend(entites.finish()?);
 
     let mut decisions = SectionWriter::new("decisions", today);
     for (path, lastmod) in repo.iter_decisions_for_sitemap()? {
-        decisions.push(&decision_url(&path), lastmod)?;
+        decisions.push(&decision_url(base, &path), lastmod)?;
     }
     files.extend(decisions.finish()?);
 
@@ -479,7 +485,7 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     for f in &files {
         index_entries.push_str(&format!(
             "<sitemap><loc>{}</loc><lastmod>{}</lastmod></sitemap>",
-            xml_escape(&sitemap_url(&f.filename)),
+            xml_escape(&sitemap_url(base, &f.filename)),
             f.lastmod.format("%Y-%m-%d"),
         ));
         if index_lastmod.is_none_or(|m| f.lastmod > m) {
@@ -500,7 +506,7 @@ pub fn build_sitemaps<S: SitemapSource>(repo: &S, today: NaiveDate) -> Result<Ve
     });
 
     // Personne ne publie sans passer par ici.
-    validate_sitemaps(&files, today)?;
+    validate_sitemaps(&files, today, base)?;
     Ok(files)
 }
 
@@ -576,6 +582,8 @@ impl SectionWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BASE: &str = "https://librejustice.fr";
     use std::io::Read;
 
     #[derive(Default)]
@@ -621,7 +629,10 @@ mod tests {
     #[test]
     fn url_entry_format() {
         assert_eq!(
-            format_url_entry(&decision_url("/decision/fr/ce_42"), Some(d("2026-05-29"))),
+            format_url_entry(
+                &decision_url(BASE, "/decision/fr/ce_42"),
+                Some(d("2026-05-29"))
+            ),
             "<url><loc>https://librejustice.fr/decision/fr/ce_42</loc>\
              <lastmod>2026-05-29</lastmod></url>"
         );
@@ -652,7 +663,7 @@ mod tests {
     #[test]
     fn url_entry_sans_lastmod_omet_le_tag() {
         assert_eq!(
-            format_url_entry(&decision_url("/decision/fr/ce_42"), None),
+            format_url_entry(&decision_url(BASE, "/decision/fr/ce_42"), None),
             "<url><loc>https://librejustice.fr/decision/fr/ce_42</loc></url>"
         );
     }
@@ -678,7 +689,7 @@ mod tests {
             texts: vec![("code-penal".into(), "FR".into(), Some(d("2999-01-01")))],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-07-31")).unwrap();
+        let files = build_sitemaps(&source, d("2026-07-31"), BASE).unwrap();
         let body = decompress_subs(&files);
 
         assert!(!body.contains("0001-01-01"));
@@ -710,7 +721,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-07-31")).unwrap();
+        let files = build_sitemaps(&source, d("2026-07-31"), BASE).unwrap();
         let decisions = files
             .iter()
             .find(|f| f.filename == "sitemap-decisions-1.xml.gz")
@@ -740,8 +751,8 @@ mod tests {
             referential: vec![("code-civil".into(), "1240".into(), "FR".into(), None)],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-08-01")).unwrap();
-        validate_sitemaps(&files, d("2026-08-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-08-01"), BASE).unwrap();
+        validate_sitemaps(&files, d("2026-08-01"), BASE).unwrap();
     }
 
     #[test]
@@ -753,7 +764,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let err = build_sitemaps(&source, d("2026-08-01"))
+        let err = build_sitemaps(&source, d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("dupliquée"), "message inattendu : {err}");
@@ -766,7 +777,7 @@ mod tests {
             "<url><loc>https://librejustice.fr/decision/fr/a</loc>\
              <lastmod>1969-12-31</lastmod></url>",
         );
-        let err = validate_sitemaps(&[pre_epoch], d("2026-08-01"))
+        let err = validate_sitemaps(&[pre_epoch], d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("hors fenêtre publiable"), "{err}");
@@ -775,7 +786,7 @@ mod tests {
             "<url><loc>https://librejustice.fr/decision/fr/a</loc>\
              <lastmod>01/08/2026</lastmod></url>",
         );
-        let err = validate_sitemaps(&[mal_forme], d("2026-08-01"))
+        let err = validate_sitemaps(&[mal_forme], d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("non ISO"), "{err}");
@@ -784,13 +795,13 @@ mod tests {
     #[test]
     fn refuse_une_loc_invalide() {
         let hors_origine = forged_sub("<url><loc>https://exemple.fr/decision/fr/a</loc></url>");
-        let err = validate_sitemaps(&[hors_origine], d("2026-08-01"))
+        let err = validate_sitemaps(&[hors_origine], d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("hors origine canonique"), "{err}");
 
         let mal_echappee = forged_sub("<url><loc>https://librejustice.fr/norm/a&b/1</loc></url>");
-        let err = validate_sitemaps(&[mal_echappee], d("2026-08-01"))
+        let err = validate_sitemaps(&[mal_echappee], d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("mal échappée"), "{err}");
@@ -805,12 +816,12 @@ mod tests {
             body: format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><sitemapindex>\
                  <sitemap><loc>{}</loc></sitemap></sitemapindex>",
-                sitemap_url("sitemap-decisions-99.xml.gz")
+                sitemap_url(BASE, "sitemap-decisions-99.xml.gz")
             )
             .into_bytes(),
             lastmod: d("2026-08-01"),
         };
-        let err = validate_sitemaps(&[sub, index], d("2026-08-01"))
+        let err = validate_sitemaps(&[sub, index], d("2026-08-01"), BASE)
             .unwrap_err()
             .to_string();
         assert!(err.contains("index incohérent"), "{err}");
@@ -819,7 +830,7 @@ mod tests {
     #[test]
     fn law_url_format() {
         assert_eq!(
-            law_url("FR", "code-civil", "1240"),
+            law_url(BASE, "FR", "code-civil", "1240"),
             "https://librejustice.fr/norm/fr/code-civil/1240"
         );
     }
@@ -846,7 +857,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-05-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-05-01"), BASE).unwrap();
         assert_eq!(files.len(), 3);
         assert_eq!(files[0].filename, "sitemap-pages-1.xml.gz");
         assert_eq!(files[1].filename, "sitemap-decisions-1.xml.gz");
@@ -880,7 +891,7 @@ mod tests {
             )],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-01-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-01-01"), BASE).unwrap();
         let body = decompress_subs(&files);
         assert!(body.contains("https://librejustice.fr/norm/fr/code-civil/1240"));
     }
@@ -891,7 +902,7 @@ mod tests {
             jurisdiction_hubs: vec![("fr".into(), "ca_paris".into(), vec![(2026, 3), (2025, 1)])],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-05-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-05-01"), BASE).unwrap();
         assert!(files
             .iter()
             .any(|f| f.filename == "sitemap-juridictions-1.xml.gz"));
@@ -918,7 +929,7 @@ mod tests {
             )],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-05-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-05-01"), BASE).unwrap();
         assert!(files
             .iter()
             .any(|f| f.filename == "sitemap-normes-1.xml.gz"));
@@ -944,7 +955,7 @@ mod tests {
             ),
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-08-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-08-01"), BASE).unwrap();
         assert!(files
             .iter()
             .any(|f| f.filename == "sitemap-annonces-1.xml.gz"));
@@ -972,11 +983,11 @@ mod tests {
     #[test]
     fn entity_and_text_url_format() {
         assert_eq!(
-            entity_url("siren", "552081317"),
+            entity_url(BASE, "siren", "552081317"),
             "https://librejustice.fr/entity/fr/siren/552081317"
         );
         assert_eq!(
-            text_url("FR", "code-civil"),
+            text_url(BASE, "FR", "code-civil"),
             "https://librejustice.fr/norm/fr/code-civil"
         );
     }
@@ -988,7 +999,7 @@ mod tests {
             texts: vec![("code-civil".into(), "FR".into(), Some(d("2026-02-02")))],
             ..Default::default()
         };
-        let files = build_sitemaps(&source, d("2026-05-01")).unwrap();
+        let files = build_sitemaps(&source, d("2026-05-01"), BASE).unwrap();
         let body = decompress_subs(&files);
 
         assert!(body.contains("<loc>https://librejustice.fr/fr</loc>"));

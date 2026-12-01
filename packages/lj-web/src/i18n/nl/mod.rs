@@ -17,6 +17,7 @@ mod numbers;
 mod open_source;
 mod profile;
 mod provenance;
+mod quantum;
 mod redact;
 mod referential;
 mod search;
@@ -43,6 +44,7 @@ pub static NL: Ui = Ui {
     profile: profile::PROFILE,
     decision: decision::DECISION,
     tools: tools::TOOLS,
+    quantum: quantum::QUANTUM,
     feedback: feedback::FEEDBACK,
     dates: dates::DATES,
     directory: directory::DIRECTORY,
@@ -99,6 +101,7 @@ fn law_adjective(code: &str) -> Option<&'static str> {
         "ci" => "Ivoriaans",
         "cm" => "Kameroens",
         "dj" => "Djiboutiaans",
+        "eg" => "Egyptisch",
         "fr" => "Frans",
         "ga" => "Gabonees",
         "gn" => "Guinees",
@@ -111,11 +114,16 @@ fn law_adjective(code: &str) -> Option<&'static str> {
         "mc" => "Monegaskisch",
         "mg" => "Malagassisch",
         "ml" => "Malinees",
+        "mr" => "Mauritaans",
+        "mu" => "Mauritiaans",
         "ne" => "Nigerees",
         "nl" => "Nederlands",
+        "rw" => "Rwandees",
         "sn" => "Senegalees",
+        "st" => "Santomees",
         "td" => "Tsjadisch",
         "tg" => "Togolees",
+        "tn" => "Tunesisch",
         _ => return None,
     })
 }

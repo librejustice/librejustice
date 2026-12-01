@@ -19,6 +19,9 @@ pub enum Rule {
     Numero,
     /// La clé demandée préfixe celle du candidat : le catalogue tronque ses slugs.
     Prefixe,
+    /// The same words once the connectors are dropped: `code-travail` is the
+    /// « Code du travail ».
+    Words,
 }
 
 /// Clé de rapprochement d'un nom de texte : le slug privé de ses tirets. Le
@@ -46,7 +49,8 @@ const NATURES_NUMEROTEES: &[&str] = &[
 const JETONS_AVANT_NUMERO: &[&str] = &["n", "no", "ue", "ce", "cee"];
 
 /// Numéro officiel **de tête** d'un nom d'instrument (`loi n° 65-557 du 10
-/// juillet 1965` → `65-557`), ou `None`.
+/// juillet 1965` → `1965-557`), ou `None`. A two-digit year is of the 1900s,
+/// the numbering having taken four digits in 2000.
 ///
 /// De tête, c'est-à-dire porté par le texte lui-même et non cité dans son
 /// intitulé : sans cette borne, `décret n° 2019-1507 portant modification du
@@ -70,7 +74,45 @@ pub fn head_number(name: &str) -> Option<String> {
     if rang.is_empty() || rang.len() > 5 || !rang.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some(format!("{annee}-{rang}"))
+    let siecle = if annee.len() == 2 { "19" } else { "" };
+    Some(format!("{siecle}{annee}-{rang}"))
+}
+
+/// The other spellings a title gives the head number of `name`: `67-223` for
+/// `1967-223`, `2024/1348` for an act of the Union.
+pub fn number_spellings(name: &str) -> Vec<String> {
+    let Some(num) = head_number(name) else {
+        return Vec::new();
+    };
+    let (annee, rang) = num
+        .split_once('-')
+        .expect("head_number joins year and rank");
+    let mut out = vec![format!("{annee}/{rang}")];
+    if let Some(yy) = annee.strip_prefix("19") {
+        out.push(format!("{yy}-{rang}"));
+    }
+    out
+}
+
+/// A JORF title ends on the call of its footnote, « … de finances pour 2026 (1) ».
+fn without_note_call(title: &str) -> &str {
+    let t = title.trim_end();
+    t.strip_suffix(')')
+        .and_then(|t| t.rsplit_once('('))
+        .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(t, |(head, _)| head.trim_end())
+}
+
+/// Words that join a text's name without naming anything.
+const CONNECTORS: &[&str] = &[
+    "de", "du", "des", "d", "la", "le", "les", "l", "au", "aux", "et", "en",
+];
+
+fn words_key(name: &str) -> String {
+    slug(name, '-')
+        .split('-')
+        .filter(|w| !CONNECTORS.contains(w))
+        .collect()
 }
 
 /// Choisit le candidat que `demande` désigne parmi `candidats` — chacun donné
@@ -86,7 +128,9 @@ pub fn pick(demande: &str, candidats: &[(&str, &str)]) -> Option<(usize, Rule)> 
     let hits: Vec<usize> = candidats
         .iter()
         .enumerate()
-        .filter(|(_, (s, t))| match_key(s) == cle || match_key(t) == cle)
+        .filter(|(_, (s, t))| {
+            match_key(s) == cle || match_key(t) == cle || match_key(without_note_call(t)) == cle
+        })
         .map(|(i, _)| i)
         .collect();
     if let Some(hit) = unique(hits, Rule::Cle) {
@@ -113,7 +157,18 @@ pub fn pick(demande: &str, candidats: &[(&str, &str)]) -> Option<(usize, Rule)> 
         .filter(|(_, (s, t))| match_key(s).starts_with(&cle) || match_key(t).starts_with(&cle))
         .map(|(i, _)| i)
         .collect();
-    unique(hits, Rule::Prefixe)
+    if let Some(hit) = unique(hits, Rule::Prefixe) {
+        return Some(hit);
+    }
+
+    let mots = words_key(demande);
+    let hits: Vec<usize> = candidats
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, t))| words_key(t) == mots)
+        .map(|(i, _)| i)
+        .collect();
+    unique(hits, Rule::Words)
 }
 
 #[cfg(test)]
@@ -177,15 +232,15 @@ mod tests {
     fn numero_de_tete_seulement() {
         assert_eq!(
             head_number("loi-n-65-557-du-10-juillet-1965-fixant-le-statut"),
-            Some("65-557".into())
+            Some("1965-557".into())
         );
         assert_eq!(
             head_number("loi-65-557-du-10-juillet-1965"),
-            Some("65-557".into())
+            Some("1965-557".into())
         );
         assert_eq!(
             head_number("Loi n° 78-17 du 6 janvier 1978 relative à l'informatique"),
-            Some("78-17".into())
+            Some("1978-17".into())
         );
         assert_eq!(
             head_number("reglement-ue-2024-1689-du-parlement-europeen"),
@@ -279,5 +334,84 @@ mod tests {
             pick("code-rural-et-de-la-peche-maritime", &candidats),
             Some((1, Rule::Cle))
         );
+    }
+
+    #[test]
+    fn a_number_reads_its_year_in_four_digits() {
+        assert_eq!(
+            head_number("loi-1965-557"),
+            head_number("loi-n-65-557-du-10-juillet-1965")
+        );
+        assert_eq!(head_number("decret-1967-223"), Some("1967-223".into()));
+        let candidats = [
+            (
+                "loi-n-85-1470-du-31-decembre-1985-modifiant-la-loi-n-65-557-du-10-juillet-1965",
+                "Loi n° 85-1470 du 31 décembre 1985 modifiant la loi n° 65-557 du 10 juillet 1965",
+            ),
+            (
+                "loi-n-65-557-du-10-juillet-1965-fixant-le-statut-de-la-copropriete-des-immeubles",
+                "Loi n° 65-557 du 10 juillet 1965 fixant le statut de la copropriété des immeubles bâtis",
+            ),
+        ];
+        assert_eq!(pick("loi-1965-557", &candidats), Some((1, Rule::Numero)));
+    }
+
+    #[test]
+    fn a_title_is_named_without_its_footnote_call() {
+        let candidats = [
+            (
+                "loi-n-2026-103-du-19-fevrier-2026-de-finances-pour-2026-1",
+                "LOI n° 2026-103 du 19 février 2026 de finances pour 2026 (1)",
+            ),
+            (
+                "loi-n-2026-103-du-19-fevrier-2026-de-finances-pour-2026-rectificatif",
+                "LOI n° 2026-103 du 19 février 2026 de finances pour 2026 (rectificatif)",
+            ),
+        ];
+        assert_eq!(
+            pick(
+                "loi-n-2026-103-du-19-fevrier-2026-de-finances-pour-2026",
+                &candidats
+            ),
+            Some((0, Rule::Cle))
+        );
+    }
+
+    #[test]
+    fn a_number_is_searched_as_titles_spell_it() {
+        assert_eq!(
+            number_spellings("decret-1967-223"),
+            vec!["1967/223", "67-223"]
+        );
+        assert_eq!(
+            number_spellings("reglement-ue-2024-1348"),
+            vec!["2024/1348"]
+        );
+        assert!(number_spellings("code-du-travail").is_empty());
+    }
+
+    #[test]
+    fn a_code_named_without_its_connectors_is_that_code() {
+        let candidats = [
+            ("code-du-travail", "Code du travail"),
+            ("code-du-travail-maritime", "Code du travail maritime"),
+            ("code-de-l-education", "Code de l'éducation"),
+            (
+                "code-de-l-action-sociale-et-des-familles",
+                "Code de l'action sociale et des familles",
+            ),
+        ];
+        assert_eq!(pick("code-travail", &candidats), Some((0, Rule::Words)));
+        assert_eq!(pick("code-education", &candidats), Some((2, Rule::Words)));
+        assert_eq!(
+            pick("code-action-sociale-familles", &candidats),
+            Some((3, Rule::Words))
+        );
+        assert_eq!(pick("code-sociale-familles", &candidats), None);
+        let deux = [
+            ("code-du-travail", "Code du travail"),
+            ("code-du-travail", "Code du travail"),
+        ];
+        assert_eq!(pick("code-travail", &deux), None);
     }
 }

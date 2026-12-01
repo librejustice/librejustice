@@ -15,6 +15,12 @@ pub struct NormPassageInput {
     pub texte: String,
 }
 
+/// One version of the embedding queue and the bytes of its text.
+pub struct NormQueued {
+    pub article_id: i64,
+    pub bytes: usize,
+}
+
 /// The vectors of one article version's passages in order, with the checksum
 /// of the version they were cut from.
 pub struct NormPassageWrite {
@@ -23,24 +29,40 @@ pub struct NormPassageWrite {
     pub embeddings: Vec<Vec<f32>>,
 }
 
+/// A version whose text weighs this much or more is embedded only by a run that takes the
+/// whole queue.
+const MAX_TEXT_BYTES: i32 = 4 * 1024 * 1024;
+
 impl DecisionRepository<'_> {
-    /// The norms searched with a text whose passages are missing or were cut
-    /// from another checksum, newest first.
+    /// The norms searched whose passages are missing, then those whose passages were cut
+    /// from another checksum, each newest first; `whole` takes the texts of
+    /// [`MAX_TEXT_BYTES`] or more as well. The parliamentary questions wait for their own vectors.
     #[tracing::instrument(name = "db.norm_embed_queue", skip(self), fields(db.system = "postgresql"))]
-    pub async fn norm_embed_queue(&self) -> Result<Vec<i64>> {
+    pub async fn norm_embed_queue(&self, whole: bool) -> Result<Vec<NormQueued>> {
+        let max_bytes = match whole {
+            true => i32::MAX,
+            false => MAX_TEXT_BYTES,
+        };
         let rows = self
             .conn
             .query(
-                "SELECT a.id FROM legal_article a
+                "SELECT a.id, octet_length(a.texte) FROM legal_article a
+                 LEFT JOIN legal_article_passage p ON p.article_id = a.id AND p.passage_index = 0
                  WHERE a.kind = 'article' AND a.searchable AND a.texte <> ''
-                   AND NOT EXISTS (SELECT 1 FROM legal_article_passage p
-                                   WHERE p.article_id = a.id AND p.passage_index = 0
-                                     AND p.content_checksum = a.content_checksum)
-                 ORDER BY a.id DESC",
-                &[],
+                   AND octet_length(a.texte) < $1
+                   AND (a.nature IS NULL OR a.nature <> ALL($2))
+                   AND (p.article_id IS NULL OR p.content_checksum <> a.content_checksum)
+                 ORDER BY p.article_id IS NOT NULL, a.id DESC",
+                &[&max_bytes, &lj_norm::category::PARLIAMENT_NATURES],
             )
             .await?;
-        Ok(rows.iter().map(|r| r.get(0)).collect())
+        Ok(rows
+            .iter()
+            .map(|r| NormQueued {
+                article_id: r.get(0),
+                bytes: r.get::<_, i32>(1) as usize,
+            })
+            .collect())
     }
 
     /// The inputs of `ids` still in the table.

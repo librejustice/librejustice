@@ -139,6 +139,7 @@ pub fn ResultCard(
     });
     let jurisdiction_type = hit.jurisdiction_type;
     let snippet = hit.best_chunk.snippet.clone();
+    let summary_lang = hit.summary_lang.clone();
 
     let hit_solution = hit.solution.clone();
     let hit_publication_codes = hit.publication_codes.clone();
@@ -168,6 +169,7 @@ pub fn ResultCard(
             Some(shown) => view! {
                 <SummaryFold
                     text=shown.text
+                    lang=summary_lang.clone()
                     class="text-[0.95rem] leading-relaxed text-[var(--color-ink-muted)]"
                 >
                     <SummaryBadge jurisdiction_type court=shown.court class="mr-2 align-middle" />

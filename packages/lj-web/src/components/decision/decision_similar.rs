@@ -46,6 +46,19 @@ pub fn SimilarCardsSkeleton(#[prop(default = 4)] count: usize) -> impl IntoView 
     }
 }
 
+/// A full section's stand-in, its heading at its measured width: the panel holds two of them.
+#[component]
+fn SimilarSectionSkeleton(heading: &'static str) -> impl IntoView {
+    view! {
+        <section class="flex flex-col gap-3" aria-hidden="true">
+            <div class="flex h-6 items-center">
+                <Skeleton class=format!("h-5 {heading}") />
+            </div>
+            <SimilarCardsSkeleton />
+        </section>
+    }
+}
+
 #[component]
 pub fn DecisionSimilar(
     principe: Vec<SimilarDecisionHit>,
@@ -55,7 +68,13 @@ pub fn DecisionSimilar(
     #[prop(optional)] loading: bool,
 ) -> impl IntoView {
     let ui = &use_ui().decision;
-    let loading_view = loading.then(|| view! { <SimilarCardsSkeleton /> }.into_any());
+    let loading_view = loading.then(|| {
+        view! {
+            <SimilarSectionSkeleton heading="w-56" />
+            <SimilarSectionSkeleton heading="w-52" />
+        }
+        .into_any()
+    });
 
     let error_msg = error.as_ref().map(|failure| failure.text(&use_ui().shell));
     let error_view = (!loading)
@@ -175,12 +194,20 @@ fn SimilarCard(hit: SimilarDecisionHit, fold: Fold) -> impl IntoView {
             hit.summary_quote.as_ref(),
             hit.summary_body.as_ref(),
         )
-        .text;
+        .plain();
         let excerpt = match fold {
             Fold::Head => first_sentence(&full),
             Fold::Lines => full.clone(),
         };
-        view! { <ExpandableSummary excerpt=excerpt full=full clamp="line-clamp-3" /> }.into_any()
+        view! {
+            <ExpandableSummary
+                excerpt=excerpt
+                full=full
+                clamp="line-clamp-3"
+                lang=hit.summary_lang.clone()
+            />
+        }
+        .into_any()
     });
 
     view! {

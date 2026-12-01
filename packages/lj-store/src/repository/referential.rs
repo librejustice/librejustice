@@ -16,13 +16,15 @@ use super::types::{
     FacetValueRow, Fraicheur, InstrumentCandidate, InstrumentResolution, JurisdictionRow,
     LawCodeSummaryRow, LawVersionRow, LegalArticleRow, LegalLinkOwner, LegalLinkRow,
     LegalTextCatalogRow, LegalTextRow, NamedText, PlaceFilter, ReferentialRef, SeededJurisdiction,
-    SitemapArticle, SlugSourceRow, TextListRow, TocArticleRow, TocReadingRow, TreatyTitle,
+    SitemapArticle, SlugSourceRow, TextListRow, TocArticleRow, TocReadingRow, TreatyRecord,
+    TreatyTitle,
 };
 use super::DecisionRepository;
 use crate::error::{Result, StoreError};
 use chrono::NaiveDate;
 use lj_core::normalizer::normalize_chars;
 use lj_norm::jurisdiction_path::jurisdiction_paths;
+use pgvector::Vector;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use tokio_postgres::types::ToSql;
@@ -202,18 +204,19 @@ impl DecisionRepository<'_> {
         Ok(written)
     }
 
-    /// The nodes of the seat axis, as the nightly snapshot counted them. The
-    /// filter refuses a path absent from here rather than serving an empty page.
-    #[tracing::instrument(name = "db.load_seat_paths", skip(self), fields(db.system = "postgresql"))]
-    pub async fn load_seat_paths(&self) -> Result<Vec<String>> {
+    /// The nodes of the seat axis and their decisions, as the nightly snapshot
+    /// counted them. The filter refuses a path absent from here rather than
+    /// serving an empty page.
+    #[tracing::instrument(name = "db.load_seat_counts", skip(self), fields(db.system = "postgresql"))]
+    pub async fn load_seat_counts(&self) -> Result<Vec<(String, i64)>> {
         let rows = self
             .conn
             .query(
-                "SELECT value FROM corpus_counts WHERE dimension = 'seat'",
+                "SELECT value, n FROM corpus_counts WHERE dimension = 'seat'",
                 &[],
             )
             .await?;
-        Ok(rows.iter().map(|r| r.get(0)).collect())
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
     /// Idempotent upsert of a text on its `text_uid`. `title_key`
@@ -795,7 +798,8 @@ impl DecisionRepository<'_> {
             .query(
                 "SELECT jurisdiction, slug FROM legal_text WHERE slug IS NOT NULL \
                  UNION SELECT t.jurisdiction, r.ancien_slug FROM legal_text_slug_redirect r \
-                 JOIN legal_text t USING (text_uid)",
+                 JOIN legal_text t USING (text_uid) \
+                 UNION SELECT 'FR', slug FROM parliament_document WHERE slug IS NOT NULL",
                 &[],
             )
             .await?;
@@ -1708,11 +1712,13 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
-    /// EU fund in the DB, one row per text holding `eu-law`/`eur-lex` articles:
+    /// EU fund in the DB, one unordered row per EU text holding `eu-law`/`eur-lex` articles:
     /// `(text_uid, celex, versions, title, nature, jurisdiction, date_texte)`,
     /// the CELEX read off `legal_article.source_url`. Two figures say where the
     /// sync stopped and neither does alone: the CELEX of the most recent
-    /// version, and how many version rows the act holds. Before its series was
+    /// version, the last in reading order on a tie, which leaves out the
+    /// preamble read from the act as adopted, and how many version rows the act
+    /// holds. Before its series was
     /// loaded, an act's single row already carried the latest CELEX.
     #[allow(clippy::type_complexity)]
     pub async fn eu_law_registry(
@@ -1728,34 +1734,55 @@ impl DecisionRepository<'_> {
             Option<NaiveDate>,
         )>,
     > {
-        let rows = self
-            .conn
-            .query(
-                "SELECT DISTINCT ON (t.text_uid)
-                        t.text_uid, regexp_replace(a.source_url, '^.*/celex/', ''),
-                        count(*) OVER (PARTITION BY t.text_uid),
-                        t.title, t.nature, t.jurisdiction, t.date_texte
-                 FROM legal_article a
-                 JOIN legal_text t USING (text_uid)
-                 WHERE a.source IN ('eu-law', 'eur-lex') AND a.source_url LIKE '%/celex/%'
-                 ORDER BY t.text_uid, a.date_debut DESC",
-                &[],
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .map(|r| {
-                (
-                    r.get(0),
-                    r.get(1),
-                    r.get(2),
-                    r.get(3),
-                    r.get(4),
-                    r.get(5),
-                    r.get(6),
+        // Each EU text's rows through the primary key, 8 s warm and 38 s cold on
+        // 27/11/2026 where a scan of `legal_article` took 58 s: past the pool's
+        // `statement_timeout`, lifted in its own transaction.
+        self.conn.batch_execute("BEGIN").await?;
+        let result = async {
+            self.conn
+                .batch_execute("SET LOCAL statement_timeout = 0")
+                .await?;
+            let rows = self
+                .conn
+                .query(
+                    "SELECT t.text_uid, regexp_replace(x.source_url, '^.*/celex/', ''), x.n,
+                            t.title, t.nature, t.jurisdiction, t.date_texte
+                     FROM legal_text t
+                     CROSS JOIN LATERAL (
+                         SELECT a.source_url, count(*) OVER () AS n
+                         FROM legal_article a
+                         WHERE a.text_uid = t.text_uid
+                           AND a.source IN ('eu-law', 'eur-lex') AND a.source_url LIKE '%/celex/%'
+                         ORDER BY a.date_debut DESC, a.position DESC NULLS LAST
+                         LIMIT 1
+                     ) x
+                     WHERE t.jurisdiction = 'EU'",
+                    &[],
                 )
-            })
-            .collect())
+                .await?;
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    (
+                        r.get(0),
+                        r.get(1),
+                        r.get(2),
+                        r.get(3),
+                        r.get(4),
+                        r.get(5),
+                        r.get(6),
+                    )
+                })
+                .collect())
+        }
+        .await;
+        match &result {
+            Ok(_) => self.conn.batch_execute("COMMIT").await?,
+            Err(_) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+            }
+        }
+        result
     }
 
     /// Page keyset de toutes les versions d'articles à corps, ordonnée par la PK
@@ -1865,6 +1892,19 @@ impl DecisionRepository<'_> {
             )
             .await?;
         Ok(n)
+    }
+
+    /// Moves every row of a text `n` places down its reading order. Returns the rows moved.
+    #[tracing::instrument(name = "db.shift_article_positions", skip(self), fields(db.system = "postgresql"))]
+    pub async fn shift_article_positions(&self, text_uid: &str, n: i32) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE legal_article SET position = position + $2 \
+                 WHERE text_uid = $1 AND position IS NOT NULL",
+                &[&text_uid, &n],
+            )
+            .await?)
     }
 
     /// Collapse des doublons diffuseur : supprime les coquilles `LEGITEXT` vides
@@ -2284,7 +2324,8 @@ impl DecisionRepository<'_> {
     ///    juillet 1989 »): when several texts answer to the same name, usage
     ///    decides, and no string derives it;
     /// 4. **fallback** on the « did you mean » candidates
-    ///    ([`lj_norm::instrument_match::pick`]), which demands a single target.
+    ///    ([`lj_norm::instrument_match::pick`]), which demands a single target
+    ///    in the jurisdiction asked, in France when none is and the others tie.
     ///
     /// A caller who writes the real name of the text is right; answering
     /// « unknown » sends them to correct what is correct.
@@ -2307,11 +2348,17 @@ impl DecisionRepository<'_> {
                 },
             )
         };
-        if let Some(hit) = canonique(
-            self.referential_ref(&lj_fold::slug(value, '-'), jurisdiction)
-                .await?,
-        ) {
-            return Ok(hit);
+        // With no jurisdiction asked, France wins over a slug only foreign texts carry.
+        let direct = self
+            .referential_ref(&lj_fold::slug(value, '-'), jurisdiction)
+            .await?;
+        let foreign = direct
+            .as_ref()
+            .is_some_and(|(_, _, _, j)| jurisdiction.is_none() && j != "FR");
+        if !foreign {
+            if let Some(hit) = canonique(direct.clone()) {
+                return Ok(hit);
+            }
         }
         if let Some(text_uid) = lj_norm::text_identity::bofip_uid(value) {
             if let Some((slug, jurisdiction)) = self.text_ref_by_uid(&text_uid).await? {
@@ -2340,19 +2387,31 @@ impl DecisionRepository<'_> {
             .suggest_instruments(value, RELAX_CANDIDATES)
             .await
             .unwrap_or_default();
-        let paires: Vec<(&str, &str)> = candidates
-            .iter()
-            .map(|c| (c.slug.as_str(), c.title.as_str()))
-            .collect();
-        match lj_norm::instrument_match::pick(value, &paires) {
-            Some((i, regle)) => Ok(InstrumentResolution::Rattrape {
-                slug: candidates[i].slug.clone(),
-                text_uid: candidates[i].text_uid.clone(),
-                jurisdiction: candidates[i].jurisdiction.clone(),
+        let pick_in = |within: &dyn Fn(&InstrumentCandidate) -> bool| {
+            let held: Vec<&InstrumentCandidate> = candidates.iter().filter(|c| within(c)).collect();
+            let paires: Vec<(&str, &str)> = held
+                .iter()
+                .map(|c| (c.slug.as_str(), c.title.as_str()))
+                .collect();
+            lj_norm::instrument_match::pick(value, &paires).map(|(i, regle)| (held[i], regle))
+        };
+        let picked = match jurisdiction {
+            Some(j) => pick_in(&|c| c.jurisdiction == j),
+            None if foreign => pick_in(&|c| c.jurisdiction == "FR"),
+            None => pick_in(&|_| true).or_else(|| pick_in(&|c| c.jurisdiction == "FR")),
+        };
+        if let Some((c, regle)) = picked {
+            return Ok(InstrumentResolution::Rattrape {
+                slug: c.slug.clone(),
+                text_uid: c.text_uid.clone(),
+                jurisdiction: c.jurisdiction.clone(),
                 regle,
-            }),
-            None => Ok(InstrumentResolution::Inconnu { candidates }),
+            });
         }
+        if let Some(hit) = canonique(direct) {
+            return Ok(hit);
+        }
+        Ok(InstrumentResolution::Inconnu { candidates })
     }
 
     /// Codes de juridiction portant un tiret. Doit rendre vide : le rattrapage
@@ -2643,6 +2702,26 @@ impl DecisionRepository<'_> {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
+    /// `(text_uid, slug, title, jurisdiction)` of the texts among `text_uids` the base holds.
+    #[tracing::instrument(name = "db.text_titles", skip(self), fields(db.system = "postgresql"))]
+    pub async fn text_titles(
+        &self,
+        text_uids: &[&str],
+    ) -> Result<Vec<(String, String, String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT text_uid, slug, title, jurisdiction FROM legal_text
+                 WHERE text_uid = ANY($1) AND slug IS NOT NULL",
+                &[&text_uids],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+            .collect())
+    }
+
     /// `(slug, jurisdiction)` of a Légifrance text id (`LEGITEXT…`, `JORFTEXT…`).
     #[tracing::instrument(name = "db.text_ref_by_uid", skip(self), fields(db.system = "postgresql"))]
     pub async fn text_ref_by_uid(&self, text_uid: &str) -> Result<Option<(String, String)>> {
@@ -2671,6 +2750,46 @@ impl DecisionRepository<'_> {
             )
             .await?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// `(slug, jurisdiction, base)` of the collective agreements holding the piece
+    /// `KALITEXT…`: the agreement whose base text it is, else those holding its
+    /// articles, keyed `{piece}-{num}`. The key range is bounded by the next id,
+    /// the database collation ignoring the hyphen.
+    #[tracing::instrument(name = "db.piece_texts", skip(self), fields(db.system = "postgresql"))]
+    pub async fn piece_texts(&self, piece: &str) -> Result<Vec<(String, String, bool)>> {
+        let key = piece.to_lowercase();
+        let digits = key.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let next = format!(
+            "{}{:0width$}",
+            &key[..key.len() - digits.len()],
+            digits
+                .parse::<u64>()
+                .map_err(|e| StoreError::Invalid(format!("piece id {piece}: {e}")))?
+                + 1,
+            width = digits.len()
+        );
+        let rows = self
+            .conn
+            .query(
+                "SELECT slug, jurisdiction, true FROM legal_text \
+                  WHERE text_uid >= 'KALICONT' AND text_uid < 'KALICONU' \
+                    AND base_piece_uid = $1 \
+                 UNION \
+                 SELECT t.slug, t.jurisdiction, false FROM legal_text t \
+                  WHERE t.text_uid IN ( \
+                    SELECT a.text_uid FROM legal_article a \
+                     WHERE a.text_uid >= 'KALICONT' AND a.text_uid < 'KALICONU' \
+                       AND a.num_key >= $2 AND a.num_key < $3 \
+                       AND a.num_key LIKE $2 || '-%') \
+                 LIMIT 3",
+                &[&piece, &key, &next],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
     }
 
     /// Suggestions pour une valeur d'instrument inconnue : candidats par BM25 sur
@@ -2703,6 +2822,8 @@ impl DecisionRepository<'_> {
         needle: &str,
         limit: i64,
     ) -> Result<Vec<InstrumentCandidate>> {
+        let spellings = lj_norm::instrument_match::number_spellings(needle);
+        let numbers = (!spellings.is_empty()).then(|| spellings.join(" "));
         let rows = self
             .conn
             .query(
@@ -2711,6 +2832,7 @@ impl DecisionRepository<'_> {
                     WHERE id @@@ paradedb.match('title', replace($1, '-', ' ')) \
                        OR ($1 ~ '[0-9]+-[0-9]+' \
                            AND id @@@ paradedb.match('title', substring($1 from '[0-9]+-[0-9]+'))) \
+                       OR id @@@ paradedb.match('title', coalesce($3, replace($1, '-', ' '))) \
                     ORDER BY paradedb.score(id) DESC LIMIT 200) \
                  SELECT slug, title, text_uid, jurisdiction FROM cand \
                   WHERE slug IS NOT NULL \
@@ -2719,7 +2841,7 @@ impl DecisionRepository<'_> {
                   ORDER BY coalesce(nullif(position(substring($1 from '[0-9]+-[0-9]+') in slug), 0), 9999), \
                   GREATEST(similarity($1, slug), similarity($1, title)) DESC, \
                   length(title), title LIMIT $2",
-                &[&needle, &limit],
+                &[&needle, &limit, &numbers],
             )
             .await?;
         Ok(rows
@@ -3296,6 +3418,40 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
+    /// The `INTL` texts, each with whether it holds an article a source other than `source`
+    /// wrote, and its numbers. The `unique` article of a publication decree that holds only its
+    /// signatures is no article of the treaty, unless the record is a letter.
+    pub async fn treaty_records(&self, source: &str) -> Result<Vec<TreatyRecord>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT t.text_uid, t.title, t.title_key, t.nature, t.date_texte,
+                        EXISTS (SELECT 1 FROM legal_article a
+                                 WHERE a.text_uid = t.text_uid AND a.source IS DISTINCT FROM $1
+                                   AND NOT (a.num_key = 'unique' AND t.nature <> 'LETTRE'
+                                            AND left(a.texte, 100)
+                                                ~* 'pr[ée]sident de la r[ée]publique\\s*:')),
+                        ARRAY(SELECT l.value FROM legal_text_alias l
+                               WHERE l.text_uid = t.text_uid AND l.kind = 'number')
+                   FROM legal_text t
+                  WHERE t.jurisdiction = 'INTL'",
+                &[&source],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| TreatyRecord {
+                text_uid: r.get(0),
+                title: r.get(1),
+                title_key: r.get(2),
+                nature: r.get(3),
+                date_texte: r.get(4),
+                articles: r.get(5),
+                numbers: r.get(6),
+            })
+            .collect())
+    }
+
     /// Writes the parties of each text, `None` when unknown, to the rows whose
     /// list changes. Returns how many it wrote.
     pub async fn write_treaty_parties(&self, rows: &[(String, Option<Vec<&str>>)]) -> Result<u64> {
@@ -3711,7 +3867,7 @@ impl DecisionRepository<'_> {
                       SELECT DISTINCT ON (a.text_uid, a.num_key)
                              a.text_uid, a.slug, a.code_title, a.num, a.num_key,
                              a.title_path, coalesce(a.status, '') AS status, a.source,
-                             a.date_debut, a.date_fin, a.text_date, a.texte,
+                             a.date_debut, a.date_fin, a.text_date, a.texte, a.language,
                              a.jurisdiction, {score} AS score,
                              EXISTS (SELECT 1 FROM legal_article_usage u
                                      WHERE u.text_uid = a.text_uid
@@ -3777,7 +3933,7 @@ impl DecisionRepository<'_> {
                     SELECT DISTINCT ON (a.text_uid, a.num_key)
                            a.text_uid, a.slug, a.code_title, a.num, a.num_key,
                            a.title_path, coalesce(a.status, '') AS status, a.source,
-                           a.date_debut, a.date_fin, a.text_date, a.texte,
+                           a.date_debut, a.date_fin, a.text_date, a.texte, a.language,
                            a.jurisdiction, j.score
                     FROM (
                       SELECT a.id, paradedb.score(a.id) AS score
@@ -3838,7 +3994,7 @@ impl DecisionRepository<'_> {
                        '' AS num_key, NULL::text AS title_path,
                        coalesce(t.status, '') AS status, '' AS source,
                        NULL::date AS date_debut, NULL::date AS date_fin, t.text_date,
-                       NULL::text AS texte, t.jurisdiction
+                       NULL::text AS texte, NULL::text AS language, t.jurisdiction
                 FROM legal_text t
                 WHERE {cond}
                   AND t.slug IS NOT NULL
@@ -3883,7 +4039,7 @@ impl DecisionRepository<'_> {
     ) -> Result<Option<ArticleSearchRow>> {
         const COLS: &str = "text_uid, slug, code_title, num, num_key, title_path, \
                             coalesce(status, '') AS status, source, date_debut, date_fin, \
-                            text_date, texte, jurisdiction";
+                            text_date, texte, language, jurisdiction";
         let row = match at {
             Some(d) => {
                 self.conn
@@ -3919,15 +4075,218 @@ impl DecisionRepository<'_> {
         Ok(row.as_ref().map(article_search_row))
     }
 
+    /// The vector leg of [`Self::search_articles`], a statement of its own on a connection of
+    /// its own, so it runs beside the usage leg: the passages of `legal_article_passage`
+    /// nearest `query_vec`, the vector of `query`, each voting for its article version when
+    /// that version is served, as the ids of those versions, nearest first. Under a named
+    /// text, all of its passages are ranked exactly. Past `budget` the base cancels it.
+    #[tracing::instrument(name = "db.article_vector_leg", skip_all, fields(db.system = "postgresql"))]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn article_vector_leg(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        home: &[&str],
+        places: &PlaceFilter,
+        text_uid: Option<&str>,
+        jurisdictions: &[&str],
+        source: Option<&str>,
+        category: Option<(&str, bool)>,
+        at: Option<NaiveDate>,
+        valid_from: Option<NaiveDate>,
+        budget: Option<std::time::Duration>,
+    ) -> Result<Vec<i64>> {
+        let scope = searched_scope(query, home, jurisdictions, valid_from, at);
+        let mut params = ArticleSearchParams::empty();
+        let (mut art_read, _, dropped) = params.push_filters(text_uid, source, category);
+        let (art_scope, _) = params.push_scope(&scope);
+        art_read.push_str(&art_scope);
+        art_read.push_str(&params.push_bounds(&scope));
+        art_read.push_str(&dropped.row("a.jurisdiction", "a.nature"));
+        let art_place = params.push_places(&places.articles).row("a");
+        let date_sql = sql_date_expr(at);
+        let (valid_a, norm_a, pick_a) = (
+            article_valid_at("a", &date_sql),
+            article_is_norm("a"),
+            article_pick_order("a"),
+        );
+        let art_key = "CASE WHEN a.num = '' THEN '' ELSE a.num_key END";
+        let v_ph = params.push(Box::new(Vector::from(query_vec.to_vec())));
+        let distance =
+            format!("p.embedding <=> quantize_to_rabitq4(${v_ph}::vector)::rabitq4(512)");
+        let nearest = match text_uid {
+            Some(_) => format!(
+                "SELECT p.article_id, {distance} AS distance
+                 FROM (SELECT p.article_id, p.embedding
+                       FROM legal_article_passage p
+                       JOIN legal_article a ON a.id = p.article_id
+                       WHERE TRUE{art_read}
+                       OFFSET 0) p
+                 ORDER BY distance LIMIT {NORM_VECTOR_FETCH}"
+            ),
+            None => format!(
+                "SELECT p.article_id, {distance} AS distance
+                 FROM legal_article_passage p
+                 ORDER BY distance LIMIT {NORM_VECTOR_FETCH}"
+            ),
+        };
+        let sql = format!(
+            "
+            SELECT x.id
+            FROM (
+              SELECT DISTINCT ON (a.text_uid, {art_key}) a.id, {art_key} AS num_key, j.distance
+              FROM ({nearest}) j
+              JOIN LATERAL (
+                SELECT a.* FROM legal_article a WHERE a.id = j.article_id LIMIT 1
+              ) a ON true
+              WHERE a.searchable AND {valid_a} AND {norm_a}{art_read}{art_place}
+              ORDER BY a.text_uid, {art_key}, j.distance, {pick_a}
+            ) x
+            ORDER BY x.distance, x.num_key
+            LIMIT {ARTICLE_LEG_LIMIT}
+            "
+        );
+        let timeout = match budget {
+            Some(b) => format!("; SET LOCAL statement_timeout = {}", b.as_millis()),
+            None => String::new(),
+        };
+        self.conn
+            .batch_execute(&format!(
+                "BEGIN; SET LOCAL vchordrq.probes = {NORM_VECTOR_PROBES}{timeout}"
+            ))
+            .await?;
+        match self.conn.query(&sql, &params.refs()).await {
+            Ok(rows) => {
+                self.conn.batch_execute("COMMIT").await?;
+                Ok(rows.iter().map(|r| r.get(0)).collect())
+            }
+            Err(e) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+                Err(e.into())
+            }
+        }
+    }
+
+    /// The usage leg of [`Self::search_articles`], a statement of its own: the
+    /// query's grams against the bags of citation contexts
+    /// (`legal_article.usage_terms`), as the ids of the article versions served,
+    /// best first. Empty on a reference or navigational query, where the leg is
+    /// cut. It costs nine tenths of the search (1.5 to 2.3 s of 1.7 to 2.5 s,
+    /// 19/11/2026), so a base too loaded to finish it can leave the others to answer.
+    #[tracing::instrument(name = "db.article_usage_leg", skip_all, fields(db.system = "postgresql"))]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn article_usage_leg(
+        &self,
+        query: &str,
+        home: &[&str],
+        places: &PlaceFilter,
+        text_uid: Option<&str>,
+        jurisdictions: &[&str],
+        source: Option<&str>,
+        category: Option<(&str, bool)>,
+        at: Option<NaiveDate>,
+        valid_from: Option<NaiveDate>,
+    ) -> Result<Vec<i64>> {
+        if lj_textsearch::usage::usage_reference_or_nav_query(query) {
+            return Ok(Vec::new());
+        }
+        let scope = searched_scope(query, home, jurisdictions, valid_from, at);
+        let mut params = ArticleSearchParams::empty();
+        let (mut art_read, _, dropped) = params.push_filters(text_uid, source, category);
+        let (art_scope, txt_scope) = params.push_scope(&scope);
+        art_read.push_str(&art_scope);
+        art_read.push_str(&params.push_bounds(&scope));
+        art_read.push_str(&dropped.row("a.jurisdiction", "a.nature"));
+        let art_place = params.push_places(&places.articles).row("a");
+        // A filter few bags pass otherwise walks every bag the query matches, one
+        // article lookup each: 26,664 for a code and a date on 29/11/2026, 166,435
+        // buffers for no row. What reads the text alone is applied to the bags.
+        let g_ph = params.push(Box::new(lj_textsearch::usage::usage_grams(query)));
+        let terms = format!("paradedb.match('terms', ${g_ph})");
+        let (bags, texts) = match text_uid {
+            // Boosted to nothing, the term leaves every bag's score as it was.
+            Some(uid) => {
+                let ph = params.push(Box::new(uid.to_string()));
+                (
+                    format!(
+                        "paradedb.boolean(must => ARRAY[{terms}, \
+                         paradedb.boost(0, paradedb.term('text_uid', ${ph}))])"
+                    ),
+                    String::new(),
+                )
+            }
+            // An article's order, nature and paths are its text's. Reading them for
+            // the 6,782 texts that carry bags costs 28,000 buffers, more than the walk
+            // under the default scope: it waits for an order or a category kept.
+            None if !jurisdictions.is_empty() || matches!(category, Some((_, true))) => {
+                let txt_category = dropped.row("t.jurisdiction", "upper(t.nature)");
+                (
+                    terms,
+                    format!(
+                        "\n  AND u.text_uid IN (
+                           SELECT b.text_uid
+                           FROM (SELECT DISTINCT text_uid FROM legal_article_usage) b
+                           JOIN legal_text t ON t.text_uid = b.text_uid
+                           WHERE true{txt_scope}{txt_category}
+                           OFFSET 0)"
+                    ),
+                )
+            }
+            None => (terms, String::new()),
+        };
+        let date_sql = sql_date_expr(at);
+        let (valid_a2, norm_a2) = (article_valid_at("a2", &date_sql), article_is_norm("a2"));
+        let pick_a2 = article_pick_order("a2");
+        // The bags are sorted before the join, so the LIMIT stops the article lookups
+        // once enough bags pass: joined first, a query holding « code » looked up
+        // 53,615 of the 53,787 bags, 2 s.
+        let sql = format!(
+            "
+            SELECT x.id
+            FROM (
+              SELECT a.id, a.num_key, u.score
+              FROM (
+                SELECT u.text_uid, u.num_key, paradedb.score(u.id) AS score
+                FROM legal_article_usage u
+                WHERE u.id @@@ {bags}{texts}
+                ORDER BY paradedb.score(u.id) DESC
+              ) u
+              JOIN LATERAL (
+                SELECT a2.id, a2.text_uid, a2.num_key, a2.source, a2.date_debut,
+                       a2.text_date, a2.searchable, a2.jurisdiction, a2.nature,
+                       a2.jurisdiction_paths
+                FROM legal_article a2
+                WHERE a2.text_uid = u.text_uid AND a2.num_key = u.num_key
+                  AND {valid_a2}
+                  AND {norm_a2}
+                ORDER BY {pick_a2} LIMIT 1
+              ) a ON true
+              WHERE a.searchable{art_read}{art_place}
+              ORDER BY u.score DESC
+              LIMIT {ARTICLE_LEG_LIMIT}
+            ) x
+            ORDER BY x.score DESC, x.num_key
+            "
+        );
+        let rows = self.conn.query(&sql, &params.refs()).await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Recherche plein-texte d'articles (`/recherche-textes`), titre-primaire. Par
     /// jambe, le prédicat combine titre conjonctif normalisé, filet titre OR et
     /// corps ([`article_search_predicates`]) ; la fusion entre les jambes se fait
     /// par rang (RRF, `1/(k + rang)`, jambes bornées à [`ARTICLE_LEG_LIMIT`]).
     ///
     /// Three legs: articles, body texts, and containers (`num = ''` towards
-    /// `/norm/{juris}/{slug}`, ahead at equal rank). Plus, when the query names a code
-    /// of the catalogue, its own legs. Every one of them is bound to the
-    /// corpora [`lj_norm::jurisdictions::query_scope`] resolves.
+    /// `/norm/{juris}/{slug}`, ahead at equal rank), found by their title or by another
+    /// of their titles in `legal_text_alias`, first when one of them is the query whole.
+    /// Plus, when the query names a code
+    /// of the catalogue, its own legs, and the texts held beside in another language.
+    /// Every one of them is bound to the corpora [`lj_norm::jurisdictions::query_scope`]
+    /// resolves. A hit takes the text and language of the leg that ranks it best.
+    ///
+    /// `usage` is what [`Self::article_usage_leg`] returned, empty when it was cut
+    /// or did not finish.
     ///
     /// Articles valides à `at` (`None` = aujourd'hui), une ligne par article. La
     /// recherche à date déplace la fenêtre, pas le corpus : on sert la version
@@ -3945,6 +4304,8 @@ impl DecisionRepository<'_> {
         source: Option<&str>,
         category: Option<(&str, bool)>,
         named: Option<&NamedText>,
+        usage: &[i64],
+        vector: &[i64],
         at: Option<NaiveDate>,
         valid_from: Option<NaiveDate>,
         limit: i64,
@@ -4003,7 +4364,7 @@ impl DecisionRepository<'_> {
                         SELECT DISTINCT ON (a.text_uid, a.num_key)
                                a.text_uid, a.slug, a.code_title AS title, a.num,
                                a.num_key, a.title_path, a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte, j.score
+                               a.date_debut, a.date_fin, a.text_date, a.texte, a.language, j.score
                         FROM (
                           SELECT a.id, paradedb.score(a.id) AS score
                           FROM legal_article a
@@ -4024,8 +4385,8 @@ impl DecisionRepository<'_> {
                     "
                       UNION ALL
                       SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, -3 AS leg
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, -3 AS leg, false AS exact
                       FROM nmd"
                 );
                 if !lj_textsearch::usage::usage_reference_or_nav_query(stripped) {
@@ -4037,7 +4398,7 @@ impl DecisionRepository<'_> {
                       FROM (
                         SELECT a.text_uid, a.slug, a.code_title AS title, a.num,
                                a.num_key, a.title_path, a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte,
+                               a.date_debut, a.date_fin, a.text_date, a.texte, a.language,
                                u.score
                         FROM (
                           SELECT u.text_uid, u.num_key, paradedb.score(u.id) AS score
@@ -4049,7 +4410,7 @@ impl DecisionRepository<'_> {
                         JOIN LATERAL (
                           SELECT a2.text_uid, a2.slug, a2.code_title, a2.num,
                                  a2.num_key, a2.title_path, a2.status,
-                                 a2.source, a2.date_debut, a2.date_fin, a2.texte, a2.searchable,
+                                 a2.source, a2.date_debut, a2.date_fin, a2.texte, a2.language, a2.searchable,
                                  a2.jurisdiction, a2.nature, a2.jurisdiction_paths,
                                  a2.text_date
                           FROM legal_article a2
@@ -4068,8 +4429,8 @@ impl DecisionRepository<'_> {
                         "
                       UNION ALL
                       SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             {ARTICLE_NAMED_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 4 AS leg
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             {ARTICLE_NAMED_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 4 AS leg, false AS exact
                       FROM nmd_us"
                     ));
                 }
@@ -4087,116 +4448,136 @@ impl DecisionRepository<'_> {
                 .filter_map(|e| lj_norm::aliases::conj_title_query(e)),
         );
         cont_alts.dedup();
-        let (cont_cte, cont_union) = match cont_alts.as_slice() {
+        let cont_phs: Vec<usize> = cont_alts
+            .iter()
+            .map(|alt| params.push(Box::new(alt.clone())))
+            .collect();
+        let title_match = |field: &str| {
+            let clauses: Vec<String> = cont_phs
+                .iter()
+                .map(|ph| format!("paradedb.match('{field}', ${ph}, conjunction_mode => true)")) // sql-splice-ok: field name from code
+                .collect();
+            match clauses.as_slice() {
+                [single] => single.clone(),
+                many => format!("paradedb.boolean(should => ARRAY[{}])", many.join(", ")),
+            }
+        };
+        let cont_kept = format!(
+            "coalesce(t.status, 'VIGUEUR') = 'VIGUEUR'{cont_place}
+                          AND t.slug IS NOT NULL
+                          AND {NAVIGABLE_TEXT_NATURES_SQL} AND {TEXT_ROLE_VISIBLE_SQL}
+                          AND EXISTS (SELECT 1 FROM legal_article a
+                                      WHERE a.text_uid = t.text_uid AND a.num <> ''
+                                        AND {valid_a} AND {norm_a}{art_bounds}){txt_filters}"
+        );
+        let cont_hit = |cte: &str| {
+            format!(
+                "
+                      UNION ALL
+                      SELECT text_uid, slug, title, '' AS num, '' AS num_key,
+                             NULL AS title_path, status, source,
+                             NULL::date AS date_debut, NULL::date AS date_fin,
+                             NULL::date AS text_date, NULL::text AS texte, NULL::text AS language,
+                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, -2 AS leg, exact
+                      FROM {cte}"
+            )
+        };
+        let (cont_cte, cont_union) = match cont_phs.as_slice() {
             [_, ..] => {
-                let clauses: Vec<String> = cont_alts
-                    .iter()
-                    .map(|alt| {
-                        let ph = params.push(Box::new(alt.clone()));
-                        format!("paradedb.match('title', ${ph}, conjunction_mode => true)")
-                    })
+                let cont_match = title_match("title");
+                let alias_match = title_match("value");
+                let mut names = vec![query.to_string()];
+                names.extend(lj_norm::aliases::whole_query_expansions(query));
+                names.dedup();
+                let named: Vec<String> = names
+                    .into_iter()
+                    .map(|n| folded_title(&format!("${}::text", params.push(Box::new(n)))))
                     .collect();
-                let cont_match = match clauses.as_slice() {
-                    [single] => single.clone(),
-                    many => format!("paradedb.boolean(should => ARRAY[{}])", many.join(", ")),
-                };
+                let named = named.join(", ");
+                let (title_named, alias_named) = (folded_title("z.title"), folded_title("l.value"));
                 (
                     // Fence `OFFSET 0` : seuls le match titre et la juridiction descendent dans le
                     // scan ParadeDB, les filtres non indexables restent au-dessus.
                     format!(
                         "
                     cont AS (
-                      SELECT z.*, row_number() OVER (ORDER BY z.score DESC, z.slug) AS rk
+                      SELECT y.*, row_number() OVER (ORDER BY y.exact DESC, y.score DESC, y.slug) AS rk
+                      FROM (
+                        SELECT z.*, {title_named} IN ({named}) AS exact
+                        FROM (
+                          SELECT t.text_uid, t.slug, t.title,
+                                 coalesce(t.status, 'VIGUEUR') AS status,
+                                 lower(t.nature) AS source,
+                                 t.score
+                          FROM (
+                            SELECT t.text_uid, t.slug, t.title, t.status, t.nature,
+                                   t.role, t.jurisdiction, paradedb.score(t.id) AS score
+                            FROM legal_text t
+                            WHERE t.id @@@ {cont_match}{txt_scope}
+                            OFFSET 0
+                          ) t
+                          WHERE {cont_kept}
+                          ORDER BY t.score DESC
+                          LIMIT {ARTICLE_LEG_LIMIT}
+                        ) z
+                      ) y
+                    ),
+                    alt AS (
+                      SELECT z.*, row_number() OVER (ORDER BY z.exact DESC, z.score DESC, z.slug) AS rk
                       FROM (
                         SELECT t.text_uid, t.slug, t.title,
                                coalesce(t.status, 'VIGUEUR') AS status,
                                lower(t.nature) AS source,
-                               t.score
+                               s.score, s.exact
                         FROM (
-                          SELECT t.text_uid, t.slug, t.title, t.status, t.nature,
-                                 t.role, t.jurisdiction, paradedb.score(t.id) AS score
-                          FROM legal_text t
-                          WHERE t.id @@@ {cont_match}{txt_scope}
-                          OFFSET 0
-                        ) t
-                        WHERE coalesce(t.status, 'VIGUEUR') = 'VIGUEUR'{cont_place}
-                          AND t.slug IS NOT NULL
-                          AND {NAVIGABLE_TEXT_NATURES_SQL} AND {TEXT_ROLE_VISIBLE_SQL}
-                          AND EXISTS (SELECT 1 FROM legal_article a
-                                      WHERE a.text_uid = t.text_uid AND a.num <> ''
-                                        AND {valid_a} AND {norm_a}{art_bounds}){txt_filters}
-                        ORDER BY t.score DESC
+                          SELECT l.text_uid, max(l.score) AS score,
+                                 bool_or({alias_named} IN ({named})) AS exact
+                          FROM (
+                            SELECT l.text_uid, l.value, paradedb.score(l.id) AS score
+                            FROM legal_text_alias l
+                            WHERE l.id @@@ {alias_match} AND l.kind = 'title'
+                            OFFSET 0
+                          ) l
+                          GROUP BY l.text_uid
+                        ) s
+                        JOIN legal_text t ON t.text_uid = s.text_uid
+                        WHERE {cont_kept}{txt_scope}
+                        ORDER BY s.exact DESC, s.score DESC
                         LIMIT {ARTICLE_LEG_LIMIT}
                       ) z
+                    ),"
+                    ),
+                    format!("{}{}", cont_hit("cont"), cont_hit("alt")),
+                )
+            }
+            [] => (String::new(), String::new()),
+        };
+        // Usage leg: the article versions [`Self::article_usage_leg`] kept, in its order.
+        let (us_cte, us_union) = match usage {
+            [] => (String::new(), String::new()),
+            ids => {
+                let ids_ph = params.push(Box::new(ids.to_vec()));
+                (
+                    format!(
+                        "
+                    us AS (
+                      SELECT a.text_uid, a.slug, a.code_title AS title, a.num,
+                             a.num_key, a.title_path, a.status, a.source,
+                             a.date_debut, a.date_fin, a.text_date, a.texte, a.language, x.rk
+                      FROM unnest(${ids_ph}::bigint[]) WITH ORDINALITY AS x(id, rk)
+                      JOIN legal_article a ON a.id = x.id
                     ),"
                     ),
                     format!(
                         "
                       UNION ALL
-                      SELECT text_uid, slug, title, '' AS num, '' AS num_key,
-                             NULL AS title_path, status, source,
-                             NULL::date AS date_debut, NULL::date AS date_fin,
-                             NULL::date AS text_date, NULL::text AS texte,
-                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, -2 AS leg
-                      FROM cont"
+                      SELECT text_uid, slug, title, num, num_key, title_path,
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             {ARTICLE_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 3 AS leg, false AS exact
+                      FROM us"
                     ),
                 )
             }
-            [] => (String::new(), String::new()),
-        };
-        // Jambe « usage » : grammes de la requête contre les sacs de contextes de
-        // citation (`legal_article.usage_terms`). Elle recouvre la jambe articles, ses
-        // votes se somment. Coupée sur les requêtes-référence et navigationnelles.
-        // The bags are sorted before the join, so the LIMIT stops the article lookups
-        // once enough bags pass: joined first, a query holding « code » looked up
-        // 53,615 of the 53,787 bags, 2 s.
-        let (us_cte, us_union) = if lj_textsearch::usage::usage_reference_or_nav_query(query) {
-            (String::new(), String::new())
-        } else {
-            let g_ph = params.push(Box::new(lj_textsearch::usage::usage_grams(query)));
-            (
-                format!(
-                    "
-                    us AS (
-                      SELECT x.*, row_number() OVER (ORDER BY x.score DESC, x.num_key) AS rk
-                      FROM (
-                        SELECT a.text_uid, a.slug, a.code_title AS title, a.num,
-                               a.num_key, a.title_path, a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte,
-                               u.score
-                        FROM (
-                          SELECT u.text_uid, u.num_key, paradedb.score(u.id) AS score
-                          FROM legal_article_usage u
-                          WHERE u.id @@@ paradedb.match('terms', ${g_ph})
-                          ORDER BY paradedb.score(u.id) DESC
-                        ) u
-                        JOIN LATERAL (
-                          SELECT a2.text_uid, a2.slug, a2.code_title, a2.num,
-                                 a2.num_key, a2.title_path, a2.status,
-                                 a2.source, a2.date_debut, a2.date_fin, a2.texte, a2.searchable,
-                                 a2.jurisdiction, a2.nature, a2.jurisdiction_paths,
-                                 a2.text_date
-                          FROM legal_article a2
-                          WHERE a2.text_uid = u.text_uid AND a2.num_key = u.num_key
-                            AND {valid_a2}
-                            AND {norm_a2}
-                          ORDER BY {pick_a2} LIMIT 1
-                        ) a ON true
-                        WHERE a.searchable{art_read}{art_place}
-                        ORDER BY u.score DESC
-                        LIMIT {ARTICLE_LEG_LIMIT}
-                      ) x
-                    ),"
-                ),
-                format!(
-                    "
-                      UNION ALL
-                      SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             {ARTICLE_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 3 AS leg
-                      FROM us"
-                ),
-            )
         };
         // Jambe usage scopée au numéro cité : les sacs de contextes de citation des
         // seuls articles qui portent le numéro. Le scope passe par le littéral
@@ -4216,7 +4597,7 @@ impl DecisionRepository<'_> {
                       FROM (
                         SELECT a.text_uid, a.slug, a.code_title AS title, a.num,
                                a.num_key, a.title_path, a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte,
+                               a.date_debut, a.date_fin, a.text_date, a.texte, a.language,
                                u.score
                         FROM (
                           SELECT u.text_uid, u.num_key, paradedb.score(u.id) AS score
@@ -4229,7 +4610,7 @@ impl DecisionRepository<'_> {
                         JOIN LATERAL (
                           SELECT a2.text_uid, a2.slug, a2.code_title, a2.num,
                                  a2.num_key, a2.title_path, a2.status,
-                                 a2.source, a2.date_debut, a2.date_fin, a2.texte, a2.searchable,
+                                 a2.source, a2.date_debut, a2.date_fin, a2.texte, a2.language, a2.searchable,
                                  a2.jurisdiction, a2.nature, a2.jurisdiction_paths,
                                  a2.text_date
                           FROM legal_article a2
@@ -4248,8 +4629,8 @@ impl DecisionRepository<'_> {
                         "
                       UNION ALL
                       SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             {ARTICLE_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 5 AS leg
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             {ARTICLE_USAGE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 5 AS leg, false AS exact
                       FROM nus"
                     ),
                 )
@@ -4278,7 +4659,7 @@ impl DecisionRepository<'_> {
                         SELECT DISTINCT ON (a.text_uid, a.num_key)
                                a.text_uid, a.slug, a.code_title AS title, a.num,
                                a.num_key, a.title_path, a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte, j.score
+                               a.date_debut, a.date_fin, a.text_date, a.texte, a.language, j.score
                         FROM (
                           SELECT a.id, paradedb.score(a.id) AS score
                           FROM legal_article a
@@ -4298,9 +4679,38 @@ impl DecisionRepository<'_> {
                         "
                       UNION ALL
                       SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             {ARTICLE_NUM_TITLE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 6 AS leg
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             {ARTICLE_NUM_TITLE_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 6 AS leg, false AS exact
                       FROM numt"
+                    ),
+                )
+            }
+        };
+        let art_key = "CASE WHEN a.num = '' THEN '' ELSE a.num_key END";
+        let (vec_cte, vec_union) = match vector {
+            [] => (String::new(), String::new()),
+            ids => {
+                let ids_ph = params.push(Box::new(ids.to_vec()));
+                (
+                    format!(
+                        "
+                    vec AS (
+                      SELECT a.text_uid, a.slug, a.code_title AS title, a.num,
+                             CASE WHEN a.num = '' THEN '' ELSE a.num_key END AS num_key,
+                             CASE WHEN a.num = '' THEN NULL ELSE a.title_path END AS title_path,
+                             a.status, a.source,
+                             a.date_debut, a.date_fin, a.text_date, a.texte, a.language, x.rk
+                      FROM unnest(${ids_ph}::bigint[]) WITH ORDINALITY AS x(id, rk)
+                      JOIN legal_article a ON a.id = x.id
+                    ),"
+                    ),
+                    format!(
+                        "
+                      UNION ALL
+                      SELECT text_uid, slug, title, num, num_key, title_path,
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             {ARTICLE_VECTOR_WEIGHT} / ({ARTICLE_RRF_K} + rk) AS rrf, 8 AS leg, false AS exact
+                      FROM vec"
                     ),
                 )
             }
@@ -4313,7 +4723,6 @@ impl DecisionRepository<'_> {
         // retenues. Coupe du top-K par score seul, puis fusion par rang. Tiebreak
         // final par `leg` : conteneur, pays nommé, articles domestiques, textes à
         // corps, articles étrangers.
-        let art_key = "CASE WHEN a.num = '' THEN '' ELSE a.num_key END";
         let art_scan = article_leg_scan(
             &art_pred,
             &valid_a,
@@ -4321,9 +4730,59 @@ impl DecisionRepository<'_> {
             &art_filters,
             ARTICLE_LEG_LIMIT,
         );
+        let lt_query = match lj_textsearch::arabic::query_forms(query) {
+            Some(forms) => {
+                let ph = params.push(Box::new(forms));
+                format!(
+                    "paradedb.boolean(should => ARRAY[paradedb.match('texte', $2), \
+                     paradedb.match('texte', ${ph})])"
+                )
+            }
+            None => "paradedb.match('texte', $2)".to_string(),
+        };
+        // Texts held beside in another language: top-K first, then the version read laterally,
+        // since a join costs its filters on the whole articles index (0.9 s of planning, 22/11/2026).
+        let lt_cte = format!(
+            "
+                    lt AS (
+                      SELECT y.*, row_number() OVER (ORDER BY y.score DESC, y.num_key) AS rk
+                      FROM (
+                        SELECT x.* FROM (
+                          SELECT DISTINCT ON (a.text_uid, {art_key})
+                                 a.text_uid, a.slug, a.code_title AS title, a.num,
+                                 {art_key} AS num_key,
+                                 CASE WHEN a.num = '' THEN NULL ELSE a.title_path END AS title_path,
+                                 a.status, a.source,
+                                 a.date_debut, a.date_fin, a.text_date, l.texte, l.language, l.score
+                          FROM (
+                            SELECT l.article_id, l.language, l.texte, paradedb.score(l.id) AS score
+                            FROM legal_article_text l
+                            WHERE l.id @@@ {lt_query}
+                            ORDER BY paradedb.score(l.id) DESC
+                            LIMIT {LANGUAGE_LEG_SCAN}
+                          ) l
+                          JOIN LATERAL (
+                            SELECT a.* FROM legal_article a WHERE a.id = l.article_id LIMIT 1
+                          ) a ON true
+                          WHERE a.searchable AND {valid_a} AND {norm_a}{art_read}{art_place}
+                          ORDER BY a.text_uid, {art_key}, l.score DESC, {pick_a}
+                        ) x
+                        ORDER BY x.score DESC, x.num_key
+                        LIMIT {ARTICLE_LEG_LIMIT}
+                      ) y
+                    ),"
+        );
+        let lt_union = format!(
+            "
+                      UNION ALL
+                      SELECT text_uid, slug, title, num, num_key, title_path,
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, 7 AS leg, false AS exact
+                      FROM lt"
+        );
         let sql = format!(
             "
-                    WITH{cont_cte}{nmd_cte}{us_cte}{nus_cte}{numt_cte}
+                    WITH{cont_cte}{nmd_cte}{us_cte}{nus_cte}{numt_cte}{lt_cte}{vec_cte}
                     art AS (
                       SELECT x.*, row_number() OVER (ORDER BY x.score DESC, x.num_key) AS rk
                       FROM (
@@ -4334,7 +4793,7 @@ impl DecisionRepository<'_> {
                                {art_key} AS num_key,
                                CASE WHEN a.num = '' THEN NULL ELSE a.title_path END AS title_path,
                                a.status, a.source,
-                               a.date_debut, a.date_fin, a.text_date, a.texte, j.score
+                               a.date_debut, a.date_fin, a.text_date, a.texte, a.language, j.score
                         FROM ({art_scan}) j
                         JOIN legal_article a ON a.id = j.id{art_place}
                         ORDER BY a.text_uid, {art_key}, j.score DESC, {pick_a}
@@ -4342,18 +4801,20 @@ impl DecisionRepository<'_> {
                     )
                     SELECT u.text_uid, u.slug, u.title, u.num, u.num_key,
                            u.title_path, u.status, u.source, u.date_debut, u.date_fin,
-                           u.text_date, u.texte, sum(u.rrf)::float4 AS score, min(j.jurisdiction) AS jurisdiction
+                           u.text_date, (array_agg(u.texte ORDER BY u.rrf DESC, u.leg))[1] AS texte,
+                           sum(u.rrf)::float4 AS score, min(j.jurisdiction) AS jurisdiction,
+                           (array_agg(u.language ORDER BY u.rrf DESC, u.leg))[1] AS language
                     FROM (
                       SELECT text_uid, slug, title, num, num_key, title_path,
-                             status, source, date_debut, date_fin, text_date, texte,
-                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, 0 AS leg
-                      FROM art{cont_union}{nmd_union}{us_union}{nus_union}{numt_union}
+                             status, source, date_debut, date_fin, text_date, texte, language,
+                             1.0 / ({ARTICLE_RRF_K} + rk) AS rrf, 0 AS leg, false AS exact
+                      FROM art{cont_union}{nmd_union}{us_union}{nus_union}{numt_union}{lt_union}{vec_union}
                     ) u
                     JOIN legal_text j ON j.text_uid = u.text_uid
                     GROUP BY u.text_uid, u.slug, u.title, u.num, u.num_key,
                              u.title_path, u.status, u.source, u.date_debut, u.date_fin,
-                             u.text_date, u.texte
-                    ORDER BY sum(u.rrf) DESC, min(u.leg), u.num_key
+                             u.text_date
+                    ORDER BY bool_or(u.exact) DESC, sum(u.rrf) DESC, min(u.leg), u.num_key
                     LIMIT ${limit_ph} OFFSET ${offset_ph}
                     "
         );
@@ -4375,6 +4836,7 @@ impl DecisionRepository<'_> {
                 texte: r.get(11),
                 score: r.get(12),
                 jurisdiction: r.get(13),
+                language: r.get(14),
             })
             .collect())
     }
@@ -5424,8 +5886,15 @@ impl DecisionRepository<'_> {
     /// la version en vigueur de chaque article avec son corps, dans le même ordre
     /// de lecture que [`Self::code_table_of_contents`]. Champs au format
     /// [`TocReadingRow`] (que des articles, profondeur 1).
+    /// `piece` keeps the articles of one piece of a collective agreement, keyed
+    /// `{piece}-{num}`.
     #[tracing::instrument(name = "db.flat_text_reading", skip(self), fields(db.system = "postgresql"))]
-    pub async fn flat_text_reading(&self, text_uid: &str) -> Result<Vec<TocReadingRow>> {
+    pub async fn flat_text_reading(
+        &self,
+        text_uid: &str,
+        piece: Option<&str>,
+    ) -> Result<Vec<TocReadingRow>> {
+        let piece = piece.map(|p| format!("{}-%", p.to_lowercase()));
         let (valid_a, norm_a) = (article_valid_now("a"), article_is_norm("a"));
         let rows = self
             .conn
@@ -5440,13 +5909,14 @@ impl DecisionRepository<'_> {
                   FROM legal_article a
                   -- The `body` piece reads as the text's body, above its articles.
                   WHERE text_uid = $1 AND num_key <> 'body'
+                    AND ($2::text IS NULL OR num_key LIKE $2)
                   ORDER BY num_key, ({valid_a}) DESC, ({norm_a}) DESC,
                            (source = 'jorf') ASC, date_debut DESC NULLS LAST
                 ) v
                 ORDER BY reading_rank NULLS LAST, num_key
                 "
                 ),
-                &[&text_uid],
+                &[&text_uid, &piece],
             )
             .await?;
         Ok(rows
@@ -5490,9 +5960,14 @@ impl DecisionRepository<'_> {
         num_key: &str,
     ) -> Result<Vec<ArticleNeighborRow>> {
         let probe = CONTEXT_FULL_MAX as i64 + 1;
+        let side = if in_preamble(num_key) {
+            article_in_preamble("a")
+        } else {
+            format!("NOT {}", article_in_preamble("a"))
+        };
         let (valid_a, norm_a, pick_a) = (
             article_valid_now("a"),
-            format!("{} AND a.num <> ''", article_is_norm("a")),
+            format!("{} AND a.num <> '' AND {side}", article_is_norm("a")),
             article_pick_order("a"),
         );
         let cur = self
@@ -5715,10 +6190,14 @@ impl ArticleVersions {
     pub fn context_at(&self, num_key: &str, date: NaiveDate) -> Vec<ArticleNeighborRow> {
         let mut served: Vec<&ArticleVersion> = Vec::new();
         let mut current: Option<(u32, Option<&ArticleVersion>)> = None;
+        let side = in_preamble(num_key);
         for group in self.versions.chunk_by(|a, b| a.key == b.key) {
             let key = group[0].key;
             if self.keys[key as usize] == num_key {
                 current = Some((key, group.iter().find(|v| v.covers(date))));
+            }
+            if in_preamble(&self.keys[key as usize]) != side {
+                continue;
             }
             if let Some(v) = group.iter().find(|v| !v.num.is_empty() && v.covers(date)) {
                 served.push(v);
@@ -5794,7 +6273,14 @@ const ARTICLE_NAMED_USAGE_WEIGHT: &str = "4.0";
 /// et sa cible n'a souvent aucun autre vote, la jambe articles la laissant hors
 /// de ses 200 premiers.
 const ARTICLE_NUM_TITLE_WEIGHT: &str = "4.0";
-const ARTICLE_RRF_K: &str = "60";
+pub(super) const ARTICLE_RRF_K: &str = "60";
+/// RRF weight of the vector leg.
+const ARTICLE_VECTOR_WEIGHT: &str = "1.0";
+/// Passages the vector leg reads before it keeps one per article served. Against
+/// 1,000: 29 to 43% fewer pages read, nDCG@10 0.571 against 0.576 on the judged queries.
+const NORM_VECTOR_FETCH: i64 = 300;
+/// Lists the vector index probes, of its 2,000.
+const NORM_VECTOR_PROBES: u32 = 20;
 /// Candidates a cited reference confronts with its title. Wide enough for the
 /// homonymous codes a jurisdiction filter leaves, narrow enough to stay a Top-K.
 const CITED_ARTICLE_CANDIDATES: i64 = 20;
@@ -5805,6 +6291,9 @@ const IDENTIFIED_TEXTS: usize = 3;
 /// carried by nearly every text of the fonds.
 const REFERENCE_CARRIERS_LIMIT: i64 = 100;
 const ARTICLE_LEG_LIMIT: i64 = 200;
+/// The texts held beside in another language the leg scores before its corpora and window
+/// filter them: 1,000 answered « مدونة الأسرة » in Morocco in 54 ms (22/11/2026).
+const LANGUAGE_LEG_SCAN: i64 = 1_000;
 /// « En vigueur » = la fenêtre de validité, seule définition du référentiel :
 /// le littéral `status = 'VIGUEUR'` laisse dehors les articles que DILA ne
 /// stampe pas, dont tout le fonds JORF. Mêmes bornes que la lecture à date
@@ -5846,6 +6335,22 @@ fn sql_date_expr(at: Option<NaiveDate>) -> String {
 /// `legal_article_bm25` : poussée en `term`.
 pub(crate) fn article_is_norm(a: &str) -> String {
     format!("{a}.kind = 'article'")
+}
+/// Whether `num_key` is a unit of an act's preamble, its visas or a recital.
+fn in_preamble(num_key: &str) -> bool {
+    num_key == "visas" || num_key.starts_with("considerant-")
+}
+/// [`in_preamble`] in SQL, on alias `a`.
+fn article_in_preamble(a: &str) -> String {
+    format!("({a}.num_key = 'visas' OR {a}.num_key LIKE 'considerant-%')")
+}
+/// `expr` folded for comparing whole titles.
+fn folded_title(expr: &str) -> String {
+    format!(
+        "btrim(regexp_replace(translate(lower({expr}), \
+         'àáâäãåçèéêëìíîïñòóôöõùúûüýÿ', 'aaaaaaceeeeiiiinooooouuuuyy'), \
+         '[[:space:][:punct:]«»’،]+', ' ', 'g'))"
+    )
 }
 /// La même fenêtre qu'[`article_valid_at`], en `searchqueryinput` pour le
 /// chemin `paradedb.aggregate`. `d` = expression SQL de date
@@ -6011,6 +6516,7 @@ fn article_search_row(r: &tokio_postgres::Row) -> ArticleSearchRow {
         date_fin: r.get("date_fin"),
         text_date: r.get("text_date"),
         texte: r.get("texte"),
+        language: r.get("language"),
         score: 0.0,
         jurisdiction: r.get("jurisdiction"),
     }
@@ -6311,7 +6817,8 @@ fn primary_jurisdictions(query: &str) -> Vec<String> {
 /// title, boosted, one per query or expansion alternative and each matching the
 /// whole title, the OR title net at a low weight ($1), the text ($2) and the
 /// cited number. Pushes the conjunctive alternatives into `params` ($3..); a
-/// query reduced to nothing keeps the OR net alone. Returns the bare
+/// query reduced to nothing keeps the OR net alone. An Arabic query's word forms
+/// are matched beside it in the title net and the text. Returns the bare
 /// `searchqueryinput` expression, without `id @@@`.
 fn article_search_predicate(
     params: &mut ArticleSearchParams,
@@ -6319,8 +6826,18 @@ fn article_search_predicate(
     expansions: &[String],
 ) -> String {
     let alt_phs = article_conj_alt_phs(params, query, expansions);
+    let forms = match lj_textsearch::arabic::query_forms(query) {
+        Some(forms) => {
+            let ph = params.push(Box::new(forms));
+            format!(
+                ", paradedb.boost({ARTICLE_TITLE_OR_BOOST}, paradedb.match('search_title', ${ph})), \
+                 paradedb.match('texte', ${ph})"
+            )
+        }
+        None => String::new(),
+    };
     format!(
-        "paradedb.boolean(should => ARRAY[{}, paradedb.match('texte', $2){}])",
+        "paradedb.boolean(should => ARRAY[{}, paradedb.match('texte', $2){forms}{}])",
         article_title_clauses("search_title", &alt_phs),
         article_num_clause(params, query),
     )
@@ -6772,7 +7289,10 @@ const CONTEXT_WINDOW: usize = 6;
 
 #[cfg(test)]
 mod tests {
-    use super::{text_role_sqls, ArticleVersion, ArticleVersions};
+    use super::{
+        article_search_predicate, text_role_sqls, ArticleSearchParams, ArticleVersion,
+        ArticleVersions,
+    };
     use chrono::NaiveDate;
     use std::sync::Arc;
 
@@ -6875,6 +7395,46 @@ mod tests {
         assert_eq!(keys(&t, "b5", "2003-06-03"), vec![]);
     }
 
+    /// Spec: an act's preamble and its articles are two contexts, each counted
+    /// and listed apart, so forty recitals never tip a short act into its divisions.
+    #[test]
+    fn the_preamble_and_the_articles_are_read_apart() {
+        let arts: Vec<String> = (0..34).map(|i| format!("a{i:02}")).collect();
+        let recitals: Vec<String> = (1..=40).map(|i| format!("considerant-{i:02}")).collect();
+        let mut rows: Vec<Row> = arts
+            .iter()
+            .enumerate()
+            .map(|(i, k)| {
+                (
+                    k.as_str(),
+                    k.as_str(),
+                    Some(41 + i as i32),
+                    Some("T"),
+                    "2000-01-01",
+                    None,
+                )
+            })
+            .collect();
+        rows.extend(recitals.iter().enumerate().map(|(i, k)| {
+            (
+                k.as_str(),
+                k.as_str(),
+                Some(1 + i as i32),
+                Some("Considérants"),
+                "2000-01-01",
+                None,
+            )
+        }));
+        rows.push(("visas", "Visas", Some(0), None, "2000-01-01", None));
+        let t = text(&rows);
+        let article = keys(&t, "a05", "2010-01-01");
+        assert_eq!(article.len(), 34);
+        assert!(article.iter().all(|(k, _)| k.starts_with('a')));
+        let recital = keys(&t, "considerant-02", "2010-01-01");
+        assert_eq!(recital.len(), 40);
+        assert!(recital.iter().all(|(k, _)| k.starts_with("considerant-")));
+    }
+
     #[test]
     fn dated_context_without_division_is_a_window_of_six() {
         let t = long_text(&[("c1", "c1", Some(20), None, "2001-01-01", None)]);
@@ -6883,6 +7443,18 @@ mod tests {
         assert_eq!(got[6], ("c1".to_string(), true));
         assert_eq!(got[0].0, "a15");
         assert_eq!(got[12].0, "a26");
+    }
+
+    #[test]
+    fn an_arabic_query_matches_its_word_forms_and_a_french_one_is_unchanged() {
+        let mut fr = ArticleSearchParams::new(String::new(), "bail commercial");
+        let typed = article_search_predicate(&mut fr, "bail commercial", &[]);
+        assert_eq!(typed.matches("paradedb.match('texte'").count(), 1);
+        let mut ar = ArticleSearchParams::new(String::new(), "عقد الكراء");
+        let pred = article_search_predicate(&mut ar, "عقد الكراء", &[]);
+        let ph = format!("${}", ar.params.len());
+        assert!(pred.contains(&format!("paradedb.match('texte', {ph})")));
+        assert!(pred.contains(&format!("paradedb.match('search_title', {ph})")));
     }
 
     #[test]

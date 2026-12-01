@@ -25,6 +25,8 @@ use crate::typed_cache::TypedCache;
 // Measured 4-11/11/2026 at the edge, renders in flight per minute: PerplexityBot 3 to 12
 // on a normal day, 23 to 83 when the origin slowed; every other crawler under 2.
 const ALL_CRAWLERS: usize = 24;
+// Of the shared slots, those only the crawlers of `lj_crawlers::UNCAPPED` may take.
+const RESERVED: usize = 8;
 const PER_CRAWLER: usize = 8;
 // A crawler waits rather than retries: a burst queues, only a held origin refuses.
 const WAIT: Duration = Duration::from_secs(5);
@@ -37,6 +39,7 @@ const NAME_IDLE: Duration = Duration::from_secs(600);
 #[derive(Clone)]
 pub struct CrawlerSlots {
     all: Arc<Semaphore>,
+    ordinary: Arc<Semaphore>,
     by_name: TypedCache<Arc<Semaphore>>,
     per_crawler: usize,
     wait: Duration,
@@ -44,14 +47,15 @@ pub struct CrawlerSlots {
 
 impl Default for CrawlerSlots {
     fn default() -> Self {
-        Self::new(ALL_CRAWLERS, PER_CRAWLER, WAIT)
+        Self::new(ALL_CRAWLERS, RESERVED, PER_CRAWLER, WAIT)
     }
 }
 
 impl CrawlerSlots {
-    fn new(all: usize, per_crawler: usize, wait: Duration) -> Self {
+    fn new(all: usize, reserved: usize, per_crawler: usize, wait: Duration) -> Self {
         Self {
             all: Arc::new(Semaphore::new(all)),
+            ordinary: Arc::new(Semaphore::new(all - reserved)),
             by_name: TypedCache::builder(MAX_NAMES)
                 .time_to_idle(NAME_IDLE)
                 .build(),
@@ -60,12 +64,12 @@ impl CrawlerSlots {
         }
     }
 
-    /// Its own slot unless [`lj_crawlers::UNCAPPED`] names it, and a shared one, or
-    /// `None` when they did not free up within the wait.
+    /// A shared slot, and unless [`lj_crawlers::UNCAPPED`] names it, its own slot and
+    /// one outside the reserved ones, or `None` when they did not free up within the wait.
     async fn enter(&self, name: &str) -> Option<Slot> {
         let deadline = tokio::time::Instant::now() + self.wait;
-        let own = if lj_crawlers::UNCAPPED.contains(&name) {
-            None
+        let (own, ordinary) = if lj_crawlers::UNCAPPED.contains(&name) {
+            (None, None)
         } else {
             let per_crawler = self.per_crawler;
             let own = self
@@ -74,12 +78,15 @@ impl CrawlerSlots {
                     Arc::new(Semaphore::new(per_crawler))
                 })
                 .await;
-            Some(
-                tokio::time::timeout_at(deadline, own.acquire_owned())
-                    .await
-                    .ok()?
-                    .expect("crawler slots are never closed"),
-            )
+            let own = tokio::time::timeout_at(deadline, own.acquire_owned())
+                .await
+                .ok()?
+                .expect("crawler slots are never closed");
+            let ordinary = tokio::time::timeout_at(deadline, self.ordinary.clone().acquire_owned())
+                .await
+                .ok()?
+                .expect("crawler slots are never closed");
+            (Some(own), Some(ordinary))
         };
         let all = tokio::time::timeout_at(deadline, self.all.clone().acquire_owned())
             .await
@@ -87,6 +94,7 @@ impl CrawlerSlots {
             .expect("crawler slots are never closed");
         Some(Slot {
             _own: own,
+            _ordinary: ordinary,
             _all: all,
         })
     }
@@ -94,6 +102,7 @@ impl CrawlerSlots {
 
 struct Slot {
     _own: Option<OwnedSemaphorePermit>,
+    _ordinary: Option<OwnedSemaphorePermit>,
     _all: OwnedSemaphorePermit,
 }
 
@@ -280,7 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_crawler_past_its_cap_is_refused_and_leaves_the_others_their_slots() {
-        let slots = CrawlerSlots::new(3, 2, SHORT);
+        let slots = CrawlerSlots::new(3, 0, 2, SHORT);
         let first = slots.enter("a").await.unwrap();
         let _second = slots.enter("a").await.unwrap();
         assert!(slots.enter("a").await.is_none());
@@ -291,16 +300,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_reserved_slots_wait_for_an_uncapped_crawler() {
+        let slots = CrawlerSlots::new(3, 1, 3, SHORT);
+        let _first = slots.enter("a").await.unwrap();
+        let _second = slots.enter("b").await.unwrap();
+        assert!(
+            slots.enter("c").await.is_none(),
+            "the last slot is reserved"
+        );
+        assert!(slots.enter("Googlebot").await.is_some());
+    }
+
+    #[tokio::test]
     async fn an_uncapped_crawler_is_held_by_the_shared_slots_alone() {
-        let slots = CrawlerSlots::new(2, 1, SHORT);
-        let _first = slots.enter("PerplexityBot").await.unwrap();
-        let _second = slots.enter("PerplexityBot").await.unwrap();
-        assert!(slots.enter("PerplexityBot").await.is_none());
+        let slots = CrawlerSlots::new(2, 0, 1, SHORT);
+        let _first = slots.enter("Googlebot").await.unwrap();
+        let _second = slots.enter("Googlebot").await.unwrap();
+        assert!(slots.enter("Googlebot").await.is_none());
     }
 
     #[tokio::test]
     async fn a_crawler_waiting_gets_the_slot_freed_within_the_wait() {
-        let slots = CrawlerSlots::new(1, 1, Duration::from_secs(5));
+        let slots = CrawlerSlots::new(1, 0, 1, Duration::from_secs(5));
         let held = slots.enter("a").await.unwrap();
         let waiting = tokio::spawn({
             let slots = slots.clone();
@@ -357,7 +378,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_slots_are_held_until_the_body_is_sent() {
-        let slots = CrawlerSlots::new(1, 1, SHORT);
+        let slots = CrawlerSlots::new(1, 0, 1, SHORT);
         let slot = slots.enter("a").await.unwrap();
         let body = Body::new(Held {
             body: Body::from("page"),

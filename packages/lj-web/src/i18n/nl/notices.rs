@@ -42,7 +42,7 @@ pub const NOTICES: NoticesUi = NoticesUi {
     follow_department: "Dit departement volgen",
     follow_text: "Twee feeds, zonder account of registratie: de nieuwe aankondigingen in uw feedlezer, de termijnen in uw agenda.",
     calendar: "Kalender van de termijnen (ICS)",
-    merged: "Deze aankondiging werd samengevoegd: zie de bijgewerkte fiche",
+    merged: "Zie de bijgewerkte fiche van deze aankondiging",
     description_awarded,
     description_open,
     description_other,

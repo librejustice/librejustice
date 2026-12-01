@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "fr.librejustice/librejustice",
   "title": "LibreJustice",
-  "description": "Search French, European, Swiss, Belgian, Luxembourg, Dutch and African case law and legal texts.",
-  "version": "1.20.0",
+  "description": "Case law and legal texts of France, Switzerland, Belgium, Senegal, Morocco, Canada and 30+ more.",
+  "version": "2.0.0",
   "websiteUrl": "https://librejustice.fr",
   "repository": {
     "url": "https://github.com/librejustice/librejustice",

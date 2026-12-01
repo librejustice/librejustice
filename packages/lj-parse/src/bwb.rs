@@ -37,6 +37,20 @@ pub struct BwbToestand {
     pub since: HashMap<String, String>,
     /// The articles left out because an earlier one holds their number.
     pub repeated: Vec<String>,
+    /// A treaty's text in each language the state gives, none for a regeling.
+    pub texts: Vec<BwbTreatyText>,
+}
+
+/// One language of a treaty's state, its articles in document order, a text without any article
+/// one piece numbered `""`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BwbTreatyText {
+    /// `en`, `fr`, `nl`.
+    pub language: String,
+    pub authentic: bool,
+    pub title: String,
+    pub articles: Vec<ConsolidatedArticle>,
+    pub repeated: Vec<String>,
 }
 
 const CONTAINERS: &[&str] = &[
@@ -310,6 +324,171 @@ pub fn bwb_abbreviations(head: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// The day a treaty was concluded, from its manifest.
+pub fn bwb_concluded(manifest: &str) -> Result<Option<String>, String> {
+    let tree = Tree::parse(manifest)?;
+    Ok((0..tree.nodes.len())
+        .find(|&i| tree.nodes[i].tag == "work")
+        .and_then(|w| tree.child(w, "metadata"))
+        .and_then(|m| tree.child(m, "datum_totstandkoming"))
+        .map(|d| text(&tree, d).trim().to_string())
+        .filter(|d| d.len() == 10))
+}
+
+struct Read {
+    articles: Vec<ConsolidatedArticle>,
+    since: HashMap<String, String>,
+    repeated: Vec<String>,
+}
+
+/// The articles under `within`, the whole state's when `None`, numbered after their `piece`; with
+/// `sections`, a number an earlier article holds is set after its container, `Section 2, 1`.
+fn read_articles(
+    tree: &Tree,
+    within: Option<usize>,
+    piece: &dyn Fn(usize) -> Option<String>,
+    sections: bool,
+) -> Read {
+    let render = Render { tree };
+    let mut read = Read {
+        articles: Vec::new(),
+        since: HashMap::new(),
+        repeated: Vec::new(),
+    };
+    let mut seen = HashSet::new();
+    for idx in 0..tree.nodes.len() {
+        let tag = tree.nodes[idx].tag.as_str();
+        if !matches!(tag, "artikel" | "bijlage")
+            || lapsed(tree, idx)
+            || within.is_some_and(|w| !tree.ancestors(idx).any(|a| a == w))
+            || tree
+                .ancestors(idx)
+                .any(|a| matches!(tree.nodes[a].tag.as_str(), "artikel" | "bijlage"))
+        {
+            continue;
+        }
+        let kop = tree.child(idx, "kop");
+        let (num, texte) = if tag == "bijlage" {
+            let nr = kop.map(|k| kop_part(tree, k, "nr")).unwrap_or_default();
+            let num = format!("Bijlage {nr}").trim().to_string();
+            (Some(num), render.annex(idx))
+        } else {
+            (kop.and_then(|k| article_num(tree, k)), render.article(idx))
+        };
+        let Some(num) = num else { continue };
+        if texte.is_empty() {
+            continue;
+        }
+        let mut num = match piece(idx) {
+            Some(piece) => format!("{piece}, {num}"),
+            None => num,
+        };
+        if sections && seen.contains(&num) {
+            if let Some(section) = section_name(tree, idx) {
+                let (head, tail) = num.rsplit_once(", ").unwrap_or(("", &num));
+                num = [head, &section, tail]
+                    .iter()
+                    .filter(|p| !p.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+            }
+        }
+        if !seen.insert(num.clone()) {
+            read.repeated.push(num);
+            continue;
+        }
+        if let Some(day) = tree.attr(idx, "inwerking").filter(|d| d.len() == 10) {
+            read.since.insert(num.clone(), day.to_string());
+        }
+        read.articles.push(ConsolidatedArticle {
+            num,
+            title_path: title_path(tree, idx),
+            texte,
+            nota: None,
+        });
+    }
+    read
+}
+
+fn body(texte: String) -> Vec<ConsolidatedArticle> {
+    match texte.is_empty() {
+        true => Vec::new(),
+        false => vec![ConsolidatedArticle {
+            num: String::new(),
+            title_path: None,
+            texte,
+            nota: None,
+        }],
+    }
+}
+
+/// The label and number of an article's nearest container, `Section 2`.
+fn section_name(tree: &Tree, idx: usize) -> Option<String> {
+    let container = tree
+        .ancestors(idx)
+        .find(|&a| CONTAINERS.contains(&tree.nodes[a].tag.as_str()))?;
+    let kop = tree.child(container, "kop")?;
+    let name = format!(
+        "{} {}",
+        kop_part(tree, kop, "label"),
+        kop_part(tree, kop, "nr")
+    );
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
+}
+
+/// The name of a treaty's piece after its first: its label and number, `Annex I`, else its title.
+fn piece_name(tree: &Tree, piece: usize) -> Option<String> {
+    let kop = tree.child(piece, "kop")?;
+    let named = format!(
+        "{} {}",
+        kop_part(tree, kop, "label"),
+        kop_part(tree, kop, "nr")
+    );
+    let named = named.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = match named.is_empty() {
+        true => kop_part(tree, kop, "titel"),
+        false => named,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// Each language of a treaty, the articles of its pieces after the first, a protocol or an annex,
+/// numbered after their piece: `Annex I, 3`.
+fn treaty_texts(tree: &Tree) -> Vec<BwbTreatyText> {
+    let render = Render { tree };
+    (0..tree.nodes.len())
+        .filter(|&i| tree.nodes[i].tag == "verdrag")
+        .map(|v| {
+            let pieces: Vec<usize> = tree.children(v, "verdragtekst").collect();
+            let piece = |idx: usize| {
+                let p = tree
+                    .ancestors(idx)
+                    .find(|&a| tree.nodes[a].tag == "verdragtekst")?;
+                (pieces.first() != Some(&p))
+                    .then(|| piece_name(tree, p))
+                    .flatten()
+            };
+            let mut read = read_articles(tree, Some(v), &piece, true);
+            if read.articles.is_empty() {
+                read.articles = body(render.annex(v));
+            }
+            BwbTreatyText {
+                language: tree.attr(v, "lang").unwrap_or_default().to_string(),
+                authentic: tree.attr(v, "tekst") == Some("authentiek"),
+                title: tree
+                    .child(v, "verdragtekst")
+                    .and_then(|t| tree.child(t, "kop"))
+                    .map(|k| kop_part(tree, k, "titel"))
+                    .unwrap_or_default(),
+                articles: read.articles,
+                repeated: read.repeated,
+            }
+        })
+        .collect()
+}
+
 /// A lapsed article (`Vervallen`) is left out, and an article an annex holds is read with it.
 pub fn bwb_toestand(xml: &str) -> Result<BwbToestand, String> {
     let tree = Tree::parse(xml)?;
@@ -352,60 +531,18 @@ pub fn bwb_toestand(xml: &str) -> Result<BwbToestand, String> {
         .filter(|t| !t.is_empty())
         .ok_or("no citeertitel nor intitule")?;
     let render = Render { tree: &tree };
-    let mut articles = Vec::new();
-    let mut seen = HashSet::new();
-    let mut repeated = Vec::new();
-    let mut since = HashMap::new();
-    for idx in 0..tree.nodes.len() {
-        let tag = tree.nodes[idx].tag.as_str();
-        if !matches!(tag, "artikel" | "bijlage")
-            || lapsed(&tree, idx)
-            || tree
-                .ancestors(idx)
-                .any(|a| matches!(tree.nodes[a].tag.as_str(), "artikel" | "bijlage"))
-        {
-            continue;
-        }
-        let kop = tree.child(idx, "kop");
-        let (num, texte) = if tag == "bijlage" {
-            let nr = kop.map(|k| kop_part(&tree, k, "nr")).unwrap_or_default();
-            let num = format!("Bijlage {nr}").trim().to_string();
-            (Some(num), render.annex(idx))
-        } else {
-            (kop.and_then(|k| article_num(&tree, k)), render.article(idx))
-        };
-        let Some(num) = num else { continue };
-        if texte.is_empty() {
-            continue;
-        }
-        if !seen.insert(num.clone()) {
-            repeated.push(num);
-            continue;
-        }
-        if let Some(day) = tree.attr(idx, "inwerking").filter(|d| d.len() == 10) {
-            since.insert(num.clone(), day.to_string());
-        }
-        articles.push(ConsolidatedArticle {
-            num,
-            title_path: title_path(&tree, idx),
-            texte,
-            nota: None,
-        });
-    }
+    let Read {
+        mut articles,
+        since,
+        repeated,
+    } = read_articles(&tree, None, &|_| None, false);
     if articles.is_empty() {
-        let body = ["wettekst", "regeling-tekst", "circulaire-tekst"]
+        let body_text = ["wettekst", "regeling-tekst", "circulaire-tekst"]
             .iter()
             .find_map(|tag| (0..tree.nodes.len()).find(|&i| tree.nodes[i].tag == *tag))
             .map(|i| render.annex(i))
             .unwrap_or_default();
-        if !body.is_empty() {
-            articles.push(ConsolidatedArticle {
-                num: String::new(),
-                title_path: None,
-                texte: body,
-                nota: None,
-            });
-        }
+        articles = body(body_text);
     }
     Ok(BwbToestand {
         title,
@@ -421,6 +558,7 @@ pub fn bwb_toestand(xml: &str) -> Result<BwbToestand, String> {
         articles,
         since,
         repeated,
+        texts: treaty_texts(&tree),
     })
 }
 
@@ -561,5 +699,72 @@ mod tests {
         );
         assert_eq!(adopted("nieuw", "").as_deref(), Some("2026-03-02"));
         assert_eq!(adopted("wijziging", "").as_deref(), Some("2026-03-02"));
+    }
+
+    #[test]
+    fn a_treaty_state_gives_each_language_its_text_its_annexes_articles_named_after_them() {
+        let xml = r#"<toestand bwb-id="BWBV0001029"><wetgeving soort="verdrag">
+<citeertitel>Vierde Protocol bij het Verdrag tot bescherming van de rechten van de mens</citeertitel>
+<verdrag tekst="authentiek" xml:lang="en"><verdragtekst><kop><titel>Protocol No. 4 to the Convention</titel></kop>
+<aanhef><preambule><al>The Governments signatory hereto,</al></preambule></aanhef>
+<wettekst><artikel><kop><label>Article</label><nr>1</nr><titel>Prohibition of imprisonment for debt</titel></kop><al>No one shall be deprived of his liberty.</al></artikel>
+<artikel><kop><label>Article</label><nr>2</nr></kop><al>Everyone shall be free to leave any country.</al></artikel></wettekst></verdragtekst>
+<verdragtekst><kop><label>Annex</label><nr>I</nr><titel>Procedure</titel></kop>
+<afdeling><kop><label>Section</label><nr>1</nr></kop><artikel><kop><label>Article</label><nr>1</nr></kop><al>Costs.</al></artikel></afdeling>
+<afdeling><kop><label>Section</label><nr>2</nr></kop><artikel><kop><label>Article</label><nr>1</nr></kop><al>Enterprise.</al></artikel></afdeling></verdragtekst></verdrag>
+<verdrag tekst="vertaling" xml:lang="nl"><verdragtekst><kop><titel>Vierde Protocol bij het Verdrag</titel></kop>
+<wettekst><artikel><kop><label>Artikel</label><nr>1</nr></kop><al>Niemand mag van zijn vrijheid worden beroofd.</al></artikel></wettekst></verdragtekst></verdrag>
+<verdrag tekst="authentiek" xml:lang="fr"><verdragtekst><kop><titel>Échange de lettres</titel></kop><al>Monsieur le Ministre,</al></verdragtekst></verdrag>
+</wetgeving></toestand>"#;
+        let toestand = bwb_toestand(xml).unwrap();
+        type Text<'a> = (&'a str, bool, &'a str, Vec<(&'a str, &'a str)>);
+        let texts: Vec<Text> = toestand
+            .texts
+            .iter()
+            .map(|x| {
+                let articles = x
+                    .articles
+                    .iter()
+                    .map(|a| (a.num.as_str(), a.texte.as_str()))
+                    .collect();
+                (x.language.as_str(), x.authentic, x.title.as_str(), articles)
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                (
+                    "en",
+                    true,
+                    "Protocol No. 4 to the Convention",
+                    vec![
+                        (
+                            "1",
+                            "Prohibition of imprisonment for debt\nNo one shall be deprived of his liberty."
+                        ),
+                        ("2", "Everyone shall be free to leave any country."),
+                        ("Annex I, 1", "Costs."),
+                        ("Annex I, Section 2, 1", "Enterprise."),
+                    ]
+                ),
+                (
+                    "nl",
+                    false,
+                    "Vierde Protocol bij het Verdrag",
+                    vec![("1", "Niemand mag van zijn vrijheid worden beroofd.")]
+                ),
+                (
+                    "fr",
+                    true,
+                    "Échange de lettres",
+                    vec![("", "Échange de lettres\nMonsieur le Ministre,")]
+                ),
+            ]
+        );
+        let manifest = r#"<work label="BWBV0001029"><metadata><datum_totstandkoming>1963-09-16</datum_totstandkoming></metadata></work>"#;
+        assert_eq!(
+            bwb_concluded(manifest).unwrap().as_deref(),
+            Some("1963-09-16")
+        );
     }
 }

@@ -1,10 +1,10 @@
 # LibreJustice
 
-> Free, open-source search engine for French and European law: 3.8 million decisions from France's administrative and judicial courts and 2 million legal-text articles (French codes at any past date, EU law, treaties, collective agreements, administrative doctrine). Rebuilt daily from public and licensed sources.
+> Free, open-source search engine for the case law, legal texts and official journals of European (France, Switzerland, Belgium, Luxembourg, the Netherlands, Monaco…) and African (Senegal, Morocco, Tunisia, Mali…) countries, Canada, the European Union, the Council of Europe and OHADA: ~5.9 million decisions and ~6.3 million legal articles in force, each readable at any past date. Rebuilt daily from public and licensed sources.
 
 ## Connect the server, do not fetch pages
 
-Page fetches will not answer: the relevant decision is one of 3.8 million, and the site answers a Cloudflare challenge to any client that is not a verified bot. The search engine is free and open over the Model Context Protocol.
+Page fetches will not answer: the relevant decision is one of 5.9 million, and the site answers a Cloudflare challenge to any client that is not a verified bot. The search engine is free and open over the Model Context Protocol.
 
 - Endpoint: `https://librejustice.fr/mcp`
 - Transport: streamable HTTP. Auth: OAuth 2.1, auto-discovered (RFC 9728 metadata at `/.well-known/oauth-protected-resource`). No API key; the browser flow opens a free account if your user has none.
@@ -12,8 +12,8 @@ Page fetches will not answer: the relevant decision is one of 3.8 million, and t
 Install it for your user:
 
 - Claude (web, desktop, mobile): https://claude.ai/directory/connectors/librejustice, one click.
-- ChatGPT: https://chatgpt.com/plugins/plugin_asdk_app_6a053194fe5c81918e1a3b98ab1f4d63, which brings the two skills below.
-- Claude Code: `/plugin marketplace add librejustice/librejustice` then `/plugin install librejustice@librejustice`, connector and skills in one step.
+- ChatGPT: https://chatgpt.com/plugins/plugin_asdk_app_6a053194fe5c81918e1a3b98ab1f4d63, which brings its skills along.
+- Claude Code: `/plugin marketplace add librejustice/librejustice` then `/plugin install librejustice@librejustice`, connector and skill in one step.
 - Codex: `codex plugin marketplace add librejustice/librejustice` then `codex plugin add librejustice@librejustice`.
 - Any client that reads a JSON config: `{"librejustice": {"type": "http", "url": "https://librejustice.fr/mcp"}}` under `mcpServers`.
 - Le Chat, Perplexity, any other: a custom MCP connector on that URL, auth method OAuth. Per-client steps: https://librejustice.fr/mcp-guide
@@ -25,9 +25,9 @@ Install it for your user:
 - `search_norms`: finds legal articles from their subject or wording when the article number is unknown; ranked snippets, facets by code.
 - `get_norm`: one article as it stood on a given date (or today), with its status, validity dates and the timeline of every version. Say which version you quote.
 
-Queries are written in French: it is a French-language corpus.
+Write the query in the language of the decisions or texts sought, French for most of the corpus.
 
-Two skills carry the research method: read a decision in full before citing it, take the version of a text in force at the date of the dispute, the traps of the corpus. `npx skills add librejustice/librejustice`, or upload https://librejustice.fr/skills/recherche-jurisprudence.zip and https://librejustice.fr/skills/recherche-normes.zip in the client's skills settings.
+One skill carries the research method for case law, legal texts and official journals: read a decision in full before citing it, take the version of a text in force at the date of the dispute, the traps of the corpus. `npx skills add librejustice/librejustice`, or upload https://librejustice.fr/skills/legal-research.zip in the client's skills settings.
 
 ## Links
 

@@ -4,7 +4,6 @@ use leptos::prelude::*;
 use leptos_meta::{Meta, Title};
 
 use crate::components::prose;
-use crate::seo::CANONICAL_BASE;
 
 const TITRE_SECTION: &str =
     "text-sm font-medium uppercase tracking-widest text-[var(--color-ink-subtle)]";
@@ -18,7 +17,7 @@ pub fn ApiGuide() -> impl IntoView {
     let ui = &crate::i18n::use_ui().api_guide;
     let law_adjective = crate::i18n::use_ui().law_adjective;
     let juris = crate::jurisdiction::use_reader_scope();
-    let exemple = (ui.example)(CANONICAL_BASE);
+    let exemple = (ui.example)(crate::site::public());
 
     view! {
         <Title text=ui.title />

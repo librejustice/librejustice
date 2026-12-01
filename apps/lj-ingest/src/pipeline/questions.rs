@@ -11,13 +11,14 @@ use lj_parse::questions::{
     an_legislature, an_question, copy_header, copy_values, jo_issue, senat_answer, senat_question,
     Chamber, CopyRow, Printing, Question,
 };
-use lj_sources::questions::{AnSet, QuestionsClient, AN_REPOSITORY, DILA_AN, SENAT_DUMP};
+use lj_sources::parliament::{AnSet, ParliamentClient, AN_REPOSITORY, DILA_AN, SENAT_DUMP};
 use lj_store::repository::{BodyWrite, DecisionRepository, LegalTextRow, ParliamentDocumentRow};
 
 use crate::config::Settings;
 
 /// The Assemblée's legislatures in its open data, the last one current.
 const AN_LEGISLATURES: [u16; 4] = [14, 15, 16, 17];
+const WRITE_CHUNK: usize = 500;
 /// DILA's AN questions edition starts in October 2011.
 const DILA_FIRST_YEAR: i32 = 2011;
 
@@ -43,7 +44,7 @@ pub async fn sync_questions(
     dry_run: bool,
 ) -> Result<()> {
     let settings = Settings::from_env()?;
-    let client = QuestionsClient::new(&settings.egress_proxy)
+    let client = ParliamentClient::new(&settings.egress_proxy)
         .map_err(|e| anyhow!("questions client: {e}"))?;
     let dir = settings.cache_dir().join("questions");
     tokio::fs::create_dir_all(&dir).await?;
@@ -76,17 +77,26 @@ pub async fn sync_questions(
             .parliament_checksums(source.label())
             .await
             .map_err(|e| anyhow!("parliament_checksums: {e}"))?;
+        let changed: Vec<(&Question, u64)> = questions
+            .iter()
+            .map(|q| (q, xxhash_rust::xxh3::xxh3_64(format!("{q:?}").as_bytes())))
+            .filter(|(q, checksum)| known.get(&q.uid) != Some(checksum))
+            .collect();
         let (mut written, mut undated) = (0, 0);
-        for q in questions {
-            let checksum = xxhash_rust::xxh3::xxh3_64(format!("{q:?}").as_bytes());
-            if known.get(&q.uid) == Some(&checksum) {
-                continue;
+        // One commit per question wrote about 65 a second on 30/11/2026.
+        for chunk in changed.chunks(WRITE_CHUNK) {
+            conn.batch_execute("BEGIN").await?;
+            for (q, checksum) in chunk {
+                match write(&repo, *source, q, *checksum).await {
+                    Ok(true) => written += 1,
+                    Ok(false) => undated += 1,
+                    Err(e) => {
+                        conn.batch_execute("ROLLBACK").await?;
+                        return Err(e);
+                    }
+                }
             }
-            if write(&repo, *source, q, checksum).await? {
-                written += 1;
-            } else {
-                undated += 1;
-            }
+            conn.batch_execute("COMMIT").await?;
         }
         tracing::info!(
             source = source.label(),
@@ -126,7 +136,7 @@ fn report(source: QuestionSource, questions: &[Question]) {
     }
 }
 
-async fn read_an(client: &QuestionsClient, dir: &Path, full: bool) -> Result<Vec<Question>> {
+async fn read_an(client: &ParliamentClient, dir: &Path, full: bool) -> Result<Vec<Question>> {
     let current = *AN_LEGISLATURES.last().expect("a legislature");
     let mut questions = Vec::new();
     let mut failed = 0;
@@ -144,7 +154,7 @@ async fn read_an(client: &QuestionsClient, dir: &Path, full: bool) -> Result<Vec
             let (parsed, errors) = tokio::task::spawn_blocking(move || {
                 let mut parsed = Vec::new();
                 let mut errors = 0;
-                lj_sources::questions::an_records(&dest, |record| match an_question(&record) {
+                lj_sources::parliament::an_records(&dest, |record| match an_question(&record) {
                     Ok(q) => parsed.push(q),
                     Err(e) => {
                         errors += 1;
@@ -184,7 +194,7 @@ async fn read_an(client: &QuestionsClient, dir: &Path, full: bool) -> Result<Vec
 
 /// The page of each answer DILA's issues print, by legislature, number and day.
 async fn dila_pages(
-    client: &QuestionsClient,
+    client: &ParliamentClient,
     dir: &Path,
 ) -> Result<HashMap<(u16, u32, jiff::civil::Date), u32>> {
     let this_year: i32 = chrono::Utc::now()
@@ -205,7 +215,7 @@ async fn dila_pages(
             .text(&format!("{DILA_AN}/{folder}/"))
             .await
             .map_err(|e| anyhow!("DILA {folder}: {e}"))?;
-        for name in lj_sources::questions::dila_issue_names(&listing) {
+        for name in lj_sources::parliament::dila_issue_names(&listing) {
             let cached = local.join(&name);
             let taz = match tokio::fs::read(&cached).await {
                 Ok(taz) if folder != "Annee_en_cours" => taz,
@@ -219,7 +229,7 @@ async fn dila_pages(
                 }
             };
             let parsed = tokio::task::spawn_blocking(move || {
-                lj_sources::questions::dila_issue_xml(&taz)
+                lj_sources::parliament::dila_issue_xml(&taz)
                     .map_err(|e| e.to_string())
                     .and_then(|xml| jo_issue(&xml))
             })
@@ -252,7 +262,7 @@ async fn dila_pages(
     Ok(pages)
 }
 
-async fn read_senat(client: &QuestionsClient, dir: &Path) -> Result<Vec<Question>> {
+async fn read_senat(client: &ParliamentClient, dir: &Path) -> Result<Vec<Question>> {
     let dest = dir.join("senat-questions.zip");
     client
         .file(SENAT_DUMP, &dest)
@@ -262,7 +272,7 @@ async fn read_senat(client: &QuestionsClient, dir: &Path) -> Result<Vec<Question
         let mut questions: BTreeMap<u64, Question> = BTreeMap::new();
         let mut table: Option<(String, Vec<String>)> = None;
         let (mut orphans, mut errors) = (0, 0);
-        lj_sources::questions::senat_lines(&dest, |line| {
+        lj_sources::parliament::senat_lines(&dest, "questions.sql", |line| {
             if let Some(header) = copy_header(line) {
                 table = Some(header);
                 return;
@@ -472,9 +482,11 @@ async fn write(
         .collect();
     repo.upsert_parliament_document(&ParliamentDocumentRow {
         uid: q.uid.clone(),
+        aliases: Vec::new(),
         chamber: chamber.to_string(),
         kind: q.kind.clone(),
         legislature: Some(q.legislature as i16),
+        session: None,
         number: Some(q.number.clone()),
         title: q.title.clone(),
         analysis: q.rubric.clone(),
@@ -488,6 +500,7 @@ async fn write(
         dated: Some(dated),
         printings: serde_json::Value::Array(printings),
         url: Some(url(q)),
+        dossier_uid: None,
         fate: q.closure.clone(),
         text_uid: Some(q.uid.clone()),
         source: source.label().to_string(),

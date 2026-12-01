@@ -111,7 +111,14 @@ async fn cached_or_fetched<'n>(
             if let (false, Some(&first)) = (minor, notice.explnum.first()) {
                 let file = key::ddd(first);
                 if !bucket.contains(&file).await? {
-                    bucket.put(&file, client.file(first).await?).await?;
+                    match client.file(first).await? {
+                        Some(bytes) => bucket.put(&file, bytes).await?,
+                        None => tracing::warn!(
+                            notice = id,
+                            file = first,
+                            "ddd: the site serves no document for the notice's file"
+                        ),
+                    }
                 }
             }
             append_notice(dir, &notice)?;
@@ -274,8 +281,9 @@ impl<'a> Writer<'a> {
 }
 
 /// The text of the notice's first file, the decision its others translate or follow; `None` with
-/// no file, or a scan no OCR could read. A scan is read from Mistral's answer kept beside its file,
-/// else from the markdown cached before the answer was kept, else by the OCR, its answer kept.
+/// no file, one the site served no document for, or a scan no OCR could read. A scan is read from
+/// Mistral's answer kept beside its file, else from the markdown cached before the answer was
+/// kept, else by the OCR, its answer kept.
 async fn text_of(
     bucket: &Bucket,
     dir: &Path,
@@ -285,12 +293,9 @@ async fn text_of(
     let Some(&first) = notice.explnum.first() else {
         return Ok(None);
     };
-    let bytes = bucket.get(&key::ddd(first)).await?.ok_or_else(|| {
-        anyhow!(
-            "the file {first} of notice {} is not in the bucket",
-            notice.id
-        )
-    })?;
+    let Some(bytes) = bucket.get(&key::ddd(first)).await? else {
+        return Ok(None);
+    };
     if let Some(raw) = lj_sources::pdf::pdftotext_extract(&bytes)
         .ok()
         .filter(|raw| pdf_has_text_layer(raw))

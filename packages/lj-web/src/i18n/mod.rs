@@ -22,6 +22,7 @@ mod open_source;
 mod places;
 mod profile;
 mod provenance;
+mod quantum;
 mod redact;
 mod referential;
 mod search;
@@ -48,6 +49,7 @@ pub use open_source::OpenSourceUi;
 pub use places::{place_name, relabel_applicability, relabel_title};
 pub use profile::ProfileUi;
 pub use provenance::ProvenanceUi;
+pub use quantum::{AxisCopy, HeadCopy, QuantumUi};
 pub use redact::RedactUi;
 pub use referential::{relabel_article_facets, relabel_facets, ReferentialUi};
 pub use search::SearchUi;
@@ -67,7 +69,7 @@ pub enum Lang {
 }
 
 /// The cookie a reader's choice of language is kept in, which the bare addresses read.
-pub const LANG_COOKIE: &str = "lj-lang";
+pub const LANG_COOKIE: &str = lj_dtos::READER_LANG_COOKIE;
 
 impl Lang {
     pub const ALL: [Lang; 3] = [Lang::Fr, Lang::De, Lang::Nl];
@@ -100,21 +102,17 @@ impl Lang {
         }
     }
 
-    /// The tag of the document's `lang`: the region whose usage the catalogue follows.
-    pub fn tag(self) -> &'static str {
-        match self {
-            Lang::Fr => "fr",
-            Lang::De => "de-CH",
-            Lang::Nl => "nl-BE",
-        }
-    }
-
-    /// The locale Open Graph names the page's language by.
-    pub fn og_locale(self) -> &'static str {
-        match self {
-            Lang::Fr => "fr_FR",
-            Lang::De => "de_CH",
-            Lang::Nl => "nl_BE",
+    /// The locale Open Graph names this language's version of an address under `jurisdiction`
+    /// by: its `hreflang`, else the region whose usage the catalogue follows.
+    pub fn og_locale(self, jurisdiction: Option<&str>) -> String {
+        match self.hreflang(jurisdiction).split_once('-') {
+            Some((lang, region)) => format!("{lang}_{region}"),
+            None => match self {
+                Lang::Fr => "fr_FR",
+                Lang::De => "de_CH",
+                Lang::Nl => "nl_BE",
+            }
+            .to_string(),
         }
     }
 
@@ -162,9 +160,38 @@ pub fn address_jurisdiction(path: &str) -> Option<&str> {
     (code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase())).then_some(code)
 }
 
-/// The language a page is in when its address asks for none: its jurisdiction's most spoken
-/// language, once open, else French.
+/// A document the language of its jurisdiction does not hold, and the open language it is held
+/// in, which its address and those under it default to. The server reads it before it renders
+/// and hands it to the browser that hydrates the page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HeldIn {
+    pub path: String,
+    pub lang: String,
+}
+
+impl HeldIn {
+    fn covers(&self, path: &str) -> Option<Lang> {
+        let under = path
+            .strip_prefix(self.path.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        under.then(|| Lang::from_code(&self.lang)).flatten()
+    }
+}
+
+/// The language a page is in when its address asks for none: the language its document is held
+/// in when that document lacks its jurisdiction's, else its jurisdiction's most spoken language,
+/// once open, else French.
 pub fn address_default(path: &str) -> Lang {
+    default_under(path, use_context::<HeldIn>().as_ref())
+}
+
+fn default_under(path: &str, held: Option<&HeldIn>) -> Lang {
+    held.and_then(|held| held.covers(path))
+        .unwrap_or_else(|| jurisdiction_default(path))
+}
+
+/// The most spoken language of the jurisdiction `path` names, once open, else French.
+pub fn jurisdiction_default(path: &str) -> Lang {
     let lang = match address_jurisdiction(path) {
         Some("ch") => Lang::De,
         Some("be" | "nl") => Lang::Nl,
@@ -179,6 +206,10 @@ pub fn address_default(path: &str) -> Lang {
 /// `url`, a path or an absolute address, in `lang`: its `lang` parameter set, or dropped where
 /// `lang` is the address's default.
 pub fn in_lang(url: &str, lang: Lang) -> String {
+    in_lang_under(url, lang, use_context::<HeldIn>().as_ref())
+}
+
+fn in_lang_under(url: &str, lang: Lang, held: Option<&HeldIn>) -> String {
     let (url, hash) = url.split_at(url.find('#').unwrap_or(url.len()));
     let (base, query) = url.split_once('?').unwrap_or((url, ""));
     let path_start = match base.find("://") {
@@ -192,7 +223,7 @@ pub fn in_lang(url: &str, lang: Lang) -> String {
         .filter(|pair| !pair.is_empty() && *pair != "lang" && !pair.starts_with("lang="))
         .map(str::to_string)
         .collect();
-    if address_default(&base[path_start..]) != lang {
+    if default_under(&base[path_start..], held) != lang {
         pairs.push(format!("lang={}", lang.code()));
     }
     match pairs.is_empty() {
@@ -224,6 +255,7 @@ pub struct Ui {
     pub profile: ProfileUi,
     pub decision: DecisionUi,
     pub tools: ToolsUi,
+    pub quantum: QuantumUi,
     pub feedback: FeedbackUi,
     pub dates: DatesUi,
     pub directory: DirectoryUi,
@@ -266,13 +298,18 @@ impl ReaderLang {
     }
 }
 
-/// Under the router: the address is what it reads.
+/// Under the router: the address is what it reads, with the document the server found held in
+/// another language than its jurisdiction's.
 pub fn provide_reader_lang() {
+    let held = SharedValue::new(requested_held_in).into_inner();
+    if let Some(held) = held.clone() {
+        provide_context(held);
+    }
     let location = use_location();
     let lang = untrack(|| {
         location
             .query
-            .with(|q| addressed(&location.pathname.get(), q.get_str("lang")))
+            .with(|q| addressed(&location.pathname.get(), q.get_str("lang"), held.as_ref()))
     });
     provide_context(ReaderLang(lang));
     #[cfg(feature = "hydrate")]
@@ -288,7 +325,7 @@ fn keep_in_address(lang: Lang, location: leptos_router::location::Location) {
         let asked = location
             .query
             .with(|q| q.get_str("lang").map(str::to_string));
-        if addressed(&path, asked.as_deref()) == lang {
+        if addressed(&path, asked.as_deref(), use_context::<HeldIn>().as_ref()) == lang {
             return;
         }
         let Some(window) = web_sys::window() else {
@@ -319,6 +356,7 @@ fn keep_in_address(lang: Lang, location: leptos_router::location::Location) {
 #[cfg(feature = "hydrate")]
 fn carry_on_links(lang: Lang) {
     use wasm_bindgen::{closure::Closure, JsCast};
+    let held = use_context::<HeldIn>();
     let on_click = Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
         let Some(link) = event
             .target()
@@ -340,7 +378,11 @@ fn carry_on_links(lang: Lang) {
         {
             return;
         }
-        let kept = in_lang(&format!("{}{search}{}", link.pathname(), link.hash()), lang);
+        let kept = in_lang_under(
+            &format!("{}{search}{}", link.pathname(), link.hash()),
+            lang,
+            held.as_ref(),
+        );
         link.set_href(&kept);
     });
     let _ = document().add_event_listener_with_callback_and_bool(
@@ -357,15 +399,41 @@ fn carry_on_links(lang: Lang) {
 pub fn request_lang() -> Lang {
     let url = use_context::<leptos_router::location::RequestUrl>().and_then(|url| url.parse().ok());
     match url {
-        Some(url) => addressed(url.path(), url.search_params().get_str("lang")),
+        Some(url) => addressed(
+            url.path(),
+            url.search_params().get_str("lang"),
+            requested_held_in().as_ref(),
+        ),
         None => Lang::Fr,
     }
 }
 
+/// The document's `lang`: the `hreflang` of the request's version, so the two never disagree.
+#[cfg(feature = "ssr")]
+pub fn request_tag(lang: Lang) -> String {
+    let url = use_context::<leptos_router::location::RequestUrl>().and_then(|url| url.parse().ok());
+    lang.hreflang(
+        url.as_ref()
+            .and_then(|url| address_jurisdiction(url.path())),
+    )
+}
+
+/// What the request carries; the browser has only what the server handed over.
+#[cfg(feature = "ssr")]
+fn requested_held_in() -> Option<HeldIn> {
+    use_context::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<HeldIn>().cloned())
+}
+
+#[cfg(not(feature = "ssr"))]
+fn requested_held_in() -> Option<HeldIn> {
+    None
+}
+
 /// The open language `?lang=` asks for, else the address's default.
-fn addressed(path: &str, code: Option<&str>) -> Lang {
+fn addressed(path: &str, code: Option<&str>, held: Option<&HeldIn>) -> Lang {
     code.and_then(Lang::from_code)
-        .unwrap_or_else(|| address_default(path))
+        .unwrap_or_else(|| default_under(path, held))
 }
 
 /// Outside the router, where no address says it: the language given.
@@ -375,6 +443,14 @@ pub fn provide_lang(lang: Lang) {
 
 pub fn use_reader_lang() -> ReaderLang {
     expect_context::<ReaderLang>()
+}
+
+/// The page's Open Graph locale, in the reader's language under the address's jurisdiction.
+pub fn use_og_locale() -> String {
+    let path = use_location().pathname.get_untracked();
+    use_reader_lang()
+        .get()
+        .og_locale(address_jurisdiction(&path))
 }
 
 /// The copy in the reader's language.
@@ -445,6 +521,34 @@ mod tests {
         );
     }
 
+    /// A document held in another language than its jurisdiction's gives its address and those
+    /// under it that language, and no other address.
+    #[test]
+    fn a_document_held_in_another_language_sets_the_default_under_its_address() {
+        let held = HeldIn {
+            path: "/norm/be/code-civil".to_string(),
+            lang: "fr".to_string(),
+        };
+        let cases = [
+            ("/norm/be/code-civil", Lang::Fr),
+            ("/norm/be/code-civil/1382", Lang::Fr),
+            ("/norm/be/code-civil-nouveau", Lang::Nl),
+            ("/norm/be/besluit", Lang::Nl),
+            ("/be", Lang::Nl),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(default_under(path, Some(&held)), expected, "{path}");
+        }
+        assert_eq!(
+            in_lang_under("/norm/be/code-civil/1382?lang=fr", Lang::Fr, Some(&held)),
+            "/norm/be/code-civil/1382"
+        );
+        assert_eq!(
+            in_lang_under("/norm/be/code-civil", Lang::Nl, Some(&held)),
+            "/norm/be/code-civil?lang=nl"
+        );
+    }
+
     /// A version under Switzerland or Belgium names the region where its language is spoken
     /// there; elsewhere, and for a language not spoken there, the bare language.
     #[test]
@@ -458,5 +562,14 @@ mod tests {
         assert_eq!(Lang::Fr.hreflang(Some("nl")), "fr");
         assert_eq!(Lang::Fr.hreflang(Some("fr")), "fr");
         assert_eq!(Lang::Fr.hreflang(None), "fr");
+    }
+
+    /// Open Graph names a version by its `hreflang`, and a bare one by the catalogue's region.
+    #[test]
+    fn og_locale_follows_the_hreflang() {
+        assert_eq!(Lang::Nl.og_locale(Some("nl")), "nl_NL");
+        assert_eq!(Lang::Fr.og_locale(Some("be")), "fr_BE");
+        assert_eq!(Lang::De.og_locale(Some("fr")), "de_CH");
+        assert_eq!(Lang::Fr.og_locale(None), "fr_FR");
     }
 }

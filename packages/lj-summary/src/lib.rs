@@ -45,6 +45,7 @@ pub const JURISDICTION_TIERS: &[(&str, i32)] = &[
     ("CC", 0),
     ("CJUE", 0),
     ("CEDH", 0),
+    ("CIJ", 0),
     ("CAA", 1),
     ("CA", 1),
     ("CNIL", 2),
@@ -52,6 +53,13 @@ pub const JURISDICTION_TIERS: &[(&str, i32)] = &[
     ("DDD", 2),
     ("ADLC", 2),
     ("AMF", 2),
+    ("CADA", 2),
+    ("CCOMPTES", 1),
+    ("CAF", 1),
+    ("CDBF", 2),
+    ("CRTC", 3),
+    ("CEDS", 2),
+    ("ONU", 2),
     ("COMEU", 2),
     ("TA", 3),
     ("TJ", 3),
@@ -499,9 +507,7 @@ fn first_sentence_chars(text: &str) -> usize {
         let blank = rest.iter().take_while(|c| c.is_whitespace()).count();
         match rest.get(blank) {
             None => return i + 1,
-            Some(next) if blank > 0 && matches!(next, 'A'..='Z' | 'À'..='Ö' | 'Ø'..='Þ') => {
-                return i + 1
-            }
+            Some(&next) if blank > 0 && opens_sentence(next) => return i + 1,
             _ => {}
         }
     }
@@ -923,10 +929,15 @@ fn run_on_opening(line: &str) -> Option<(&str, &str)> {
     line.match_indices(". ").find_map(|(at, _)| {
         let head = &line[..=at];
         let rest = line[at + 2..].trim_start();
-        let sentence = rest.chars().next().is_some_and(char::is_uppercase);
+        let sentence = rest.chars().next().is_some_and(opens_sentence);
         (at > name_end && !initial(&line[..at]) && sentence && head.chars().count() >= OPENING_MIN)
             .then_some((head, rest))
     })
+}
+
+/// A capital, or a letter of a script without case, as Arabic is.
+fn opens_sentence(c: char) -> bool {
+    c.is_alphabetic() && !c.is_lowercase()
 }
 
 /// Where « Dans l'affaire <name>, » closes the name, whose stops end no sentence. A comma
@@ -1167,6 +1178,11 @@ mod tests {
         assert!(wants_second_pass(&long_first, 900));
         let long_second = format!("Un salarié conteste. Le juge {}.", "x".repeat(200));
         assert!(!wants_second_pass(&long_second, 900));
+        let arabic = format!(
+            "تطعن شركة فندقية في عدم قبول استئنافها. يُستأنف الحكم {}.",
+            "داخل ثلاثين يوما ".repeat(12)
+        );
+        assert!(!wants_second_pass(&arabic, 900));
         assert_eq!(first_sentence_chars("Article 1. de la loi. Fin."), 21);
     }
 
@@ -1688,6 +1704,15 @@ mod tests {
         assert!(long_name
             .summary
             .starts_with("Dans l'affaire Gesamthochschule Essen, une université conteste"));
+        let arabic = assemble_rewrite(
+            "تطعن شركة فندقية في عدم قبول استئنافها لحكم صادر في نزاع اجتماعي. \
+             يُستأنف الحكم الصادر في القضايا الاجتماعية داخل ثلاثين يوما من تبليغه.",
+        )
+        .unwrap();
+        assert_eq!(
+            body(&arabic),
+            "يُستأنف الحكم الصادر في القضايا الاجتماعية داخل ثلاثين يوما من تبليغه."
+        );
         for (coded, role) in [
             (
                 "M. A... conteste un refus de séjour.",

@@ -15,7 +15,7 @@ use lj_parse::{
     cedh_legal_summary, cedh_legal_summary_pending, cjue_case_number, cjue_court_summary,
     cjue_court_summary_ocr, cjue_summary_without_head, OcrBlock, OcrPage,
 };
-use lj_sources::cedh::{parse_results, CedhClient, PAGE_SIZE};
+use lj_sources::cedh::{parse_results, HudocClient, PAGE_SIZE};
 use lj_sources::cjue::{CjueClient, THROTTLE};
 use lj_store::repository::DecisionRepository;
 use lj_summary::{COURT_SUMMARY_ENGINE, COURT_SUMMARY_GENERATION};
@@ -386,7 +386,7 @@ async fn cedh(
     from_year: i32,
     to_year: i32,
 ) -> Result<()> {
-    let client = CedhClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
+    let client = HudocClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
     let mut decisions: HashMap<(String, String), Vec<i64>> = HashMap::new();
     for (docket, date, id) in repo.docket_date_index("CEDH").await? {
         decisions.entry((docket, date)).or_default().push(id);

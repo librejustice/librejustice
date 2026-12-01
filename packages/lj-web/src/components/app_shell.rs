@@ -52,7 +52,7 @@ pub fn AppShell(children: Children) -> impl IntoView {
     let scope = crate::jurisdiction::use_reader_scope();
     let default_description = move || {
         (!suppress.get()).then(|| {
-            view! { <Meta name="description" content=site_description(&scope.code()) /> }
+            view! { <Meta name="description" content=site_description(scope.addressed().as_deref()) /> }
         })
     };
 

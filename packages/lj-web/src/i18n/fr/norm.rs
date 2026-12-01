@@ -172,18 +172,26 @@ pub const NORM: NormUi = NormUi {
 };
 
 fn article_n(num: &str) -> String {
-    format!("Article {num}")
+    if lj_dtos::num_names_its_unit(num) {
+        num.to_string()
+    } else {
+        format!("Article {num}")
+    }
 }
 
 fn article_of(num: &str, text: &str) -> String {
     match lj_dtos::instrument_with_de(text) {
-        Some(of_text) => format!("Article {num} {of_text}"),
-        None => format!("Article {num}, {text}"),
+        Some(of_text) => format!("{} {of_text}", article_n(num)),
+        None => format!("{}, {text}", article_n(num)),
     }
 }
 
 fn art_short(num: &str) -> String {
-    format!("art. {num}")
+    if lj_dtos::num_names_its_unit(num) {
+        num.to_string()
+    } else {
+        format!("art. {num}")
+    }
 }
 
 fn no_version_on(day: &str) -> String {

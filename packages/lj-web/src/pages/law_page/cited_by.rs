@@ -267,7 +267,7 @@ pub(crate) fn CitedDecisionRow(hit: CitingDecisionHit, cited: Option<String>) ->
             hit.summary_quote.as_ref(),
             hit.summary_body.as_ref(),
         )
-        .text;
+        .plain();
         let excerpt = crate::seo::decision::first_sentence(&full);
         view! { <ExpandableSummary excerpt=excerpt full=full /> }.into_any()
     });

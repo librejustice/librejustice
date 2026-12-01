@@ -66,31 +66,37 @@ fn question(req: &SearchRequest, next_idx: &mut usize, params: &mut Params) -> O
     let boolean = req.mode == SearchMode::Lexical
         || req.sort != SortOrder::Relevance
         || super::query::is_boolean_query(&req.query);
-    let body = if boolean {
-        super::query::translate_boolean(&req.query)
+    let (body, forms) = if boolean {
+        (super::query::translate_boolean(&req.query), None)
     } else {
-        super::query::phrase_combo_parse(&req.query)
+        (
+            super::query::phrase_combo_parse(&req.query),
+            lj_textsearch::arabic::query_forms(&req.query),
+        )
     };
     let bi = *next_idx;
     params.push(Box::new(body) as Box<dyn ToSql + Sync + Send>);
-    let parts = super::filters::parts_query(req, &format!("${bi}::text"));
-    if !super::filters::every_part(req) {
+    *next_idx += 1;
+    let forms_at = forms.map(|forms| {
+        params.push(Box::new(forms) as Box<dyn ToSql + Sync + Send>);
         *next_idx += 1;
+        format!("${}::text", *next_idx - 1)
+    });
+    let parts = super::filters::parts_query(req, &format!("${bi}::text"), forms_at.as_deref());
+    if !super::filters::every_part(req) {
         return Some(parts);
     }
+    let ti = *next_idx;
     let title_expr = if boolean {
         params
             .push(Box::new(super::query::translate_boolean(&req.query))
                 as Box<dyn ToSql + Sync + Send>);
-        format!(
-            "paradedb.parse_with_field('search_title', ${}::text)",
-            bi + 1
-        )
+        format!("paradedb.parse_with_field('search_title', ${ti}::text)")
     } else {
         params.push(Box::new(req.query.clone()) as Box<dyn ToSql + Sync + Send>);
-        format!("paradedb.match('search_title', ${}::text)", bi + 1)
+        format!("paradedb.match('search_title', ${ti}::text)")
     };
-    *next_idx += 2;
+    *next_idx += 1;
     Some(format!(
         "paradedb.boolean(should => ARRAY[{parts}, {title_expr}], minimum_should_match => 1)"
     ))

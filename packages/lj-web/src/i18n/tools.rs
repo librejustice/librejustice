@@ -12,6 +12,7 @@ pub struct ToolsUi {
     pub mcp: ToolCopy,
     pub api: ToolCopy,
     pub redact: ToolCopy,
+    pub quantum: ToolCopy,
     pub contribute: ToolCopy,
     pub contribute_title: &'static str,
     pub contribute_intro: &'static [Run],

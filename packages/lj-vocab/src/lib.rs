@@ -52,6 +52,10 @@ pub fn notice_path(place: &str, uid: &str) -> String {
 /// declare `?page=N` pages that do not exist.
 pub const HUB_PAGE_SIZE: u32 = 100;
 
+/// Decisions per page of an entity's `/entity/{juris}/{ns}/{id}?page=N`, which the
+/// site and the connector both serve.
+pub const ENTITY_DECISIONS_PAGE_SIZE: i64 = 20;
+
 /// What a passage of a decision holds, the tags of `decision_chunks.zones`,
 /// several at once.
 pub mod passage_zones {
@@ -127,4 +131,32 @@ pub const ZONE_SANS: &str = "sans";
 
 pub fn zone_est_departement(code: &str) -> bool {
     !matches!(code, ZONE_FRANCE | ZONE_EU | ZONE_SANS)
+}
+
+const CITATION_MONTHS: [&str; 12] = [
+    "janv.", "févr.", "mars", "avr.", "mai", "juin", "juill.", "août", "sept.", "oct.", "nov.",
+    "déc.",
+];
+
+/// An ISO date as a French citation writes it, `1er févr. 2024`; any other value as it came.
+pub fn citation_date(iso: &str) -> String {
+    let mut parts = iso.split('-');
+    let (Some(year), Some(month), Some(day), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return iso.to_string();
+    };
+    match (
+        year.parse::<i32>(),
+        month.parse::<usize>(),
+        day.parse::<u32>(),
+    ) {
+        (Ok(year), Ok(month @ 1..=12), Ok(1)) => {
+            format!("1er {} {year}", CITATION_MONTHS[month - 1])
+        }
+        (Ok(year), Ok(month @ 1..=12), Ok(day @ 2..=31)) => {
+            format!("{day} {} {year}", CITATION_MONTHS[month - 1])
+        }
+        _ => iso.to_string(),
+    }
 }

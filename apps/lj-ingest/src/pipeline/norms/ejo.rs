@@ -2,6 +2,7 @@
 //! and issuer, and the act its title amends.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
 
 use anyhow::{anyhow, Result};
 use lj_parse::{EjoIssue, EjoNature, EjoText, SiteBody, SiteEntry};
@@ -10,6 +11,7 @@ use lj_sources::ejo::EjoClient;
 use lj_store::repository::{
     DecisionRepository, Edition, IssuePlacement, JournalIssueRow, PublicationRow,
 };
+use regex::Regex;
 use serde_json::json;
 
 use super::super::batch::drain_batch;
@@ -24,6 +26,12 @@ pub(super) const SOURCE: &str = "journalofficiel-dj";
 const EVERY_NATURE: bool = true;
 const BATCH: usize = 100;
 const JOURNAL: &str = "JO-DJ";
+static DAY_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:^|-)(?:JANVIER|FEVRIER|MARS|AVRIL|MAI|JUIN|JUILLET|AOUT|SEPTEMBRE|OCTOBRE|NOVEMBRE|DECEMBRE)(?:-|$)|^(?:LE|DU)-|^\d{1,3}-.*-(?:18|19|20)\d\d$",
+    )
+    .unwrap()
+});
 const EDITION: Edition = Edition {
     language: "fr",
     status: "authentic",
@@ -61,29 +69,165 @@ fn title_key(title: &str) -> String {
         .to_string()
 }
 
-/// Each post's uid, `None` for a text posted again: of a uid's posts, a text keeps its latest one,
-/// and a different text under the same reference takes the uid suffixed with its post id.
-fn identities(listed: &[&EjoText]) -> HashMap<u64, Option<String>> {
+/// A post's uid before its text is told apart from the others under its reference.
+fn base(t: &EjoText) -> String {
+    uid(
+        EjoNature::of(&t.natures, &t.title),
+        reference(t).as_deref(),
+        t.id,
+    )
+}
+
+/// Posts sharing one uid, by it.
+fn by_uid<'a>(listed: &[&'a EjoText]) -> BTreeMap<String, Vec<&'a EjoText>> {
     let mut groups: BTreeMap<String, Vec<&EjoText>> = BTreeMap::new();
     for t in listed {
-        let nature = EjoNature::of(&t.natures, &t.title);
-        groups
-            .entry(uid(nature, reference(t).as_deref(), t.id))
-            .or_default()
-            .push(t);
+        groups.entry(base(t)).or_default().push(*t);
     }
-    let mut out = HashMap::new();
-    for (base, mut posts) in groups {
-        posts.sort_by_key(|t| t.id);
-        let mut texts: Vec<(String, Vec<u64>)> = Vec::new();
-        for t in posts {
-            let key = title_key(&t.title);
-            match texts.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, ids)) => ids.push(t.id),
-                None => texts.push((key, vec![t.id])),
+    groups
+}
+
+/// What a post's identity reads, kept for every post the site lists.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Listed {
+    id: u64,
+    day: Option<String>,
+    title: String,
+    reference: Option<String>,
+    natures: Vec<u64>,
+}
+
+impl From<&EjoText> for Listed {
+    fn from(t: &EjoText) -> Self {
+        Self {
+            id: t.id,
+            day: t.day.clone(),
+            title: t.title.clone(),
+            reference: t.reference.clone(),
+            natures: t.natures.clone(),
+        }
+    }
+}
+
+impl From<Listed> for EjoText {
+    fn from(l: Listed) -> Self {
+        Self {
+            id: l.id,
+            day: l.day,
+            modified: None,
+            title: l.title,
+            reference: l.reference,
+            natures: l.natures,
+            institutions: Vec::new(),
+            issue: None,
+            link: None,
+            content: None,
+            visas: None,
+            signature: None,
+        }
+    }
+}
+
+/// The whole listing, from the one kept with the posts listed since in place of their kept state.
+fn merged(kept: Vec<EjoText>, listed: &[EjoText]) -> Vec<EjoText> {
+    let fresh: HashSet<u64> = listed.iter().map(|t| t.id).collect();
+    kept.into_iter()
+        .filter(|t| !fresh.contains(&t.id))
+        .chain(listed.iter().cloned())
+        .collect()
+}
+
+/// Every post under a uid one of `fresh` falls under: a uid's identities read all its posts.
+fn scope<'a>(all: &[&'a EjoText], fresh: &HashSet<u64>) -> Vec<&'a EjoText> {
+    let bases: HashSet<String> = all
+        .iter()
+        .filter(|t| fresh.contains(&t.id))
+        .map(|t| base(t))
+        .collect();
+    all.iter()
+        .filter(|t| bases.contains(&base(t)))
+        .copied()
+        .collect()
+}
+
+/// The posts whose content says whether they are one text: those of a numbered uid sharing their
+/// day with a post titled otherwise.
+fn to_compare(listed: &[&EjoText]) -> Vec<u64> {
+    let mut ids = Vec::new();
+    for (base, posts) in by_uid(listed) {
+        if !numbered(&base) {
+            continue;
+        }
+        for t in &posts {
+            let paired = posts.iter().any(|o| {
+                o.id != t.id
+                    && t.day.is_some()
+                    && o.day == t.day
+                    && title_key(&o.title) != title_key(&t.title)
+            });
+            if paired {
+                ids.push(t.id);
             }
         }
-        for (i, (_, ids)) in texts.into_iter().enumerate() {
+    }
+    ids
+}
+
+/// A uid keyed by a number rather than by the day its texts share, `9 mai 1936`, `18/01/1973`.
+fn numbered(uid: &str) -> bool {
+    !uid.split_once('-')
+        .is_some_and(|(_, key)| DAY_REFERENCE.is_match(key))
+}
+
+/// Up to its first 600 words: enough to tell two texts apart, and the cost of a diff stays flat.
+fn words(text: &str) -> Vec<String> {
+    lj_fold::fold(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .take(600)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Two posts of one day under one number are one text when their titles read alike at 0.8 and
+/// their contents at 0.7, word for word. On the eJO's 615 groups of 22/11/2026, no two texts
+/// passed both.
+fn alike(a: &EjoText, b: &EjoText, contents: &HashMap<u64, Vec<String>>) -> bool {
+    let (Some(x), Some(y)) = (contents.get(&a.id), contents.get(&b.id)) else {
+        return false;
+    };
+    lj_norm::compare::words_ratio(&words(&a.title), &words(&b.title)) >= 0.8
+        && lj_norm::compare::words_ratio(x, y) >= 0.7
+}
+
+/// Each post's uid, `None` for a text posted again: of a uid's posts, a text keeps its latest one,
+/// and a different text under the same reference takes the uid suffixed with its post id. Two posts
+/// are one text when their titles fold alike, or, under a number, when they share their day and
+/// read alike, `contents` holding the words of the posts `to_compare` names.
+fn identities(
+    listed: &[&EjoText],
+    contents: &HashMap<u64, Vec<String>>,
+) -> HashMap<u64, Option<String>> {
+    let mut out = HashMap::new();
+    for (base, mut posts) in by_uid(listed) {
+        posts.sort_by_key(|t| t.id);
+        let numbered = numbered(&base);
+        let mut texts: Vec<(&EjoText, String, Vec<u64>)> = Vec::new();
+        for t in posts {
+            let key = title_key(&t.title);
+            let same = |first: &EjoText, k: &str| {
+                k == key
+                    || numbered
+                        && t.day.is_some()
+                        && first.day == t.day
+                        && alike(first, t, contents)
+            };
+            match texts.iter_mut().find(|(first, k, _)| same(first, k)) {
+                Some((_, _, ids)) => ids.push(t.id),
+                None => texts.push((t, key, vec![t.id])),
+            }
+        }
+        for (i, (_, _, ids)) in texts.into_iter().enumerate() {
             let latest = *ids.last().expect("a post");
             for id in ids {
                 let uid = (id == latest).then(|| match i {
@@ -283,7 +427,8 @@ fn uid_of(nature: EjoNature, reference: &str) -> String {
 
 impl Run<'_> {
     /// Lists the eJO, then reads by hundreds the texts never visited and those changed since, or
-    /// the `posts` asked alone, whatever their visit.
+    /// the `posts` asked alone, whatever their visit. A uid is read on the whole listing, kept in the
+    /// cache and listed whole again when it is not there.
     pub(super) async fn ejo_lane(
         &self,
         client: &EjoClient,
@@ -306,8 +451,14 @@ impl Run<'_> {
         tally: &mut Tally,
     ) -> Result<()> {
         let latest = self.visits.values().map(|v| v.visited_at).max();
+        let listing = self.cache.join("ejo").join("listing.json");
+        let cached: Option<Vec<Listed>> = match std::fs::read(&listing) {
+            Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(anyhow!("{}: {e}", listing.display())),
+        };
         let since = match (self.relist_before, latest) {
-            (None, Some(latest)) if posts.is_empty() => Some(
+            (None, Some(latest)) if posts.is_empty() && cached.is_some() => Some(
                 (latest - chrono::Duration::days(1))
                     .format("%Y-%m-%dT%H:%M:%S")
                     .to_string(),
@@ -315,11 +466,38 @@ impl Run<'_> {
             _ => None,
         };
         let listed = client.listing(since.as_deref()).await?;
-        let kept: Vec<&EjoText> = listed
+        let all = match (since.is_some(), cached) {
+            (true, Some(cached)) => {
+                merged(cached.into_iter().map(EjoText::from).collect(), &listed)
+            }
+            _ => listed.clone(),
+        };
+        if !self.dry_run {
+            let kept: Vec<Listed> = all.iter().map(Listed::from).collect();
+            std::fs::create_dir_all(listing.parent().expect("a file in a folder"))?;
+            let partial = listing.with_extension("json.part");
+            std::fs::write(&partial, serde_json::to_vec(&kept)?)?;
+            std::fs::rename(&partial, &listing)?;
+        }
+        let fresh: HashSet<u64> = listed.iter().map(|t| t.id).collect();
+        let every: Vec<&EjoText> = all
             .iter()
             .filter(|t| kept(EjoNature::of(&t.natures, &t.title), &t.title))
             .collect();
-        let identities = identities(&kept);
+        let scope = scope(&every, &fresh);
+        let kept: Vec<&EjoText> = every
+            .iter()
+            .filter(|t| fresh.contains(&t.id))
+            .copied()
+            .collect();
+        let mut contents: HashMap<u64, Vec<String>> = HashMap::new();
+        for chunk in to_compare(&scope).chunks(BATCH) {
+            for t in client.contents(chunk).await? {
+                let body = lj_parse::journal_body(t.content.as_deref().unwrap_or_default());
+                contents.insert(t.id, words(&body));
+            }
+        }
+        let identities = identities(&scope, &contents);
         let mut reposted: Vec<(String, u64)> = Vec::new();
         let mut to_read: Vec<(u64, String)> = Vec::new();
         for t in &kept {
@@ -364,6 +542,7 @@ impl Run<'_> {
             publisher = self.source,
             listed = listed.len(),
             kept = kept.len(),
+            scope = scope.len(),
             to_read = to_read.len(),
             reposted = reposted.len(),
             issues = issues.len(),
@@ -561,7 +740,7 @@ mod tests {
             ),
             post(5, "Rapport sur l'exercice", "5"),
         ];
-        let ids = identities(&posts.iter().collect::<Vec<_>>());
+        let ids = identities(&posts.iter().collect::<Vec<_>>(), &HashMap::new());
         assert_eq!(ids[&204610], None);
         assert_eq!(ids[&209752].as_deref(), Some("DJ/LOI-16-AN-23-9L"));
         assert_eq!(ids[&114112].as_deref(), Some("DJ/DELIBERATION-489-6L"));
@@ -570,5 +749,107 @@ mod tests {
             Some("DJ/DELIBERATION-489-6L-WP114575")
         );
         assert_eq!(ids[&5].as_deref(), Some("DJ/TEXTE-WP5"));
+    }
+
+    fn dated(id: u64, day: &str, title: &str, reference: &str) -> EjoText {
+        EjoText {
+            day: Some(day.to_string()),
+            ..post(id, title, reference)
+        }
+    }
+
+    #[test]
+    fn a_post_listed_alone_takes_its_uid_from_every_post_kept_under_its_reference() {
+        let all = merged(
+            vec![post(100, "Arrêté n° 157 portant nomination", "157")],
+            &[post(200, "Arrêté n° 157 portant création", "157")],
+        );
+        let all: Vec<&EjoText> = all.iter().collect();
+        let ids = identities(&scope(&all, &HashSet::from([200])), &HashMap::new());
+        assert_eq!(ids[&100].as_deref(), Some("DJ/ARRETE-157"));
+        assert_eq!(ids[&200].as_deref(), Some("DJ/ARRETE-157-WP200"));
+    }
+
+    #[test]
+    fn two_posts_of_one_day_under_one_number_are_one_text_when_titles_and_contents_read_alike() {
+        let posts = [
+            dated(
+                207000,
+                "1979-05-10",
+                "Décret n° 79-039/PR/DEF portant création et organisation de l'école militaire des Forces armées",
+                "79-039/PR/DEF",
+            ),
+            dated(
+                207001,
+                "1979-05-10",
+                "Décret n° 79-039/PR/DEF Décret portant création' et 'organisation de l'école militaire des Forces armées",
+                "n° 79-039/PR/DEF",
+            ),
+            dated(
+                134967,
+                "1939-03-23",
+                "Décision n° 263 désignant un correspondant postal à Dikhil",
+                "263",
+            ),
+            dated(
+                134968,
+                "1939-03-23",
+                "Décision n° 263 désignant un correspondant postal à Ali-Sabieh",
+                "263",
+            ),
+            dated(
+                137210,
+                "1936-01-07",
+                "Arrêté n° 07 janvier 1936 promulguant le décret du 30 octobre 1935 concernant la répression des fausses nouvelles",
+                "07 janvier 1936",
+            ),
+            dated(
+                137211,
+                "1936-01-07",
+                "Arrêté n° 7 janvier 1936 promulguant le décret du 30 octobre 1935 relatif à la protection de l'enfance",
+                "7 janvier 1936",
+            ),
+        ];
+        let listed: Vec<&EjoText> = posts.iter().collect();
+        assert_eq!(to_compare(&listed), [134967, 134968, 207000, 207001]);
+        let contents: HashMap<u64, Vec<String>> = [
+            (
+                207000,
+                "L'école militaire des Forces armées est créée. Elle forme les cadres.",
+            ),
+            (
+                207001,
+                "L'école militaire des Forces armées est créée. Elle forme les cadres",
+            ),
+            (
+                134967,
+                "La commission des Patentes du cercle de Dikhil est composée comme suit.",
+            ),
+            (
+                134968,
+                "L'adjudant Laflite est chargé des fonctions de correspondant postal à Ali-Sabieh.",
+            ),
+            (
+                137210,
+                "Est promulgué le décret du 30 octobre 1935 susvisé.",
+            ),
+            (
+                137211,
+                "Est promulgué le décret du 30 octobre 1935 susvisé.",
+            ),
+        ]
+        .into_iter()
+        .map(|(id, text)| (id, words(text)))
+        .collect();
+        let ids = identities(&listed, &contents);
+        assert_eq!(ids[&207000], None);
+        assert_eq!(ids[&207001].as_deref(), Some("DJ/DECRET-79-39-PR-DEF"));
+        assert_eq!(ids[&134967].as_deref(), Some("DJ/DECISION-263"));
+        assert_eq!(ids[&134968].as_deref(), Some("DJ/DECISION-263-WP134968"));
+        assert_eq!(ids[&137210].as_deref(), Some("DJ/ARRETE-7-JANVIER-1936"));
+        assert_eq!(
+            ids[&137211].as_deref(),
+            Some("DJ/ARRETE-7-JANVIER-1936-WP137211")
+        );
     }
 }

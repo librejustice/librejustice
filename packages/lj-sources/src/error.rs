@@ -32,6 +32,12 @@ pub enum SourceError {
     Io(#[from] std::io::Error),
     #[error("invalid: {0}")]
     Invalid(String),
+    #[error("{publisher} answered {status} to {url}: the run stops")]
+    Stopped {
+        publisher: &'static str,
+        status: u16,
+        url: String,
+    },
     #[error("{publisher} still refuses {url} with {refusal} after its pauses")]
     Refused {
         publisher: &'static str,

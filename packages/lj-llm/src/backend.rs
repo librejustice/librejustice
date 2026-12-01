@@ -48,8 +48,8 @@ pub fn format_query(text: &str, instruction: &str) -> String {
 pub trait Embedder {
     /// Embed des passages (documents). Renvoie `(n_texts, EMBEDDING_DIM)`.
     async fn embed_passages(&self, texts: &[String]) -> Result<Array2<f32>>;
-    /// Embed des requêtes utilisateur (avec instruction).
-    async fn embed_query(&self, texts: &[String]) -> Result<Array2<f32>>;
+    /// Embeds user queries under `instruction`.
+    async fn embed_query(&self, texts: &[String], instruction: &str) -> Result<Array2<f32>>;
 }
 
 /// Dispatcher statique des backends (évite `dyn Embedder`, non object-safe à
@@ -119,10 +119,10 @@ impl Link {
         }
     }
 
-    fn embed_query<'a>(&'a self, texts: &'a [String]) -> Leg<'a> {
+    fn embed_query<'a>(&'a self, texts: &'a [String], instruction: &'a str) -> Leg<'a> {
         match &self.backend {
-            Backend::Local(e) => Box::pin(e.embed_query(texts)),
-            Backend::Cloudflare(e) => Box::pin(e.embed_query(texts)),
+            Backend::Local(e) => Box::pin(e.embed_query(texts, instruction)),
+            Backend::Cloudflare(e) => Box::pin(e.embed_query(texts, instruction)),
         }
     }
 }
@@ -312,12 +312,14 @@ impl Embedder for AnyEmbedder {
             }
         }
     }
-    async fn embed_query(&self, texts: &[String]) -> Result<Array2<f32>> {
+    async fn embed_query(&self, texts: &[String], instruction: &str) -> Result<Array2<f32>> {
         match self {
-            AnyEmbedder::Dummy(e) => e.embed_query(texts).await,
-            AnyEmbedder::Cloudflare(e) => e.embed_query(texts).await,
-            AnyEmbedder::OpenAiHttp(e) => e.embed_query(texts).await,
-            AnyEmbedder::Auto(links) => auto_embed(links, &|i| links[i].embed_query(texts)).await,
+            AnyEmbedder::Dummy(e) => e.embed_query(texts, instruction).await,
+            AnyEmbedder::Cloudflare(e) => e.embed_query(texts, instruction).await,
+            AnyEmbedder::OpenAiHttp(e) => e.embed_query(texts, instruction).await,
+            AnyEmbedder::Auto(links) => {
+                auto_embed(links, &|i| links[i].embed_query(texts, instruction)).await
+            }
         }
     }
 }
@@ -363,7 +365,7 @@ impl Embedder for DummyEmbedder {
     async fn embed_passages(&self, texts: &[String]) -> Result<Array2<f32>> {
         Ok(self.hash_embed(texts))
     }
-    async fn embed_query(&self, texts: &[String]) -> Result<Array2<f32>> {
+    async fn embed_query(&self, texts: &[String], _instruction: &str) -> Result<Array2<f32>> {
         Ok(self.hash_embed(texts))
     }
 }
@@ -457,8 +459,14 @@ French court decisions that best answer it."
     #[tokio::test]
     async fn dummy_distinct_texts_differ() {
         let e = DummyEmbedder { dim: 16 };
-        let a = e.embed_query(&["a".to_string()]).await.unwrap();
-        let b = e.embed_query(&["b".to_string()]).await.unwrap();
+        let a = e
+            .embed_query(&["a".to_string()], LEGAL_QUERY_INSTRUCTION)
+            .await
+            .unwrap();
+        let b = e
+            .embed_query(&["b".to_string()], LEGAL_QUERY_INSTRUCTION)
+            .await
+            .unwrap();
         assert_ne!(a, b);
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "librejustice",
-  "description": "The LibreJustice MCP connector and its skills: free French legal research, case law from France's administrative and judicial courts, and legislation as it stood on any date.",
+  "description": "The LibreJustice MCP connector and its skills: free legal research in the case law, legal texts and official journals of European (France, Switzerland, Belgium, Luxembourg, the Netherlands, Monaco) and African (Senegal, Morocco, Tunisia, Benin…) countries, Canada, the European Union and OHADA, laws read as they stood on any date.",
   "owner": {
     "name": "LibreJustice"
   },
@@ -8,18 +8,18 @@
     {
       "name": "librejustice",
       "source": "./plugins/librejustice",
-      "description": "Free and open source, LibreJustice gives your agent ~5 million decisions from French, European, Swiss, Belgian, Luxembourg, Dutch and African courts, linked article by article to ~2.1 million legal articles and their ~1.8 million past versions. It also searches 24 official journals. The plugin carries six MCP tools over OAuth and two research skills.",
-      "version": "1.20.0",
+      "description": "Free and open source, LibreJustice gives your agent ~5.9 million court decisions, ~6.3 million legal articles in force, and 24 official journals, from European (France, Switzerland, Belgium, Luxembourg, the Netherlands, Monaco) and African (Senegal, Benin, Côte d'Ivoire, Morocco, Madagascar, Djibouti…) countries, Canada, the European Union and OHADA. Decisions are linked article by article to the texts they cite. The plugin carries eight MCP tools over OAuth and one research skill.",
+      "version": "2.0.0",
       "author": {
         "name": "LibreJustice"
       },
       "homepage": "https://librejustice.fr",
       "keywords": [
-        "jurisprudence",
-        "droit",
-        "france",
+        "case-law",
+        "legal-research",
+        "legislation",
+        "official-journals",
         "justice",
-        "loi",
         "mcp"
       ],
       "category": "productivity"

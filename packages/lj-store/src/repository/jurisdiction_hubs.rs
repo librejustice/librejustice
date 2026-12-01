@@ -157,23 +157,10 @@ impl DecisionRepository<'_> {
         Ok(n)
     }
 
-    /// Page de décisions d'une juridiction×année, date décroissante
-    /// (`/decision-index/{juris}/{code}/{annee}?page=N`).
-    #[tracing::instrument(name = "db.jurisdiction_year_decisions", skip(self), fields(db.system = "postgresql"))]
-    pub async fn jurisdiction_year_decisions(
-        &self,
-        code: &str,
-        year: i32,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<HubDecisionRow>> {
-        // The `date_iso` alias is what lets `ORDER BY date_lecture` name the
-        // TABLE column: without it the name binds to the output column, the text,
-        // and the index no longer gives the order (a Bitmap Heap Scan and a
-        // parallel sort instead of a lone Index Scan).
-        // A court and the closed ones it succeeded rarely share a year: the
-        // year that has one code keeps the index order.
-        let codes: Vec<String> = self
+    /// The codes a court's year reads: its own and those of the closed courts it succeeded that
+    /// hold decisions that year.
+    async fn year_codes(&self, code: &str, year: i32) -> Result<Vec<String>> {
+        Ok(self
             .conn
             .query(
                 "SELECT jurisdiction_code FROM jurisdiction_year_counts \
@@ -186,47 +173,90 @@ impl DecisionRepository<'_> {
             .await?
             .iter()
             .map(|r| r.get(0))
-            .collect();
-        let rows = match codes.as_slice() {
-            [] => Vec::new(),
-            [one] => {
-                self.conn
-                    .query(
-                        "SELECT public_id, search_title, date_lecture::text AS date_iso \
-                         FROM decisions \
-                         WHERE jurisdiction_code = $1 \
-                           AND date_lecture >= make_date($2, 1, 1) \
-                           AND date_lecture < make_date($2 + 1, 1, 1) \
-                           AND deleted_at IS NULL AND kind = 'decision' \
-                         ORDER BY date_lecture DESC, id \
-                         LIMIT $3 OFFSET $4",
-                        &[one, &year, &limit, &offset],
-                    )
-                    .await?
-            }
-            several => {
-                self.conn
-                    .query(
-                        "SELECT public_id, search_title, date_lecture::text AS date_iso \
-                         FROM decisions \
-                         WHERE jurisdiction_code = ANY($1) \
-                           AND date_lecture >= make_date($2, 1, 1) \
-                           AND date_lecture < make_date($2 + 1, 1, 1) \
-                           AND deleted_at IS NULL AND kind = 'decision' \
-                         ORDER BY date_lecture DESC, id \
-                         LIMIT $3 OFFSET $4",
-                        &[&several, &year, &limit, &offset],
-                    )
-                    .await?
-            }
+            .collect())
+    }
+
+    /// Page de décisions d'une juridiction×année, date décroissante
+    /// (`/decision-index/{juris}/{code}/{annee}?page=N`), each with the summary its reader of
+    /// `lang` is served.
+    #[tracing::instrument(name = "db.jurisdiction_year_decisions", skip(self), fields(db.system = "postgresql"))]
+    pub async fn jurisdiction_year_decisions(
+        &self,
+        code: &str,
+        year: i32,
+        limit: i64,
+        offset: i64,
+        lang: &str,
+    ) -> Result<Vec<HubDecisionRow>> {
+        // The `date_iso` alias is what lets `ORDER BY date_lecture` name the
+        // TABLE column: without it the name binds to the output column, the text,
+        // and the index no longer gives the order (a Bitmap Heap Scan and a
+        // parallel sort instead of a lone Index Scan).
+        // A court and the closed ones it succeeded rarely share a year: the
+        // year that has one code keeps the index order.
+        let codes = self.year_codes(code, year).await?;
+        let court = match codes.len() {
+            0 => return Ok(Vec::new()),
+            1 => "d.jurisdiction_code = ($1::text[])[1]",
+            _ => "d.jurisdiction_code = ANY($1)",
         };
+        let rows = self
+            .conn
+            .query(
+                &format!(
+                    "SELECT d.public_id, d.search_title, d.date_lecture::text AS date_iso, \
+                            {summary} AS summary, {summary_lang} AS summary_lang \
+                     FROM decisions d \
+                     WHERE {court} \
+                       AND d.date_lecture >= make_date($2, 1, 1) \
+                       AND d.date_lecture < make_date($2 + 1, 1, 1) \
+                       AND d.deleted_at IS NULL AND d.kind = 'decision' \
+                     ORDER BY d.date_lecture DESC, d.id \
+                     LIMIT $3 OFFSET $4",
+                    summary = super::pick::summary("d", "$5"),
+                    summary_lang = super::pick::summary_lang("d", "$5"),
+                ),
+                &[&codes, &year, &limit, &offset, &lang],
+            )
+            .await?;
         Ok(rows
             .iter()
             .map(|r| HubDecisionRow {
                 public_id: r.get(0),
                 title: r.get(1),
                 date_lecture: r.get(2),
+                summary: r.get(3),
+                summary_lang: r.get(4),
             })
+            .collect())
+    }
+
+    /// Each month of a court's year that holds decisions: its number, its count and its latest
+    /// day, newest first.
+    #[tracing::instrument(name = "db.jurisdiction_year_months", skip(self), fields(db.system = "postgresql"))]
+    pub async fn jurisdiction_year_months(
+        &self,
+        code: &str,
+        year: i32,
+    ) -> Result<Vec<(i32, i64, String)>> {
+        let codes = self.year_codes(code, year).await?;
+        let rows = self
+            .conn
+            .query(
+                "SELECT extract(month FROM date_lecture)::int AS month, count(*), \
+                        max(date_lecture)::text \
+                 FROM decisions \
+                 WHERE jurisdiction_code = ANY($1) \
+                   AND date_lecture >= make_date($2, 1, 1) \
+                   AND date_lecture < make_date($2 + 1, 1, 1) \
+                   AND deleted_at IS NULL AND kind = 'decision' \
+                 GROUP BY 1 ORDER BY 1 DESC",
+                &[&codes, &year],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
             .collect())
     }
 }

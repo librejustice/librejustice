@@ -180,8 +180,10 @@ impl<'a> Writer<'a> {
             *self.refused.entry("no_file_id").or_default() += 1;
             return Ok(None);
         };
-        let file = key::juradm_site(court.code, id, format);
-        self.bucket.put(&file, bytes.to_vec()).await?;
+        let file = self
+            .bucket
+            .put_compressed(&key::juradm_site(court.code, id, format), bytes)
+            .await?;
         self.push(page, url, &file, format, bytes, &raw).await?;
         Ok(Some(file))
     }

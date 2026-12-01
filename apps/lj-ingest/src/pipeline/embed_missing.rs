@@ -19,7 +19,7 @@ use super::embed::{build_embedder, build_local_strict, get_tokenizer};
 use super::BATCH_SIZE;
 use crate::config::Settings;
 
-/// Batches cut and embedded at once per host, beside the write of the one before.
+/// Batches cut and embedded at once per host, beside the writes.
 /// On one GPU, two requests in flight embed 10 % more than one, four no more.
 const IN_FLIGHT: usize = 2;
 
@@ -51,6 +51,7 @@ pub async fn embed_missing(
     stock: bool,
     shard: (i64, i64),
     scope: EmbedScope,
+    seat: Option<&str>,
     stop_after: Option<Duration>,
 ) -> Result<()> {
     let settings = Settings::from_env()?;
@@ -73,7 +74,9 @@ pub async fn embed_missing(
 
     // From the start, queue included: the watchdog counts it too.
     let stop_at = stop_after.map(|after| Instant::now() + after);
-    let mut queue = repo.embed_queue(EMBED_VERSION, stock, shard, scope).await?;
+    let mut queue = repo
+        .embed_queue(EMBED_VERSION, stock, shard, scope, seat)
+        .await?;
     queue.truncate(limit.unwrap_or(usize::MAX));
     tracing::info!(queued = queue.len(), "embed-missing: start");
 
@@ -83,7 +86,8 @@ pub async fn embed_missing(
         let mut batches = stream::iter(queue.chunks(BATCH_SIZE))
             .take_while(|_| std::future::ready(stop_at.is_none_or(|at| Instant::now() < at)))
             .map(|ids| embed_batch(reader, embedder, ids, scope))
-            .buffered(IN_FLIGHT * embedder.width());
+            // Written as they come back: a slower host's batch holds none of a faster one's.
+            .buffer_unordered(IN_FLIGHT * embedder.width());
         while let Some(batch) = batches.next().await {
             if tx.send(batch).await.is_err() {
                 break;

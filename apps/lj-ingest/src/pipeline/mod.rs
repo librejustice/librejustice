@@ -12,6 +12,7 @@
 //! sets the pace) for the volume sources, `drain_batch` (sequential) for maintenance.
 
 mod a2aj;
+mod actes;
 mod adlc;
 mod affiliations;
 mod amf;
@@ -25,11 +26,17 @@ mod assertions;
 mod attract;
 mod backfill;
 mod batch;
+mod bo_ma;
 mod bofip;
+mod bofip_retired;
 mod boss;
+mod bucket_compress;
 mod bulletins;
+mod cada;
+mod cc_commentary;
 mod cc_site;
 mod cce;
+mod ccomptes;
 mod ce_list;
 mod cedh_application;
 mod cedh_link;
@@ -41,14 +48,19 @@ mod cnb_rekey;
 mod cnda;
 mod cnda_solution;
 mod cnil_doctrine;
+mod cnil_site;
 mod comeu;
 mod conclusions;
 mod consiliaweb;
 mod corpus_toc;
 mod court_sites;
 mod court_summaries;
+mod courtlistener;
+mod curated_probe;
 mod ddd;
+mod decisia;
 mod decision_text;
+mod derived_states;
 mod dila;
 mod dila_judi;
 mod doctrine_names;
@@ -69,10 +81,18 @@ mod files;
 mod formations;
 mod gazette;
 mod hal;
+mod hudoc_esc;
+mod icj;
 mod identity_probe;
+mod inpi;
+mod jo_sgg;
+mod jo_tg;
+mod joradp;
 mod jorf;
 mod jorf_pieces;
 mod jorf_publication;
+mod jors;
+mod jort;
 mod juportal;
 mod juradm_site;
 mod juricaf;
@@ -80,31 +100,42 @@ mod jurisdiction_seed;
 mod justice_lu;
 mod kali;
 mod language_pairs;
+mod lebon;
 mod legal_corpus;
 mod legalis;
 mod legi;
+mod legilux_rulings;
 mod legimonaco;
 mod move_to_journal;
 mod norms;
+mod ocr_pdf;
 mod opencaselaw;
 mod opendata;
+mod page_layer;
+mod parliament;
+mod parliament_amendments;
+mod parliament_debates;
+mod parliament_slugs;
+mod parliament_texts;
 mod parties;
 mod precompute;
 mod prepare;
 mod quantum;
 mod questions;
 mod raa;
+mod raadvst;
 mod rechtspraak;
 mod reconcile;
 mod reextract;
 mod registries;
 mod rekey;
+mod rgd;
 mod roles;
-mod scc_csc;
 mod scope_alsace;
 mod scope_compteurs;
 mod seats;
 mod service_public;
+mod sgg;
 mod slugs;
 pub mod submissions;
 mod suggest_build;
@@ -115,10 +146,13 @@ mod toc_paths;
 mod treaty_articles;
 mod treaty_bodies;
 mod treaty_parties;
+mod undl;
 mod union_filing;
+mod visits;
 mod wiki_names;
 
 pub use a2aj::sync_a2aj;
+pub use actes::{discover_actes, fetch_actes, list_actes};
 pub use adlc::sync_adlc;
 pub use affiliations::derive_affiliations;
 pub use amf::sync_amf;
@@ -135,11 +169,17 @@ pub use assertions::{assertions_compile, assertions_control, assertions_coverage
 pub use backfill::{
     absorb_copies, backfill_canonical_ref, backfill_ecli, merge_cross_source_duplicates,
 };
+pub use bo_ma::{sync_bo_ma_acts, BoActsArgs};
 pub use bofip::{ingest_bofip, sync_bofip};
+pub use bofip_retired::sync_bofip_retired;
 pub use boss::sync_boss;
+pub use bucket_compress::bucket_compress;
 pub use bulletins::{blank_bulletins_ocr, rebuild_bulletins_ocr, sync_bulletins};
+pub use cada::sync_cada;
+pub use cc_commentary::sync_cc_commentaries;
 pub use cc_site::sync_cc_site;
 pub use cce::sync_cce;
+pub use ccomptes::sync_ccomptes;
 pub use ce_list::sync_ce_list;
 pub use chronicle_move::move_chronicle;
 pub use circulaires::{
@@ -149,15 +189,20 @@ pub use cnb_history::replay_cnb_history;
 pub use cnb_rekey::rekey_cnb;
 pub use cnda::{ingest_cnda, sync_cnda};
 pub use cnda_solution::backfill_cnda_solution;
+pub use cnil_site::sync_cnil_site;
 pub use comeu::sync_comeu;
 pub use conclusions::{conclusions_authors, page_cjue_conclusions, sync_ce_conclusions};
 pub use consiliaweb::{rewrite_consiliaweb, sync_consiliaweb};
-pub use court_sites::sync_court_sites;
+pub use court_sites::{keep_court_site_pdfs, sync_court_sites};
 pub use court_summaries::sync_court_summaries;
+pub use courtlistener::{stage_courtlistener, Phase as CourtlistenerPhase};
+pub use curated_probe::probe_curated;
 pub use ddd::{ingest_ddd, sync_ddd};
+pub use decisia::sync_decisia;
 pub use decision_text::{
     annex_starts, backfill_decision_text, headnote_tags, repair_texts, TextFond, TextRepair,
 };
+pub use derived_states::derive_article_states;
 pub use dila::{ingest_dila, sync_dila, Fond};
 pub use doctrine_names::{sync_doctrine_names, DoctrineNamesScan};
 pub use doctrine_oai::{sync_doctrine_oai, DoctrineScan};
@@ -168,7 +213,7 @@ pub use entscheidsuche_rekey::{entscheidsuche_rekey, Pairing as RekeyPairing};
 pub use eu_bodies::fill_eu_bodies;
 pub(crate) use eu_catalog::{canonical_of, datasets_a_retirer};
 pub use eu_catalog::{ingest_eu_catalog, merge_eu_swapped_uids, sync_eu_catalog, sync_eu_jorf};
-pub use eu_law::sync_eu_law;
+pub use eu_law::{fill_eu_law_preambles, sync_eu_law};
 pub use eu_rproc::ingest_eu_rproc;
 pub use europe::{
     backfill_cjue_joined_cases, backfill_cjue_titles, cache_cedh, ingest_cedh, ingest_cjue,
@@ -179,10 +224,18 @@ pub use false_merges::analyze_false_merges;
 pub use formations::resolve_formations;
 pub use gazette::{gazette, parse_gazette_source, GazetteMode};
 pub use hal::{sync_hal, HalScan};
+pub use hudoc_esc::sync_ceds;
+pub use icj::sync_icj;
 pub use identity_probe::probe_identity;
+pub use inpi::{inpi_deeds, inpi_deeds_index};
+pub use jo_sgg::{sync_jo_sgg, JoSggArgs, JoSggCountry};
+pub use jo_tg::{sync_jo_tg, JoTgArgs};
+pub use joradp::{joradp_issue, sync_joradp, JoradpArgs};
 pub use jorf::{ingest_jorf, sync_jorf};
 pub use jorf_pieces::backfill_jorf_pieces;
 pub use jorf_publication::backfill_jorf_publications;
+pub use jors::{sync_jors, JorsArgs};
+pub use jort::{sync_jort, JortArgs, JortLanguage};
 pub use juportal::sync_juportal;
 pub use juradm_site::sync_juradm_site;
 pub use juricaf::{juricaf_probe, merge_juricaf_twins, sync_juricaf};
@@ -190,6 +243,7 @@ pub use jurisdiction_seed::seed_jurisdictions;
 pub use justice_lu::sync_justice_lu;
 pub use kali::{ingest_kali, requalifier_kali, sync_kali};
 pub use language_pairs::merge_language_pairs;
+pub use lebon::load_lebon;
 pub use legal_corpus::{
     canonicalize_source_labels, load_legal_corpus, reading_ranks, relabel_sources, stamp_freshness,
     write_text_aliases,
@@ -199,27 +253,35 @@ pub use legi::{
     audit_legi_versions, backfill_links, backfill_textes, backfill_toc, drop_legi_placeholders,
     ingest_legi, redate_dila_versions, sync_legi,
 };
+pub use legilux_rulings::sync_legilux_rulings;
 pub use legimonaco::sync_legimonaco;
 pub use move_to_journal::{move_to_journal, MoveSelection};
-pub use norms::{sync_norms, NormsCountry, NormsScan};
+pub use norms::{backfill_text_languages, sync_norms, NormsCountry, NormsScan};
+pub use ocr_pdf::ocr_pdf;
 pub use opencaselaw::sync_opencaselaw;
 pub use opendata::{ingest_judilibre, ingest_opendata, refetch_judilibre};
+pub use parliament::sync_parliament;
+pub use parliament_amendments::sync_parliament_amendments;
+pub use parliament_debates::sync_parliament_debates;
+pub use parliament_texts::{sync_parliament_texts, TextKind};
 pub use parties::relink_parties;
 pub use precompute::{precompute_all, resync_corpus_counts, resync_jurisdiction_counts};
 pub use quantum::{extract_quantum, load_quantum_gold, load_quantum_readings};
 pub use questions::{sync_questions, QuestionSource};
-pub use raa::{blank_raa_ocr, rebuild_raa_ocr, sync_raa};
+pub use raa::{blank_raa_ocr, rebuild_raa_ocr, resplit_raa, sync_raa};
+pub use raadvst::sync_raadvst;
 pub use rechtspraak::sync_rechtspraak;
 pub use reconcile::{reconcile_all, resolve_pending_citations};
 pub use reextract::{reextract_fields, Worklist};
 pub use registries::{load_registries, RegistrySource};
 pub use rekey::{destar_article_keys, rekey_article_keys, rekey_identity_keys};
+pub use rgd::load_rgd;
 pub use roles::backfill_text_roles;
-pub use scc_csc::sync_scc_csc;
 pub use scope_alsace::scope_backfill_alsace;
 pub use scope_compteurs::scope_backfill_compteurs;
 pub use seats::resolve_seats;
 pub use service_public::sync_service_public;
+pub use sgg::sync_bo_ma;
 pub use slugs::{assign_slugs, drop_country_suffix, remint_text_slugs};
 pub use suggest_build::build_suggest;
 pub use text_refs::extract_text_refs;
@@ -229,13 +291,21 @@ pub use toc_paths::audit_toc_paths;
 pub use treaty_articles::treaty_articles;
 pub use treaty_bodies::backfill_treaty_bodies;
 pub use treaty_parties::treaty_parties;
+pub use undl::sync_undl;
 pub use union_filing::refile_union_texts;
 pub use wiki_names::sync_wiki_names;
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use lj_core::decision::Decision;
 use lj_extract::link::{CatalogText, LinkSnapshot};
 use lj_pg::db::Connection;
-use lj_store::repository::{DecisionRepository, ExtractedFields};
+use lj_store::repository::{DecisionRepository, ExtractedFields, NamedCaseRow, SeatSample};
+
+use crate::config::Settings;
 
 pub const BATCH_SIZE: usize = 128;
 
@@ -290,21 +360,117 @@ impl ExtractCtx {
 
 static EXTRACT_CTX: tokio::sync::OnceCell<ExtractCtx> = tokio::sync::OnceCell::const_new();
 
+/// Where the context's costly rows are kept for the processes that start after the one that read
+/// them, beside the mark of the last chain's end; under `ingest/`, which the cron container shares.
+const KEPT_DIR: &str = "ingest/extract-ctx";
+/// Named after the rows' shape: a release that changes it changes the name.
+const KEPT_ROWS: &str = "rows-v1.json.zst";
+const CHAIN_ENDED: &str = "chain-ended";
+/// The age past which the kept rows are read from the base again.
+const KEPT_FOR: Duration = Duration::from_secs(24 * 3600);
+
+static FROM_BASE: AtomicBool = AtomicBool::new(false);
+
+type TextRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    bool,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+
+/// The rows of the context that cost the base a pass over the referential or the decisions.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CostlyRows {
+    texts: Vec<TextRow>,
+    articles: Vec<(String, String)>,
+    aliases: Vec<(String, String, String, String)>,
+    named_cases: Vec<NamedCaseRow>,
+    seats: Vec<SeatSample>,
+}
+
+/// The process reads the context from the base and keeps nothing: the chain, whose steps write
+/// the referential.
+pub(crate) fn context_from_base() {
+    FROM_BASE.store(true, Ordering::Relaxed);
+}
+
+/// Marks a chain's end: the rows kept before it are read from the base again.
+pub(crate) fn mark_chain_end(state_dir: &Path) -> anyhow::Result<()> {
+    let dir = state_dir.join(KEPT_DIR);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(CHAIN_ENDED), b"")?;
+    Ok(())
+}
+
+/// The kept rows when they were written after the last chain's end and less than [`KEPT_FOR`]
+/// ago, else the base's, kept for the next process.
+async fn costly_rows(conn: &Connection) -> anyhow::Result<(CostlyRows, bool)> {
+    let dir = Settings::from_env()?.state_dir.join(KEPT_DIR);
+    let path = dir.join(KEPT_ROWS);
+    let from_base = FROM_BASE.load(Ordering::Relaxed);
+    if !from_base {
+        if let Some(rows) = kept_rows(&dir, &path)? {
+            return Ok((rows, true));
+        }
+    }
+    let repo = DecisionRepository::new(conn);
+    let rows = CostlyRows {
+        texts: repo.link_catalog_texts().await?,
+        articles: repo.link_catalog_articles().await?,
+        aliases: repo.link_catalog_aliases().await?,
+        named_cases: repo.named_cases().await?,
+        seats: repo.seat_vocabulary().await?,
+    };
+    if !from_base {
+        keep_rows(&dir, &path, &rows)?;
+    }
+    Ok((rows, false))
+}
+
+fn kept_rows(dir: &Path, path: &Path) -> anyhow::Result<Option<CostlyRows>> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Ok(None);
+    };
+    let written = meta.modified()?;
+    let chain_ended = std::fs::metadata(dir.join(CHAIN_ENDED)).and_then(|m| m.modified());
+    let stale = written.elapsed().map_or(true, |age| age > KEPT_FOR)
+        || chain_ended.is_ok_and(|ended| ended >= written);
+    if stale {
+        return Ok(None);
+    }
+    let file = std::fs::File::open(path)?;
+    let reader = std::io::BufReader::new(zstd::Decoder::new(file)?);
+    Ok(Some(serde_json::from_reader(reader)?))
+}
+
+/// Written beside and renamed, so that a reader never sees half of it.
+fn keep_rows(dir: &Path, path: &Path, rows: &CostlyRows) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let partial = path.with_extension(format!("partial{}", std::process::id()));
+    let file = std::fs::File::create(&partial)?;
+    let mut out = zstd::Encoder::new(std::io::BufWriter::new(file), 3)?;
+    serde_json::to_writer(&mut out, rows)?;
+    out.finish()?.flush()?;
+    std::fs::rename(&partial, path)?;
+    Ok(())
+}
+
 /// Contexte du run (hydraté une fois par process, partagé entre workers).
 pub(crate) async fn extract_ctx(conn: &Connection) -> anyhow::Result<&'static ExtractCtx> {
     EXTRACT_CTX
         .get_or_try_init(|| async {
             let repo = DecisionRepository::new(conn);
-            let texts: Vec<CatalogText> = repo
-                .link_catalog_texts()
-                .await?
-                .into_iter()
-                .map(CatalogText::from_row)
-                .collect();
-            let articles = repo.link_catalog_articles().await?;
+            let (rows, kept) = costly_rows(conn).await?;
+            let texts: Vec<CatalogText> =
+                rows.texts.into_iter().map(CatalogText::from_row).collect();
+            let articles = rows.articles;
             let (n_texts, n_articles) = (texts.len(), articles.len());
-            let link = LinkSnapshot::build(texts.clone(), articles)
-                .with_aliases(repo.link_catalog_aliases().await?);
+            let link = LinkSnapshot::build(texts.clone(), articles).with_aliases(rows.aliases);
             let vocab = lj_extract::compiled::CompiledVocab::build(&texts, &link);
             let jurisdictions = repo.load_jurisdictions().await?;
             let places = jurisdictions
@@ -332,19 +498,17 @@ pub(crate) async fn extract_ctx(conn: &Connection) -> anyhow::Result<&'static Ex
                     .filter_map(|j| Some((j.code, j.jurisdiction_type, j.city?))),
                 successors.keys().cloned().collect(),
             );
-            let case_names = lj_extract_rows::case_name_snapshot(repo.named_cases().await?);
-            let seats = lj_extract::seat_link::SeatVocabulary::new(
-                repo.seat_vocabulary()
-                    .await?
-                    .into_iter()
-                    .map(|s| lj_extract::seat_link::SeatRow {
+            let case_names = lj_extract_rows::case_name_snapshot(rows.named_cases);
+            let seats =
+                lj_extract::seat_link::SeatVocabulary::new(rows.seats.into_iter().map(|s| {
+                    lj_extract::seat_link::SeatRow {
                         seat: s.seat,
                         chamber: s.chamber,
                         formation: s.formation,
                         span: s.span,
-                    }),
-            );
-            tracing::info!(n_texts, n_articles, "extraction context hydrated");
+                    }
+                }));
+            tracing::info!(n_texts, n_articles, kept, "extraction context hydrated");
             Ok(ExtractCtx {
                 link,
                 vocab,

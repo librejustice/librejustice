@@ -1,5 +1,6 @@
 //! The Conseil du contentieux des étrangers (`rvv-cce.be`): the counts of its arrêts in a language
-//! by year and month, a month's listing, and an arrêt's PDF, one request every ten seconds.
+//! by year and month, a month's listing, and an arrêt's PDF, one request at a time, ten seconds
+//! apart by default.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
@@ -54,12 +55,16 @@ impl Listing {
 
 pub struct CceClient {
     http: reqwest::Client,
+    pace: Duration,
     last: Mutex<Option<Instant>>,
     sent: AtomicUsize,
+    /// The answers read since [`CceClient::answer_time`] was last asked, and the time they took.
+    answered: std::sync::Mutex<(u32, Duration)>,
 }
 
 impl CceClient {
-    pub fn new(proxy: &str) -> Result<Self> {
+    /// A client sending a request `pace` after the previous one.
+    pub fn new(proxy: &str, pace: Duration) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
                 "rvv-cce.be is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
@@ -73,8 +78,10 @@ impl CceClient {
             .build()?;
         Ok(Self {
             http,
+            pace,
             last: Mutex::new(None),
             sent: AtomicUsize::new(0),
+            answered: std::sync::Mutex::new((0, Duration::ZERO)),
         })
     }
 
@@ -83,15 +90,24 @@ impl CceClient {
         self.sent.load(Ordering::Relaxed)
     }
 
-    /// One request [`PACE`] after the previous, again after each of [`RETRY_PAUSES`] on a
-    /// transport error. A 401, 403, 429 or 503 is a refusal that stops the caller; a 404 is `None`.
+    /// The mean time the site took to answer whole since the last call, `None` when it answered
+    /// none.
+    pub fn answer_time(&self) -> Option<Duration> {
+        let (count, took) = std::mem::take(&mut *self.answered.lock().expect("an unpoisoned lock"));
+        (count > 0).then(|| took / count)
+    }
+
+    /// One request the client's pace after the previous, again after each of [`RETRY_PAUSES`] on
+    /// a transport error. A 401, 403, 429 or 503 is a refusal that stops the caller; a 404 is
+    /// `None`.
     async fn get(&self, url: &str) -> Result<Option<Vec<u8>>> {
         let mut last = self.last.lock().await;
         let mut pauses = RETRY_PAUSES.iter();
         loop {
             if let Some(at) = *last {
-                tokio::time::sleep(PACE.saturating_sub(at.elapsed())).await;
+                tokio::time::sleep(self.pace.saturating_sub(at.elapsed())).await;
             }
+            let started = Instant::now();
             let sent = self.http.get(url).send().await;
             *last = Some(Instant::now());
             self.sent.fetch_add(1, Ordering::Relaxed);
@@ -108,7 +124,12 @@ impl CceClient {
                 Err(e) => Err(e),
             };
             match read {
-                Ok(bytes) => return Ok(Some(bytes.to_vec())),
+                Ok(bytes) => {
+                    let mut answered = self.answered.lock().expect("an unpoisoned lock");
+                    answered.0 += 1;
+                    answered.1 += started.elapsed();
+                    return Ok(Some(bytes.to_vec()));
+                }
                 Err(e) => match pauses.next() {
                     Some(pause) if !e.is_builder() => {
                         tracing::warn!(url, error = %e, pause_s = pause.as_secs(), "rvv-cce.be: transport error, sent again after a pause");

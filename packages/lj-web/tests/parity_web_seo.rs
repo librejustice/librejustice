@@ -16,7 +16,15 @@
 use lj_dtos::{DecisionDetail, JurisdictionType};
 use lj_web::i18n::Lang;
 use lj_web::seo::decision::{build_json_ld, meta_description, seo_title};
-use lj_web::seo::{canonical_url, OG_IMAGE};
+use lj_web::seo::{canonical_url, og_image};
+
+/// The hosts the server sets before it renders.
+fn hosts() {
+    lj_web::site::init(lj_web::site::Hosts {
+        web: "https://librejustice.fr".to_string(),
+        public: "https://librejustice.fr".to_string(),
+    });
+}
 
 fn extract_title(head_html: &str) -> Option<&str> {
     let start = head_html.find("<title>")? + "<title>".len();
@@ -40,6 +48,7 @@ fn fixture_detail() -> DecisionDetail {
         id: "ce-2024-470537".to_string(),
         jurisdiction_type: JurisdictionType::Ce,
         title: "Conseil d'État, 12 mars 2024, n° 470537".to_string(),
+        citation: String::new(),
         case_name: None,
         paragraphs: vec![],
         paragraph_spans: Vec::new(),
@@ -87,21 +96,26 @@ fn fixture_detail() -> DecisionDetail {
 #[test]
 fn site_description_locks_generic_description() {
     assert_eq!(
-        (Lang::Fr.ui().shell.site_description)("fr"),
+        (Lang::Fr.ui().shell.site_description)(Some("fr")),
         "Moteur de recherche libre sur le droit français : jurisprudence (Conseil \
          d'État, Cour de cassation, cours d'appel, tribunaux) et textes (codes, \
          lois, traités), mis à jour quotidiennement."
     );
     assert_eq!(
-        (Lang::De.ui().shell.site_description)("ch"),
+        (Lang::De.ui().shell.site_description)(Some("ch")),
         "Freie Suchmaschine für das schweizerische Recht: Rechtsprechung und Erlasse, \
          täglich aktualisiert."
+    );
+    assert_eq!(
+        (Lang::Nl.ui().shell.site_description)(None),
+        "Vrije juridische zoekmachine: rechtspraak, regelgeving en bekendmakingen, dagelijks \
+         bijgewerkt."
     );
 }
 
 #[test]
 fn head_extraction_matches_site_description() {
-    let description = (Lang::Fr.ui().shell.site_description)("fr");
+    let description = (Lang::Fr.ui().shell.site_description)(Some("fr"));
     let head = format!(
         "<head><meta charset=\"utf-8\"/><title>LibreJustice</title>\
          <meta name=\"description\" content=\"{description}\"/></head>"
@@ -115,6 +129,8 @@ fn head_extraction_matches_site_description() {
 
 #[test]
 fn decision_route_head_matches_react_meta_contract() {
+    hosts();
+    let og_image = og_image();
     let detail = fixture_detail();
     let title = detail.title.clone();
     let description = meta_description(&detail, &title);
@@ -147,7 +163,7 @@ fn decision_route_head_matches_react_meta_contract() {
          <meta property=\"og:description\" content=\"{description}\"/>\
          <meta property=\"og:url\" content=\"{url}\"/>\
          <meta property=\"og:locale\" content=\"fr_FR\"/>\
-         <meta property=\"og:image\" content=\"{OG_IMAGE}\"/>\
+         <meta property=\"og:image\" content=\"{og_image}\"/>\
          <meta property=\"og:image:width\" content=\"1200\"/>\
          <meta property=\"og:image:height\" content=\"630\"/>\
          <meta name=\"twitter:card\" content=\"summary_large_image\"/>\
@@ -163,7 +179,7 @@ fn decision_route_head_matches_react_meta_contract() {
     assert!(head.contains(r#"<meta property="og:locale" content="fr_FR"/>"#));
     assert!(head.contains(r#"<meta name="twitter:card" content="summary_large_image"/>"#));
     assert!(head.contains(&format!(
-        r#"<meta property="og:image" content="{OG_IMAGE}"/>"#
+        r#"<meta property="og:image" content="{og_image}"/>"#
     )));
     assert!(head.contains(&format!(r#"<link rel="canonical" href="{url}"/>"#)));
 }
@@ -172,6 +188,7 @@ fn decision_route_head_matches_react_meta_contract() {
 /// significatif.
 #[test]
 fn decision_jsonld_matches_react_graph() {
+    hosts();
     let detail = fixture_detail();
     let title = detail.title.clone();
     let description = meta_description(&detail, &title);

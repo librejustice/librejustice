@@ -21,7 +21,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 
 use lj_store::repository::{
-    DecisionRepository, LegalArticleRow, LegalLinkOwner, LegalLinkRow, LegalTextRow,
+    ArticleLanguageWrite, DecisionRepository, LegalArticleRow, LegalLinkOwner, LegalLinkRow,
+    LegalTextRow,
 };
 
 use lj_norm::text_aliases::{self, TextAlias};
@@ -343,7 +344,98 @@ pub(crate) async fn load_dataset_file(
         publie_targets,
     )
     .await?;
+    let languages: LanguageTexts = serde_json::from_str(&raw)
+        .with_context(|| format!("dataset legal-corpus invalide: {}", file.display()))?;
+    if let Some(language) = languages.language.as_deref() {
+        repo.set_texte_language(&doc.text_uid, language)
+            .await
+            .map_err(|e| anyhow!("set_texte_language {}: {e}", doc.text_uid))?;
+    }
+    write_language_texts(repo, &doc.text_uid, &languages.articles).await?;
     write_aliases(repo, &doc.text_uid, &text_aliases::of(&doc.text_uid)).await
+}
+
+/// The language of a dataset's `texte`, French unless it names one, and the texts it gives its
+/// articles in other languages.
+#[derive(Deserialize)]
+struct LanguageTexts {
+    #[serde(default)]
+    language: Option<String>,
+    articles: Vec<ArticleTexts>,
+}
+
+#[derive(Deserialize)]
+struct ArticleTexts {
+    num: String,
+    #[serde(default)]
+    texts: Vec<ArticleText>,
+}
+
+#[derive(Deserialize)]
+struct ArticleText {
+    language: String,
+    /// `authentic`, `official`, `translation` or `automatic`.
+    text_status: String,
+    texte: String,
+}
+
+/// Each language's texts hung on the version in force of the article of the same number, a
+/// language the dataset gives replacing that language's texts of the whole text.
+async fn write_language_texts(
+    repo: &DecisionRepository<'_>,
+    text_uid: &str,
+    articles: &[ArticleTexts],
+) -> Result<()> {
+    let mut by_language: std::collections::BTreeMap<
+        &str,
+        std::collections::HashMap<&str, &ArticleText>,
+    > = std::collections::BTreeMap::new();
+    for a in articles {
+        for t in &a.texts {
+            by_language
+                .entry(t.language.as_str())
+                .or_default()
+                .insert(a.num.as_str(), t);
+        }
+    }
+    if by_language.is_empty() {
+        return Ok(());
+    }
+    let versions = repo
+        .article_version_ends(text_uid)
+        .await
+        .map_err(|e| anyhow!("article_version_ends {text_uid}: {e}"))?;
+    for (language, texts) in by_language {
+        let rows: Vec<ArticleLanguageWrite> = versions
+            .iter()
+            .filter(|(_, _, date_fin)| date_fin.is_none())
+            .filter_map(|(id, num, _)| {
+                let t = texts.get(num.as_str())?;
+                Some(ArticleLanguageWrite {
+                    article_id: *id,
+                    text_status: t.text_status.clone(),
+                    texte: lj_core::normalizer::normalize_chars(&t.texte),
+                    title_path: None,
+                    content_checksum: i64::from_ne_bytes(
+                        xxhash_rust::xxh3::xxh3_64(t.texte.as_bytes()).to_ne_bytes(),
+                    ),
+                })
+            })
+            .collect();
+        let written = repo
+            .replace_language_texts(text_uid, language, &rows)
+            .await
+            .map_err(|e| anyhow!("replace_language_texts {text_uid} {language}: {e}"))?;
+        tracing::info!(
+            text_uid,
+            language,
+            given = texts.len(),
+            hung = rows.len(),
+            written,
+            "legal corpus: texts in another language hung"
+        );
+    }
+    Ok(())
 }
 
 /// Writes the hand-written names of texts no sync writes, from lj-norm's `text_aliases.tsv`.
@@ -437,16 +529,6 @@ async fn write_doc(
         if date_texte.is_none() {
             tracing::warn!(text_uid = %doc.text_uid, dataset = %label, "dataset without date_texte: the text has no date");
         }
-        let effect_date = doc.effect_date.as_deref().map(parse_date).transpose()?;
-        let replaced = lj_norm::text_successions::replaced_on(&doc.text_uid)
-            .map(|d| parse_date(&d.to_string()))
-            .transpose()?;
-        let close = |status: String, date_fin: Option<chrono::NaiveDate>| match (date_fin, replaced)
-        {
-            (None, Some(on)) => ("ABROGE".to_string(), Some(on)),
-            _ => (status, date_fin),
-        };
-        let source_asof = Some(read_on);
         let trow = LegalTextRow {
             text_uid: doc.text_uid.clone(),
             jurisdiction: doc.jurisdiction.clone(),
@@ -471,165 +553,7 @@ async fn write_doc(
             .await
             .map_err(|e| anyhow!("set num_prefix_agnostic {}: {e}", doc.text_uid))?;
 
-        let mut sources: Vec<&str> = doc
-            .articles
-            .iter()
-            .flat_map(|a| a.versions.iter().flatten())
-            .filter_map(|v| v.source.as_deref())
-            .chain([doc.source.as_str()])
-            .collect();
-        sources.sort_unstable();
-        sources.dedup();
-        let deleted = repo
-            .delete_replaced_legal_articles(&doc.text_uid, &sources)
-            .await
-            .map_err(|e| anyhow!("purge {}: {e}", doc.text_uid))?;
-
-        // Articles déjà segmentés par la curation Python. Une ligne par article
-        // (mono `texte`) ou par version datée (multi `versions[]`).
-        let mut n = 0usize;
-        let mut toc_articles: Vec<super::corpus_toc::TocArticle> = Vec::new();
-        for (pos, art) in doc.articles.iter().enumerate() {
-            // Clé d'identité sans perte, injective par texte : la dé-collision base
-            // « 164 » / sous-articles « 164/1 » est intrinsèque.
-            let num_key = art
-                .num_key
-                .clone()
-                .unwrap_or_else(|| lj_norm::article_key::identity_key(&art.num));
-            match (&art.texte, &art.versions) {
-                (Some(_), Some(_)) | (None, None) => bail!(
-                    "dataset {} article {} : `texte` (mono) et `versions` (multi) exclusifs, un requis",
-                    doc.text_uid,
-                    art.num
-                ),
-                // Multi-versions : une ligne par version datée.
-                (None, Some(versions)) => {
-                    if versions.iter().filter(|v| v.date_debut.is_none()).count() > 1 {
-                        bail!(
-                            "dataset {} article {} : plusieurs versions à borne ouverte \
-                             (PK sentinelle (text_uid, num_key, date_debut))",
-                            doc.text_uid,
-                            art.num
-                        );
-                    }
-                    let mut toc_versions = Vec::with_capacity(versions.len());
-                    for v in versions {
-                        // Provenance par version : override de l'avenant, sinon doc-level.
-                        let v_asof = match v.source_asof.as_deref() {
-                            Some(s) => Some(parse_date(s)?),
-                            None => source_asof,
-                        };
-                        // Borne ouverte (pas de début connu) : identité mono-forme, même
-                        // `source_uid` que joindrait une arête TOC sans date.
-                        let source_uid = match v.date_debut.as_deref() {
-                            Some(d) => format!("{}#{}@{}", doc.text_uid, num_key, d),
-                            None => format!("{}#{}", doc.text_uid, num_key),
-                        };
-                        let date_debut = v.date_debut.as_deref().map(parse_date).transpose()?;
-                        let (status, date_fin) =
-                            close(v.status.clone(), v.date_fin.as_deref().map(parse_date).transpose()?);
-                        toc_versions.push(super::corpus_toc::TocVersion {
-                            source_uid: source_uid.clone(),
-                            status: status.clone(),
-                            date_debut,
-                            date_fin,
-                        });
-                        let row = LegalArticleRow {
-                            text_uid: doc.text_uid.clone(),
-                            num: art.num.clone(),
-                            num_key: num_key.clone(),
-                            position: Some(pos as i32),
-                            title_path: art.title_path.clone(),
-                            status,
-                            date_debut,
-                            date_fin,
-                            texte: Some(v.texte.clone()),
-                            // Original par version non géré.
-                            texte_original: None,
-                            lang_original: None,
-                            translation: art.translation.clone().unwrap_or_else(|| doc.translation.clone()),
-                            nota: art.nota.clone(),
-                            content_checksum: xxhash_rust::xxh3::xxh3_64(v.texte.as_bytes()),
-                            source: v.source.clone().unwrap_or_else(|| doc.source.clone()),
-                            source_uid,
-                            source_url: v.source_url.clone().or_else(|| doc.source_url.clone()),
-                            source_asof: v_asof,
-                            source_upstream_url: v
-                                .source_upstream_url
-                                .clone()
-                                .or_else(|| doc.source_upstream_url.clone()),
-                        };
-                        repo.upsert_legal_article(&row, lj_store::repository::Fraicheur::Autoritaire)
-                            .await
-                            .map_err(|e| anyhow!("upsert {}: {e}", row.source_uid))?;
-                        n += 1;
-                    }
-                    toc_articles.push(super::corpus_toc::TocArticle {
-                        num: art.num.clone(),
-                        num_key: num_key.clone(),
-                        versions: toc_versions,
-                        title_path: art.title_path.clone(),
-                    });
-                }
-                // Mono-version : `effect_date` partagé (law-at-date) ou borne ouverte.
-                (Some(texte), None) => {
-                    let (status, date_fin) = close(
-                        if doc.detect_abrogation {
-                            article_status(texte).to_string()
-                        } else {
-                            "VIGUEUR".to_string()
-                        },
-                        None,
-                    );
-                    toc_articles.push(super::corpus_toc::TocArticle {
-                        num: art.num.clone(),
-                        num_key: num_key.clone(),
-                        versions: vec![super::corpus_toc::TocVersion {
-                            source_uid: format!("{}#{}", doc.text_uid, num_key),
-                            status: status.clone(),
-                            date_debut: None,
-                            date_fin: None,
-                        }],
-                        title_path: art.title_path.clone(),
-                    });
-                    let row = LegalArticleRow {
-                        text_uid: doc.text_uid.clone(),
-                        num: art.num.clone(),
-                        num_key: num_key.clone(),
-                        position: Some(pos as i32),
-                        title_path: art.title_path.clone(),
-                        status,
-                        date_debut: effect_date,
-                        date_fin,
-                        texte: Some(texte.clone()),
-                        texte_original: art.texte_original.clone(),
-                        lang_original: art.lang_original.clone(),
-                        translation: art.translation.clone().unwrap_or_else(|| doc.translation.clone()),
-                        nota: art.nota.clone(),
-                        content_checksum: xxhash_rust::xxh3::xxh3_64(texte.as_bytes()),
-                        source: doc.source.clone(),
-                        source_uid: format!("{}#{}", doc.text_uid, num_key),
-                        source_url: doc.source_url.clone(),
-                        source_asof,
-                        source_upstream_url: doc.source_upstream_url.clone(),
-                    };
-                    repo.upsert_legal_article(&row, lj_store::repository::Fraicheur::Autoritaire)
-                        .await
-                        .map_err(|e| anyhow!("upsert {}: {e}", row.source_uid))?;
-                    n += 1;
-                }
-            }
-        }
-        // Structure : purge autoritaire des arêtes du texte, puis réécriture de
-        // l'arbre dérivé des `title_path` (vide = corpus à plat).
-        repo.delete_toc_edges_by_text(&doc.text_uid)
-            .await
-            .map_err(|e| anyhow!("delete_toc_edges_by_text {}: {e}", doc.text_uid))?;
-        let toc = super::corpus_toc::derive_corpus_toc(&doc.text_uid, &toc_articles);
-        let toc_edges = repo
-            .replace_toc_edges(&toc)
-            .await
-            .map_err(|e| anyhow!("replace_toc_edges {}: {e}", doc.text_uid))?;
+        let (n, deleted, toc_edges) = write_articles(repo, doc, read_on).await?;
 
         // Arêtes curées : le dataset est autoritaire sur les arêtes texte-niveau de
         // son uid — remplacement-par-propriétaire, un `links` vide purge. Uniquement hors
@@ -658,6 +582,291 @@ async fn write_doc(
         );
     }
     Ok(())
+}
+
+/// Writes the articles of `doc` and the outline they give, its text row and links untouched, in one
+/// transaction: a text another source owns takes the articles of this one.
+pub(crate) async fn load_articles(
+    repo: &DecisionRepository<'_>,
+    doc: &CorpusDoc,
+    read_on: chrono::NaiveDate,
+) -> Result<()> {
+    repo.conn
+        .batch_execute("BEGIN")
+        .await
+        .map_err(|e| anyhow!("BEGIN {}: {e}", doc.text_uid))?;
+    match write_articles(repo, doc, read_on).await {
+        Ok((n, deleted, toc_edges)) => {
+            tracing::info!(
+                text_uid = doc.text_uid,
+                source = doc.source,
+                articles = n,
+                deleted,
+                toc_edges,
+                "articles loaded on a text another source owns"
+            );
+            repo.conn
+                .batch_execute("COMMIT")
+                .await
+                .map_err(|e| anyhow!("COMMIT {}: {e}", doc.text_uid))
+        }
+        Err(e) => {
+            let _ = repo.conn.batch_execute("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
+/// The articles' rows and the outline: how many written, how many replaced, the outline's edges.
+async fn write_articles(
+    repo: &DecisionRepository<'_>,
+    doc: &CorpusDoc,
+    read_on: chrono::NaiveDate,
+) -> Result<(usize, u64, u64)> {
+    let (rows, toc_articles) = article_rows(doc, read_on)?;
+    let mut sources: Vec<&str> = doc
+        .articles
+        .iter()
+        .flat_map(|a| a.versions.iter().flatten())
+        .filter_map(|v| v.source.as_deref())
+        .chain([doc.source.as_str()])
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    let deleted = repo
+        .delete_replaced_legal_articles(&doc.text_uid, &sources)
+        .await
+        .map_err(|e| anyhow!("purge {}: {e}", doc.text_uid))?;
+    for (_, row) in &rows {
+        upsert_row(repo, row).await?;
+    }
+    let toc_edges = write_outline(repo, &doc.text_uid, &toc_articles).await?;
+    Ok((rows.len(), deleted, toc_edges))
+}
+
+/// Writes the first `n` articles of `doc` in front of the rows its text holds, in one transaction.
+/// Those rows keep their ids, and so their passages, and move down `n` places; the outline is
+/// rewritten whole. Returns the rows written.
+pub(crate) async fn load_leading_articles(
+    repo: &DecisionRepository<'_>,
+    doc: &CorpusDoc,
+    n: usize,
+    read_on: chrono::NaiveDate,
+) -> Result<usize> {
+    let (rows, toc_articles) = article_rows(doc, read_on)?;
+    repo.conn
+        .batch_execute("BEGIN")
+        .await
+        .map_err(|e| anyhow!("BEGIN {}: {e}", doc.text_uid))?;
+    let written = async {
+        repo.shift_article_positions(&doc.text_uid, n as i32)
+            .await
+            .map_err(|e| anyhow!("shift_article_positions {}: {e}", doc.text_uid))?;
+        let leading: Vec<&LegalArticleRow> = rows
+            .iter()
+            .filter(|(pos, _)| *pos < n)
+            .map(|(_, row)| row)
+            .collect();
+        for row in &leading {
+            upsert_row(repo, row).await?;
+        }
+        write_outline(repo, &doc.text_uid, &toc_articles).await?;
+        anyhow::Ok(leading.len())
+    }
+    .await;
+    match written {
+        Ok(written) => {
+            repo.conn
+                .batch_execute("COMMIT")
+                .await
+                .map_err(|e| anyhow!("COMMIT {}: {e}", doc.text_uid))?;
+            Ok(written)
+        }
+        Err(e) => {
+            let _ = repo.conn.batch_execute("ROLLBACK").await;
+            Err(e)
+        }
+    }
+}
+
+async fn upsert_row(repo: &DecisionRepository<'_>, row: &LegalArticleRow) -> Result<()> {
+    repo.upsert_legal_article(row, lj_store::repository::Fraicheur::Autoritaire)
+        .await
+        .map_err(|e| anyhow!("upsert {}: {e}", row.source_uid))?;
+    Ok(())
+}
+
+/// The outline, rewritten whole from the `title_path`s, empty for a flat text.
+async fn write_outline(
+    repo: &DecisionRepository<'_>,
+    text_uid: &str,
+    toc_articles: &[super::corpus_toc::TocArticle],
+) -> Result<u64> {
+    repo.delete_toc_edges_by_text(text_uid)
+        .await
+        .map_err(|e| anyhow!("delete_toc_edges_by_text {text_uid}: {e}"))?;
+    let toc = super::corpus_toc::derive_corpus_toc(text_uid, toc_articles);
+    repo.replace_toc_edges(&toc)
+        .await
+        .map_err(|e| anyhow!("replace_toc_edges {text_uid}: {e}"))
+}
+
+/// Rows of a text, each with the index of its article.
+type IndexedRows = Vec<(usize, LegalArticleRow)>;
+
+/// The rows of `doc` and the outline's entries.
+fn article_rows(
+    doc: &CorpusDoc,
+    read_on: chrono::NaiveDate,
+) -> Result<(IndexedRows, Vec<super::corpus_toc::TocArticle>)> {
+    let effect_date = doc.effect_date.as_deref().map(parse_date).transpose()?;
+    let replaced = lj_norm::text_successions::replaced_on(&doc.text_uid)
+        .map(|d| parse_date(&d.to_string()))
+        .transpose()?;
+    let close = |num_key: &str, status: String, date_fin: Option<chrono::NaiveDate>| {
+        let repealed = lj_norm::text_repeals::repealed_on(&doc.text_uid, num_key)
+            .map(|d| parse_date(&d.to_string()))
+            .transpose()?;
+        anyhow::Ok(match (date_fin, replaced.or(repealed)) {
+            (None, Some(on)) => ("ABROGE".to_string(), Some(on)),
+            _ => (status, date_fin),
+        })
+    };
+    let source_asof = Some(read_on);
+
+    // One row per article (`texte`) or per dated version (`versions[]`).
+    let mut rows = Vec::new();
+    let mut toc_articles: Vec<super::corpus_toc::TocArticle> = Vec::new();
+    for (pos, art) in doc.articles.iter().enumerate() {
+        // Lossless and injective per text: « 164 » and « 164/1 » never collide.
+        let num_key = art
+            .num_key
+            .clone()
+            .unwrap_or_else(|| lj_norm::article_key::identity_key(&art.num));
+        match (&art.texte, &art.versions) {
+            (Some(_), Some(_)) | (None, None) => bail!(
+                "dataset {} article {}: exactly one of `texte` and `versions`",
+                doc.text_uid,
+                art.num
+            ),
+            (None, Some(versions)) => {
+                if versions.iter().filter(|v| v.date_debut.is_none()).count() > 1 {
+                    bail!(
+                        "dataset {} article {}: more than one version without a start day",
+                        doc.text_uid,
+                        art.num
+                    );
+                }
+                let mut toc_versions = Vec::with_capacity(versions.len());
+                for v in versions {
+                    let v_asof = match v.source_asof.as_deref() {
+                        Some(s) => Some(parse_date(s)?),
+                        None => source_asof,
+                    };
+                    // No start day: the single form's `source_uid`, which an undated outline
+                    // edge joins.
+                    let source_uid = match v.date_debut.as_deref() {
+                        Some(d) => format!("{}#{}@{}", doc.text_uid, num_key, d),
+                        None => format!("{}#{}", doc.text_uid, num_key),
+                    };
+                    let date_debut = v.date_debut.as_deref().map(parse_date).transpose()?;
+                    let (status, date_fin) = close(
+                        &num_key,
+                        v.status.clone(),
+                        v.date_fin.as_deref().map(parse_date).transpose()?,
+                    )?;
+                    toc_versions.push(super::corpus_toc::TocVersion {
+                        source_uid: source_uid.clone(),
+                        status: status.clone(),
+                        date_debut,
+                        date_fin,
+                    });
+                    let row = LegalArticleRow {
+                        text_uid: doc.text_uid.clone(),
+                        num: art.num.clone(),
+                        num_key: num_key.clone(),
+                        position: Some(pos as i32),
+                        title_path: art.title_path.clone(),
+                        status,
+                        date_debut,
+                        date_fin,
+                        texte: Some(v.texte.clone()),
+                        texte_original: None,
+                        lang_original: None,
+                        translation: art
+                            .translation
+                            .clone()
+                            .unwrap_or_else(|| doc.translation.clone()),
+                        nota: art.nota.clone(),
+                        content_checksum: xxhash_rust::xxh3::xxh3_64(v.texte.as_bytes()),
+                        source: v.source.clone().unwrap_or_else(|| doc.source.clone()),
+                        source_uid,
+                        source_url: v.source_url.clone().or_else(|| doc.source_url.clone()),
+                        source_asof: v_asof,
+                        source_upstream_url: v
+                            .source_upstream_url
+                            .clone()
+                            .or_else(|| doc.source_upstream_url.clone()),
+                    };
+                    rows.push((pos, row));
+                }
+                toc_articles.push(super::corpus_toc::TocArticle {
+                    num: art.num.clone(),
+                    num_key: num_key.clone(),
+                    versions: toc_versions,
+                    title_path: art.title_path.clone(),
+                });
+            }
+            (Some(texte), None) => {
+                let (status, date_fin) = close(
+                    &num_key,
+                    if doc.detect_abrogation {
+                        article_status(texte).to_string()
+                    } else {
+                        "VIGUEUR".to_string()
+                    },
+                    None,
+                )?;
+                toc_articles.push(super::corpus_toc::TocArticle {
+                    num: art.num.clone(),
+                    num_key: num_key.clone(),
+                    versions: vec![super::corpus_toc::TocVersion {
+                        source_uid: format!("{}#{}", doc.text_uid, num_key),
+                        status: status.clone(),
+                        date_debut: None,
+                        date_fin: None,
+                    }],
+                    title_path: art.title_path.clone(),
+                });
+                let row = LegalArticleRow {
+                    text_uid: doc.text_uid.clone(),
+                    num: art.num.clone(),
+                    num_key: num_key.clone(),
+                    position: Some(pos as i32),
+                    title_path: art.title_path.clone(),
+                    status,
+                    date_debut: effect_date,
+                    date_fin,
+                    texte: Some(texte.clone()),
+                    texte_original: art.texte_original.clone(),
+                    lang_original: art.lang_original.clone(),
+                    translation: art
+                        .translation
+                        .clone()
+                        .unwrap_or_else(|| doc.translation.clone()),
+                    nota: art.nota.clone(),
+                    content_checksum: xxhash_rust::xxh3::xxh3_64(texte.as_bytes()),
+                    source: doc.source.clone(),
+                    source_uid: format!("{}#{}", doc.text_uid, num_key),
+                    source_url: doc.source_url.clone(),
+                    source_asof,
+                    source_upstream_url: doc.source_upstream_url.clone(),
+                };
+                rows.push((pos, row));
+            }
+        }
+    }
+    Ok((rows, toc_articles))
 }
 
 /// Replaces the text-level links of `text_uid` with `links`.

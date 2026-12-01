@@ -1,13 +1,13 @@
-//! The decisions of conseil-constitutionnel.fr: the pages its feed lists, a page's fields.
+//! The decisions of conseil-constitutionnel.fr: the pages its feed lists, a page's fields and annexes.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use lj_parse::CcSitePage;
+use lj_parse::{cc_site_annexes, CcAnnex, CcSitePage};
 use regex::Regex;
 use tokio::sync::Mutex;
 
-use crate::error::Result;
+use crate::error::{Result, SourceError};
 use crate::html_strip::decode_entities;
 
 const FEED: &str = "https://www.conseil-constitutionnel.fr/flux/rss.xml";
@@ -23,7 +23,21 @@ pub struct CcClient {
 impl CcClient {
     /// Goes out directly, without the egress gateway.
     pub fn new() -> Result<Self> {
-        let http = reqwest::Client::builder()
+        Self::build(reqwest::Client::builder())
+    }
+
+    pub fn through(proxy: &str) -> Result<Self> {
+        if proxy.is_empty() {
+            return Err(SourceError::Invalid(
+                "the Conseil constitutionnel's commentaries are read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
+                    .into(),
+            ));
+        }
+        Self::build(reqwest::Client::builder().proxy(reqwest::Proxy::all(proxy)?))
+    }
+
+    fn build(builder: reqwest::ClientBuilder) -> Result<Self> {
+        let http = builder
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(60))
@@ -67,6 +81,17 @@ impl CcClient {
 
     pub async fn page(&self, url: &str) -> Result<CcSitePage> {
         Ok(parse_page(&self.get(url).await?.text().await?, url))
+    }
+
+    /// The annexes a decision page links to, `None` when the site has no such page.
+    pub async fn annexes(&self, url: &str) -> Result<Option<Vec<CcAnnex>>> {
+        match self.get(url).await {
+            Ok(page) => Ok(Some(cc_site_annexes(&page.text().await?))),
+            Err(SourceError::Http(e)) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 

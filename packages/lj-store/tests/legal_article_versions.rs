@@ -405,3 +405,68 @@ async fn a_treaty_record_keeps_every_article_cut_from_one_jo_article() {
         .get(0);
     assert_eq!(n, 3);
 }
+
+#[tokio::test]
+#[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+async fn a_withdrawn_bofip_document_keeps_its_last_version_through_the_daily_purge() {
+    let (_pool, conn) = base().await;
+    let repo = DecisionRepository::new(&conn);
+    let boi = "BOI-TEST-RETIRED";
+    let paragraph =
+        |num: &str, source: &str, id: &str, debut: &str, fin: Option<&str>| LegalArticleRow {
+            num: num.to_string(),
+            num_key: num.to_string(),
+            status: if fin.is_some() { "ABROGE" } else { "VIGUEUR" }.to_string(),
+            date_fin: fin.map(jour),
+            source: source.to_string(),
+            ..version(boi, id, Some(debut))
+        };
+    let notice = paragraph("1", "bofip", "BOI-TEST-RETIRED#1", "2026-05-06", None);
+    ecrire(&conn, &notice, Fraicheur::Autoritaire).await;
+    for num in ["1", "5"] {
+        let id = format!("BOI-TEST-RETIRED-20230208#{num}");
+        let row = paragraph(num, "bofip-retired", &id, "2023-02-08", Some("2026-05-05"));
+        ecrire(&conn, &row, Fraicheur::Autoritaire).await;
+    }
+    repo.delete_legal_articles_versions_except(
+        "bofip",
+        boi,
+        jour("2026-05-06"),
+        &["1".to_string()],
+    )
+    .await
+    .unwrap();
+    let mut windows = fenetres(&conn, boi).await;
+    windows.sort();
+    assert_eq!(
+        windows,
+        attendu(&[
+            ("BOI-TEST-RETIRED#1", "2026-05-06", None),
+            (
+                "BOI-TEST-RETIRED-20230208#1",
+                "2023-02-08",
+                Some("2026-05-05")
+            ),
+            (
+                "BOI-TEST-RETIRED-20230208#5",
+                "2023-02-08",
+                Some("2026-05-05")
+            ),
+        ])
+    );
+    for (num, day, served) in [
+        ("1", "2025-01-01", Some("BOI-TEST-RETIRED-20230208#1")),
+        ("1", "2026-06-01", Some("BOI-TEST-RETIRED#1")),
+        ("5", "2026-06-01", None),
+    ] {
+        let row = repo
+            .law_article_at_date(boi, num, Some(jour(day)))
+            .await
+            .unwrap();
+        assert_eq!(
+            row.map(|a| a.source_uid).as_deref(),
+            served,
+            "§ {num} on {day}"
+        );
+    }
+}

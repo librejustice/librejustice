@@ -1,7 +1,7 @@
 //! entscheidsuche.ch: the decisions of the Swiss courts its index serves, each page loaded
 //! by the standard upsert path then kept under `<state_dir>/ingest/entscheidsuche/pages/`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,10 @@ use tokio::sync::mpsc;
 use lj_bucket::{key, Bucket};
 use lj_core::chamber::Seat;
 use lj_llm::mistral::MistralError;
-use lj_parse::{court_names, entscheidsuche_scan, parse_entscheidsuche, SWISS_COURTS};
+use lj_parse::{
+    court_names, entscheidsuche_scan, parse_appenzell_volume, parse_entscheidsuche,
+    report_publication, EntscheidsucheParsed, APPENZELL_VOLUMES, REPORTS, SWISS_COURTS,
+};
 use lj_pg::db::Connection;
 use lj_sources::entscheidsuche::{EntscheidsucheClient, Hit, Listed, PAGE, TEXT_CAP};
 use lj_store::repository::{DecisionRepository, ExtractedFields, JurisdictionRow};
@@ -55,6 +58,45 @@ impl Cursor {
 
     fn write(&self, path: &Path) -> Result<()> {
         write_json(path, self)
+    }
+}
+
+/// The decisions of the Federal Court's own feed the reports of volume 126 on publish, by report
+/// id, with the latest day a report was scraped.
+#[derive(Default, Serialize, Deserialize)]
+struct Publications {
+    scraped: Option<String>,
+    reports: BTreeMap<String, Published>,
+}
+
+/// The decision a report publishes, by its docket and day, and the dockets it takes from it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Published {
+    docket: String,
+    day: String,
+    dockets: Vec<String>,
+}
+
+/// Each published docket's key, with the dockets a decision of that docket on that day takes.
+type ByDocket = HashMap<String, Vec<(String, Vec<String>)>>;
+
+impl Publications {
+    fn read(path: &Path) -> Result<Self> {
+        match std::fs::read(path) {
+            Ok(raw) => Ok(serde_json::from_slice(&raw)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn by_docket(&self) -> ByDocket {
+        let mut by: ByDocket = HashMap::new();
+        for p in self.reports.values() {
+            by.entry(lj_core::docket_key::docket_key(&p.docket))
+                .or_default()
+                .push((p.day.clone(), p.dockets.clone()));
+        }
+        by
     }
 }
 
@@ -118,10 +160,35 @@ fn checksummed(mut doc: Value) -> Vec<u8> {
     serde_json::to_vec(&doc).expect("a JSON value serialises")
 }
 
+/// The dockets a decision of the Federal Court's own feed takes from the reports publishing it:
+/// those naming one of its dockets on its day.
+fn published_dockets(decision: &lj_core::decision::Decision, published: &ByDocket) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for docket in decision.numero_dossiers.iter().flatten() {
+        for (day, dockets) in published
+            .get(&lj_core::docket_key::docket_key(docket))
+            .into_iter()
+            .flatten()
+        {
+            if decision.date_lecture.as_deref() == Some(day.as_str()) {
+                out.extend(
+                    dockets
+                        .iter()
+                        .filter(|d| !out.contains(d))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
+    out
+}
+
 fn candidate(
     hit: &Hit,
     chambers: &HashMap<String, String>,
     original: Option<&str>,
+    published: &ByDocket,
 ) -> Result<Candidate> {
     let raw = hit.source.get();
     let doc: Value = serde_json::from_str(raw)?;
@@ -134,6 +201,51 @@ fn candidate(
         .and_then(|id| chambers.get(&id))
         .map(String::as_str);
     let parsed = parse_entscheidsuche(raw, chamber, original)?;
+    Ok(build(
+        parsed,
+        checksummed(doc),
+        original.is_some(),
+        published,
+    ))
+}
+
+/// The decisions an Appenzell yearly volume's entries are, each its own payload: the volume's
+/// and the entry's name.
+fn volume_candidates(hit: &Hit, original: Option<&str>) -> Result<Vec<Candidate>> {
+    let raw = hit.source.get();
+    let doc: Value = serde_json::from_str(raw)?;
+    Ok(parse_appenzell_volume(raw, original)?
+        .into_iter()
+        .map(|parsed| {
+            let mut payload = checksummed(doc.clone());
+            payload
+                .extend_from_slice(format!("\nentry:{}", parsed.source_fields["entry"]).as_bytes());
+            build(parsed, payload, original.is_some(), &ByDocket::new())
+        })
+        .collect())
+}
+
+/// A parsed decision as the stream writes it, its checksum over `payload`.
+fn build(
+    mut parsed: EntscheidsucheParsed,
+    mut payload: Vec<u8>,
+    from_original: bool,
+    published: &ByDocket,
+) -> Candidate {
+    let publications = published_dockets(&parsed.decision, published);
+    if !publications.is_empty() {
+        let dockets = parsed.decision.numero_dossiers.get_or_insert_with(Vec::new);
+        dockets.extend(
+            publications
+                .iter()
+                .filter(|d| !dockets.contains(d))
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        if let Some(references) = parsed.source_fields["references"].as_array_mut() {
+            references.extend(publications.iter().map(|d| Value::from(d.as_str())));
+        }
+    }
     let court = parsed.court;
     let seat = Seat {
         jurisdiction_type: court.jurisdiction_type.to_string(),
@@ -159,13 +271,16 @@ fn candidate(
         }),
         ..Default::default()
     };
-    let mut payload = checksummed(doc);
     // A text read from the original is another payload than the index's cut one, which the
     // checksum alone would skip.
-    if original.is_some() {
+    if from_original {
         payload.extend_from_slice(b"\ntext_from_original");
     }
-    Ok(Candidate {
+    // A report naming the decision later is another payload too.
+    for docket in &publications {
+        payload.extend_from_slice(format!("\npublished:{docket}").as_bytes());
+    }
+    Candidate {
         decision_id: None,
         public_id: generate_public_id(),
         content_checksum: content_checksum(&payload),
@@ -177,7 +292,7 @@ fn candidate(
         write_mode: WriteMode::Full,
         passages: true,
         distinct: false,
-    })
+    }
 }
 
 /// The text of the file the index read a document from, when the index cut its own text: `None`
@@ -231,6 +346,8 @@ const CURSOR_LAG: usize = 8;
 struct Loader<'a> {
     client: &'a EntscheidsucheClient,
     chambers: &'a HashMap<String, String>,
+    /// The dockets the reports of volume 126 on lend the decisions they publish.
+    published: ByDocket,
     pages: &'a Path,
     bucket: &'a Bucket,
     ocr: Option<Ocr>,
@@ -245,6 +362,8 @@ struct Loader<'a> {
     scans: usize,
     scans_waiting: usize,
     scraped: Option<String>,
+    /// Waited after each page, so that its writes reach the base spread out.
+    pace: Option<Duration>,
 }
 
 fn scrapedate(hit: &Hit) -> Result<String> {
@@ -256,7 +375,33 @@ fn scrapedate(hit: &Hit) -> Result<String> {
         .to_string())
 }
 
+/// Mistral's text of a document's file; a printed report's keeps each page's running head, by
+/// which the parse finds the page the report opens on.
+fn ocr_text(id: &str, pages: &[Value]) -> String {
+    if id.starts_with("CH_BGB_") {
+        ocr::text_with_heads(pages)
+    } else {
+        ocr::text(pages)
+    }
+}
+
 impl Loader<'_> {
+    /// The text the OCR read from the file of a printed report whose text layer a run refused, from
+    /// the answer the bucket keeps; `None` for any other document and for a scan, which
+    /// [`Self::scan`] reads.
+    async fn printed_ocr(&self, hit: &Hit) -> Result<Option<String>> {
+        if !hit.id.starts_with("CH_BGB_")
+            || entscheidsuche_scan(&serde_json::from_str(hit.source.get())?)
+        {
+            return Ok(None);
+        }
+        Ok(
+            ocr::kept::<Vec<Value>>(self.bucket, &key::entscheidsuche_ocr(&hit.id))
+                .await?
+                .map(|pages| ocr_text(&hit.id, &pages)),
+        )
+    }
+
     /// The text of an [`entscheidsuche_scan`]'s file, `None` for any other document: Mistral's
     /// answer the bucket keeps, else the file fetched and read by the OCR, its answer kept.
     async fn scan(&self, hit: &Hit) -> Result<Option<Scan>> {
@@ -266,7 +411,7 @@ impl Loader<'_> {
         }
         let answer = key::entscheidsuche_ocr(&hit.id);
         if let Some(pages) = ocr::kept::<Vec<Value>>(self.bucket, &answer).await? {
-            return Ok(Some(Scan::Read(ocr::text(&pages))));
+            return Ok(Some(Scan::Read(ocr_text(&hit.id, &pages))));
         }
         let past = self
             .deadline
@@ -287,7 +432,7 @@ impl Loader<'_> {
         };
         Ok(Some(
             match ocr.document_kept(self.bucket, &answer, &pdf, &hit.id).await {
-                Ok(reading) => Scan::Read(reading.text()),
+                Ok(reading) => Scan::Read(ocr_text(&hit.id, &reading.pages)),
                 Err(e) if ocr_waits(&e) => {
                     tracing::warn!(id = %hit.id, error = %e, "entscheidsuche: a scan waits for a Mistral key");
                     Scan::Waiting
@@ -303,7 +448,12 @@ impl Loader<'_> {
     /// `false` once the stream stopped taking candidates.
     async fn load(&mut self, hits: &[Hit], tx: &mpsc::Sender<Candidate>) -> Result<bool> {
         for hit in hits {
-            let (original, missing) = match original_text(self.client, hit).await {
+            let kept = self.printed_ocr(hit).await?;
+            let read = match kept {
+                Some(text) => Ok(Some(text)),
+                None => original_text(self.client, hit).await,
+            };
+            let (original, missing) = match read {
                 Ok(None) => match self.scan(hit).await? {
                     Some(Scan::Read(text)) => {
                         self.scans += 1;
@@ -324,13 +474,14 @@ impl Loader<'_> {
             };
             self.originals += usize::from(original.is_some());
             self.originals_missing += usize::from(missing);
-            match candidate(hit, self.chambers, original.as_deref()) {
-                Ok(c) => {
-                    let day = c.prebuilt_source_fields.as_ref().and_then(|sf| {
-                        sf.get("scrapedate")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    });
+            let built = if hit.id.starts_with(APPENZELL_VOLUMES) {
+                volume_candidates(hit, original.as_deref())
+            } else {
+                candidate(hit, self.chambers, original.as_deref(), &self.published).map(|c| vec![c])
+            };
+            match built {
+                Ok(candidates) => {
+                    let day = Some(scrapedate(hit)?).filter(|d| !d.is_empty());
                     if day > self.scraped {
                         self.scraped = day;
                     }
@@ -339,8 +490,10 @@ impl Loader<'_> {
                     } else {
                         self.unread.remove(&hit.id);
                     }
-                    if tx.send(c).await.is_err() {
-                        return Ok(false);
+                    for c in candidates {
+                        if tx.send(c).await.is_err() {
+                            return Ok(false);
+                        }
                     }
                 }
                 Err(e) => {
@@ -363,6 +516,9 @@ impl Loader<'_> {
         self.read += hits.len();
         if let Some(ocr) = &self.ocr {
             ocr.park_spent(&DecisionRepository::new(self.conn)).await?;
+        }
+        if let Some(pace) = self.pace {
+            tokio::time::sleep(pace).await;
         }
         tracing::info!(
             read = self.read,
@@ -435,13 +591,20 @@ fn wanted(
 /// narrows it to some courts or chambers, each set with its own cursor; `full` spends no time
 /// budget; `limit` stops after that many documents. `missing` lists the index's ids instead and
 /// reads every document the base does not hold as the index serves it, or with `rewrite` every
-/// listed one, its decision written again.
+/// listed one, its decision written again. `pace` waits between pages. `publications` reads the
+/// reports of volume 126 on alone, which the daily run over every court also reads once the map
+/// of their publications holds a day. `ocr_printed` reads by the OCR the printed reports a run
+/// refused, or those it names.
+#[allow(clippy::too_many_arguments)]
 pub async fn sync_entscheidsuche(
     full: bool,
     limit: Option<usize>,
     courts: &[String],
     missing: bool,
     rewrite: bool,
+    pace: Option<Duration>,
+    publications: bool,
+    ocr_printed: Option<&[String]>,
 ) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = dir(&settings);
@@ -449,10 +612,15 @@ pub async fn sync_entscheidsuche(
     std::fs::create_dir_all(&pages)?;
     let mut courts: Vec<&str> = courts.iter().map(String::as_str).collect();
     let taken = |id: &str| {
-        SWISS_COURTS.iter().any(|court| {
-            id.strip_prefix(court.id)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
-        })
+        SWISS_COURTS
+            .iter()
+            .chain(&REPORTS)
+            .map(|court| court.id)
+            .chain([APPENZELL_VOLUMES])
+            .any(|court| {
+                id.strip_prefix(court)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+            })
     };
     if let Some(unknown) = courts.iter().find(|c| !taken(c)) {
         bail!("entscheidsuche: court {unknown} is not taken");
@@ -465,8 +633,14 @@ pub async fn sync_entscheidsuche(
     } else {
         dir.join(format!("cursor-{set}.json"))
     };
-    if courts.is_empty() {
-        courts = SWISS_COURTS.iter().map(|c| c.id).collect();
+    let every_court = courts.is_empty();
+    if every_court {
+        courts = SWISS_COURTS
+            .iter()
+            .chain(&REPORTS)
+            .map(|c| c.id)
+            .chain([APPENZELL_VOLUMES])
+            .collect();
     }
     let unread_path = dir.join("unread.json");
     let unread = read_unread(&unread_path)?;
@@ -492,6 +666,7 @@ pub async fn sync_entscheidsuche(
     let mut loader = Loader {
         client: &client,
         chambers: &chambers,
+        published: HashMap::new(),
         pages: &pages,
         bucket: &bucket,
         ocr: Ocr::from_pool(&DecisionRepository::new(&conn)).await?,
@@ -505,7 +680,29 @@ pub async fn sync_entscheidsuche(
         scans: 0,
         scans_waiting: 0,
         scraped: None,
+        pace,
     };
+    let publications_path = dir.join("publications.json");
+    let map = Publications::read(&publications_path)?;
+    loader.published = map.by_docket();
+    if publications || (every_court && !missing && map.scraped.is_some()) {
+        read_publications(
+            &conn,
+            &write_conn,
+            &mut loader,
+            map,
+            &publications_path,
+            full,
+        )
+        .await?;
+    }
+    if let Some(ids) = ocr_printed {
+        read_printed_by_ocr(&conn, &write_conn, &mut loader, &unread, ids, limit).await?;
+    }
+    if publications || ocr_printed.is_some() {
+        loader.save_unread(&unread_path, &unread)?;
+        return Ok(());
+    }
     if missing {
         catch_up(
             &conn,
@@ -531,6 +728,185 @@ pub async fn sync_entscheidsuche(
         .await?;
     }
     loader.save_unread(&unread_path, &unread)?;
+    Ok(())
+}
+
+/// Printed reports fetched by id at a time in the OCR's re-read.
+const OCR_CHUNK: usize = 20;
+
+/// Reads by the OCR the file of each printed report a run refused, or of each one `ids` names, keeps
+/// Mistral's answer in the bucket, then loads the report again from it. The files are fetched and
+/// read one after the other; a file read before is not sent again. Stops once no key reads.
+async fn read_printed_by_ocr(
+    conn: &Connection,
+    write_conn: &Connection,
+    loader: &mut Loader<'_>,
+    unread: &HashMap<String, String>,
+    ids: &[String],
+    limit: Option<usize>,
+) -> Result<()> {
+    let mut wanted: Vec<String> = if ids.is_empty() {
+        unread
+            .keys()
+            .filter(|id| id.starts_with("CH_BGB_"))
+            .cloned()
+            .collect()
+    } else {
+        ids.to_vec()
+    };
+    wanted.sort();
+    wanted.truncate(limit.unwrap_or(wanted.len()));
+    tracing::warn!(
+        printed = wanted.len(),
+        "entscheidsuche ocr: printed reports to read"
+    );
+    let (mut read, mut failed, mut stopped) = (0usize, 0usize, false);
+    let (read_ref, failed_ref, stopped_ref, loader_ref) =
+        (&mut read, &mut failed, &mut stopped, &mut *loader);
+    let counts = run_stream(conn, write_conn, IngestMode::MissingHash, |tx| async move {
+        for chunk in wanted.chunks(OCR_CHUNK) {
+            let chunk: Vec<&str> = chunk.iter().map(String::as_str).collect();
+            let hits = loader_ref.client.by_ids(&chunk).await?;
+            for hit in &hits {
+                let answer = key::entscheidsuche_ocr(&hit.id);
+                if ocr::kept::<Vec<Value>>(loader_ref.bucket, &answer)
+                    .await?
+                    .is_some()
+                {
+                    continue;
+                }
+                let Some(ocr) = loader_ref.ocr.as_ref().filter(|ocr| !ocr.spent()) else {
+                    *stopped_ref = true;
+                    break;
+                };
+                let doc: Value = serde_json::from_str(hit.source.get())?;
+                let url = doc
+                    .pointer("/attachment/content_url")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("entscheidsuche {}: no content_url", hit.id))?;
+                let pdf = match loader_ref.client.original(url).await {
+                    Ok(pdf) => pdf,
+                    Err(e) => {
+                        tracing::warn!(id = %hit.id, error = %e, "entscheidsuche ocr: a file was not fetched");
+                        *failed_ref += 1;
+                        continue;
+                    }
+                };
+                match ocr
+                    .document_kept(loader_ref.bucket, &answer, &pdf, &hit.id)
+                    .await
+                {
+                    Ok(_) => *read_ref += 1,
+                    Err(e) if ocr_waits(&e) => {
+                        tracing::warn!(id = %hit.id, error = %e, "entscheidsuche ocr: no key reads, the run stops");
+                        *stopped_ref = true;
+                        break;
+                    }
+                    Err(e) => {
+                        tracing::warn!(id = %hit.id, error = %e, "entscheidsuche ocr: a file was not read");
+                        *failed_ref += 1;
+                    }
+                }
+            }
+            if !loader_ref.load(&hits, &tx).await? || *stopped_ref {
+                break;
+            }
+        }
+        Ok(IngestCounts::default())
+    })
+    .await?;
+    tracing::warn!(
+        read,
+        failed,
+        stopped,
+        refused = loader.refusals,
+        created = counts.created,
+        updated = counts.updated,
+        errors = counts.errors,
+        "entscheidsuche ocr done"
+    );
+    Ok(())
+}
+
+/// Reads the reports of volume 126 on scraped since the map's day, or every one when `full`,
+/// notes the decision each publishes, then writes again the Federal Court's decisions a report
+/// newly names, so that they take its reference among their dockets.
+async fn read_publications(
+    conn: &Connection,
+    write_conn: &Connection,
+    loader: &mut Loader<'_>,
+    mut map: Publications,
+    path: &Path,
+    full: bool,
+) -> Result<()> {
+    let since = (!full).then(|| map.scraped.clone()).flatten();
+    let (mut after, mut read, mut unnamed) = (None::<String>, 0usize, 0usize);
+    let mut named: Vec<String> = Vec::new();
+    loop {
+        let hits = loader
+            .client
+            .later_reports(after.as_deref(), since.as_deref())
+            .await?;
+        let Some(last) = hits.last() else {
+            break;
+        };
+        after = Some(last.id.clone());
+        for hit in &hits {
+            read += 1;
+            let doc: Value = serde_json::from_str(hit.source.get())?;
+            let scraped = doc
+                .get("scrapedate")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if scraped > map.scraped {
+                map.scraped = scraped;
+            }
+            let Some(p) = report_publication(&doc) else {
+                unnamed += 1;
+                continue;
+            };
+            let published = Published {
+                dockets: p.dockets(),
+                docket: p.docket,
+                day: p.day.to_string(),
+            };
+            if map.reports.get(&hit.id) != Some(&published) {
+                named.push(published.docket.clone());
+                map.reports.insert(hit.id.clone(), published);
+            }
+        }
+    }
+    write_json(path, &map)?;
+    loader.published = map.by_docket();
+    let ids = DecisionRepository::new(conn)
+        .federal_court_documents(&named)
+        .await?;
+    tracing::warn!(
+        read,
+        unnamed,
+        named = named.len(),
+        documents = ids.len(),
+        "entscheidsuche publications: reports read"
+    );
+    let loader_ref = &mut *loader;
+    let counts = run_stream(conn, write_conn, IngestMode::MissingHash, |tx| async move {
+        for chunk in ids.chunks(PAGE) {
+            let chunk: Vec<&str> = chunk.iter().map(String::as_str).collect();
+            let hits = loader_ref.client.by_ids(&chunk).await?;
+            if !loader_ref.load(&hits, &tx).await? {
+                break;
+            }
+        }
+        Ok(IngestCounts::default())
+    })
+    .await?;
+    tracing::warn!(
+        created = counts.created,
+        updated = counts.updated,
+        skipped = counts.skipped,
+        errors = counts.errors,
+        "entscheidsuche publications: decisions written again"
+    );
     Ok(())
 }
 
@@ -640,7 +1016,14 @@ async fn catch_up(
         .entscheidsuche_held()
         .await?
         .into_iter()
-        .map(|(id, scraped, original)| (id, (scraped, original)))
+        // An entry of a yearly volume is held under the volume's id and its own name.
+        .map(|(id, scraped, original)| {
+            let volume = id
+                .split_once('/')
+                .map_or(id.as_str(), |(v, _)| v)
+                .to_string();
+            (volume, (scraped, original))
+        })
         .collect();
     let in_index: std::collections::HashSet<&str> = listed.iter().map(|l| l.id.as_str()).collect();
     let gone = held
@@ -730,6 +1113,44 @@ mod tests {
             scrapedate: Some(scrapedate.to_string()),
             cut,
         }
+    }
+
+    /// A decision of the court's own feed takes a report's dockets when the report names one of
+    /// its dockets, however punctuated, on its day, and not another day's decision of that docket.
+    #[test]
+    fn a_decision_takes_the_dockets_of_the_report_naming_it_on_its_day() {
+        let map = Publications {
+            scraped: Some("2026-10-01".into()),
+            reports: BTreeMap::from([(
+                "CH_BGE_004_BGE-128-II-103_2002".to_string(),
+                Published {
+                    docket: "2A.90/2002".into(),
+                    day: "2002-04-10".into(),
+                    dockets: vec!["ATF 128 II 103".into(), "128 II 103".into()],
+                },
+            )]),
+        };
+        let decision = |day: &str| {
+            lj_core::decision::Decision {
+            numero_dossiers: Some(vec!["2A-90/2002".into()]),
+            date_lecture: Some(day.into()),
+            ..lj_parse::parse_entscheidsuche(
+                &serde_json::json!({"id": "CH_BGer_002_2A-90-2002_2002-04-10", "date": day,
+                    "hierarchy": ["CH", "CH_BGer", "CH_BGer_002"], "reference": ["2A.90/2002"],
+                    "attachment": {"content": "Das Bundesgericht hat in Erwägung gezogen, dass die Beschwerde gegen den Entscheid der Vorinstanz nicht begründet ist und dass die Kosten der Beschwerdeführerin auferlegt werden, die mit ihren Anträgen vollständig unterliegt; demnach wird die Beschwerde abgewiesen.", "content_type": "text/html"}})
+                .to_string(),
+                None,
+                None,
+            )
+            .unwrap()
+            .decision
+        }
+        };
+        assert_eq!(
+            published_dockets(&decision("2002-04-10"), &map.by_docket()),
+            ["ATF 128 II 103", "128 II 103"]
+        );
+        assert!(published_dockets(&decision("2002-05-10"), &map.by_docket()).is_empty());
     }
 
     #[test]

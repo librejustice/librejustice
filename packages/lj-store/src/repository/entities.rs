@@ -572,6 +572,45 @@ impl DecisionRepository<'_> {
         Ok(row.get(0))
     }
 
+    /// The SIRENs of the companies the decisions name, the most named first.
+    pub async fn litigating_companies(&self) -> Result<Vec<String>> {
+        // 34 s cold on 28/11/2026, 141 k heap pages read for 209 k companies: past the
+        // pool's `statement_timeout`, lifted in its own transaction.
+        self.conn.batch_execute("BEGIN").await?;
+        let result = async {
+            self.conn
+                .batch_execute("SET LOCAL statement_timeout = 0")
+                .await?;
+            let rows = self
+                .conn
+                .query(
+                    "SELECT substr(uid, 7) FROM entity \
+                     WHERE category = 'entreprises' AND decision_count > 0 \
+                     ORDER BY decision_count DESC, uid",
+                    &[],
+                )
+                .await?;
+            Ok(rows.iter().map(|r| r.get(0)).collect())
+        }
+        .await;
+        match &result {
+            Ok(_) => self.conn.batch_execute("COMMIT").await?,
+            Err(_) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+            }
+        }
+        result
+    }
+
+    /// Held until the session ends: one run at a time reads the INPI's deeds.
+    pub async fn inpi_deeds_lock(&self) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_one("SELECT pg_try_advisory_lock(hashtext('inpi_deeds'))", &[])
+            .await?
+            .get(0))
+    }
+
     // ── Fiche entité (lecture) ────────────────────────────────────────────────
 
     /// En-tête d'une entité par uid (`entity`). `None` = uid inconnu (→ 404).
@@ -918,18 +957,26 @@ impl DecisionRepository<'_> {
         }
     }
 
-    /// Prefix search over the whole registry, restricted to `categories` when
-    /// given (`None` = every category). Caller owns the fold: `folded_like` is
-    /// folded like `lj_fold`, LIKE wildcards escaped, `%` appended.
+    /// Search over the whole registry: any name the entity bore, whole, unless it
+    /// ceased with no decision, then the current name's prefix, the entities with
+    /// decisions first. Restricted to
+    /// `categories` when given (`None` = every category). Caller owns the fold:
+    /// `folded` is folded like `lj_fold`, `folded_like` is the same with the LIKE
+    /// wildcards escaped and `%` appended.
+    ///
+    /// A one-word name leads only with decisions: five idle companies bore
+    /// « immobilier » whole, and would push out the litigating ones.
     ///
     /// `USING ~<~` is the C ordering of the text_pattern_ops opclass, the only one
     /// `entity_prefix_idx` can serve without a sort.
     pub async fn entity_search(
         &self,
+        folded: &str,
         folded_like: &str,
         categories: Option<&[&str]>,
         limit: i64,
     ) -> Result<Vec<EntityDirectoryRow>> {
+        let several_words = folded.split_whitespace().nth(1).is_some();
         let rows = self
             .conn
             .query(
@@ -940,10 +987,11 @@ impl DecisionRepository<'_> {
                              nature, forme, active, barreau, decision_count, \
                              lj_fold(denomination) AS df, 0 AS leg \
                       FROM entity \
-                      WHERE lj_fold(denomination) LIKE $1 ESCAPE '\\' \
+                      WHERE lj_fold_all(denominations) @> ARRAY[$4::text] \
                         AND ($2::text[] IS NULL OR category = ANY($2)) \
-                        AND decision_count > 0 \
-                      ORDER BY decision_count DESC, lj_fold(denomination) \
+                        AND (decision_count > 0 OR (active AND $5)) \
+                      ORDER BY decision_count DESC, lj_fold(denomination) = $4 DESC, \
+                               nature = 'physique', active DESC \
                       LIMIT $3) \
                      UNION ALL \
                      (SELECT uid, split_part(uid, ':', 1), denomination, \
@@ -952,16 +1000,52 @@ impl DecisionRepository<'_> {
                       FROM entity \
                       WHERE lj_fold(denomination) LIKE $1 ESCAPE '\\' \
                         AND ($2::text[] IS NULL OR category = ANY($2)) \
+                        AND decision_count > 0 \
+                      ORDER BY decision_count DESC, lj_fold(denomination) \
+                      LIMIT $3) \
+                     UNION ALL \
+                     (SELECT uid, split_part(uid, ':', 1), denomination, \
+                             nature, forme, active, barreau, decision_count, \
+                             lj_fold(denomination), 2 \
+                      FROM entity \
+                      WHERE lj_fold(denomination) LIKE $1 ESCAPE '\\' \
+                        AND ($2::text[] IS NULL OR category = ANY($2)) \
                         AND decision_count = 0 \
                       ORDER BY lj_fold(denomination) USING ~<~ \
                       LIMIT $3) \
                  ) t \
-                 ORDER BY leg, decision_count DESC, df \
-                 LIMIT $3",
-                &[&folded_like, &categories, &limit],
+                 ORDER BY leg, decision_count DESC, df = $4 DESC, nature = 'physique', \
+                          active DESC, df",
+                &[&folded_like, &categories, &limit, &folded, &several_words],
             )
             .await?;
-        Ok(rows.iter().map(directory_row).collect())
+        let mut seen = std::collections::HashSet::new();
+        Ok(rows
+            .iter()
+            .map(directory_row)
+            .filter(|row| seen.insert(row.uid.clone()))
+            .take(limit as usize)
+            .collect())
+    }
+
+    /// The entity of `uid`, under the same restrictions as [`Self::entity_search`].
+    pub async fn entity_by_uid(
+        &self,
+        uid: &str,
+        categories: Option<&[&str]>,
+    ) -> Result<Option<EntityDirectoryRow>> {
+        let row = self
+            .conn
+            .query_opt(
+                "SELECT uid, split_part(uid, ':', 1), denomination, nature, forme, active, \
+                        barreau, decision_count \
+                 FROM entity \
+                 WHERE uid = $1 \
+                   AND ($2::text[] IS NULL OR category = ANY($2))",
+                &[&uid, &categories],
+            )
+            .await?;
+        Ok(row.as_ref().map(directory_row))
     }
 
     /// Paginated listing of one directory category, contentious volume first, then

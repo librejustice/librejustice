@@ -181,7 +181,7 @@ pub fn static_specialty(uid: &str) -> Option<&'static str> {
 
 /// Ordinal français plein texte : « 1re », « 2e »… sans exposant Unicode, la
 /// même forme alimentant `search_title`/BM25.
-fn ordinal(n: u32) -> String {
+pub(crate) fn ordinal(n: u32) -> String {
     if n == 1 {
         "1re".to_string()
     } else {
@@ -405,9 +405,10 @@ fn folded(uid: &'static str) -> &'static str {
 pub fn jurisdiction_order(jurisdiction_type: &str, jurisdiction_code: Option<&str>) -> String {
     match renamed(jurisdiction_type) {
         "CJUE" | "COMEU" => "EU".to_string(),
-        "CEDH" => "INTL".to_string(),
-        "ADLC" | "AMF" | "ASSISES" | "CA" | "CAA" | "CC" | "CCD" | "CE" | "CNDA" | "CNIL"
-        | "CONSTIT" | "CPH" | "DDD" | "TA" | "TC" | "TCOM" | "TJ" => "FR".to_string(),
+        "CEDH" | "CEDS" | "ONU" | "CIJ" => "INTL".to_string(),
+        "ADLC" | "AMF" | "ASSISES" | "CA" | "CAA" | "CADA" | "CAF" | "CC" | "CCD" | "CCOMPTES"
+        | "CDBF" | "CE" | "CNDA" | "CNIL" | "CONSTIT" | "CPH" | "CRTC" | "DDD" | "TA" | "TC"
+        | "TCOM" | "TJ" => "FR".to_string(),
         foreign if lj_vocab::courts::is_foreign(foreign) => lj_vocab::courts::foreign_order(
             jurisdiction_code
                 .unwrap_or_else(|| panic!("a foreign court without a code: {foreign}")),
@@ -1559,6 +1560,14 @@ mod tests {
         assert_eq!(jurisdiction_trunk("CC", Some("cc")), ["FR", "CC"]);
         assert_eq!(jurisdiction_trunk("CE", None), ["FR", "CE"]);
         assert_eq!(jurisdiction_trunk("CRR", Some("crr")), ["FR", "CNDA"]);
+        assert_eq!(
+            jurisdiction_trunk("CRTC", Some("crc_bretagne")),
+            ["FR", "CRTC", "CRC_BRETAGNE"]
+        );
+        assert_eq!(
+            jurisdiction_trunk("CCOMPTES", Some("ccomptes")),
+            ["FR", "CCOMPTES"]
+        );
         assert_eq!(jurisdiction_trunk("CJUE", None), ["EU", "CJUE"]);
         assert_eq!(jurisdiction_trunk("CEDH", None), ["INTL", "CEDH"]);
         assert_eq!(

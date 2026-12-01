@@ -35,7 +35,7 @@ use crate::components::ui::{
 };
 use crate::helpers::{format_article_num, format_date, format_iso_date, today_iso};
 use crate::seo::law::{article_canonical_url, article_meta_description, build_article_json_ld};
-use crate::seo::OG_IMAGE;
+use crate::seo::og_image;
 
 use crate::pages::law_compare_page::LawComparePage;
 use crate::pages::law_section_page::{LawSectionLoaded, LawSectionPage};
@@ -719,9 +719,9 @@ fn LawArticleLoaded(
         <Meta property="og:url" content=url.clone() />
         <Meta
             property="og:locale"
-            content=crate::i18n::use_reader_lang().get().og_locale()
+            content=crate::i18n::use_og_locale()
         />
-        <Meta property="og:image" content=OG_IMAGE />
+        <Meta property="og:image" content=og_image() />
         <Meta name="twitter:card" content="summary_large_image" />
         {withheld.then(|| view! { <Meta name="robots" content="noindex" /> })}
         <crate::seo::Canonical href=url />
@@ -938,7 +938,7 @@ fn source_label(source: &str, ui: &crate::i18n::NormUi) -> Option<&'static str> 
 fn diffuser_name(article: &LawArticleResponse) -> String {
     let named = match article.source.as_str() {
         "legifrance" | "kali" | "jorf" => Some("Légifrance"),
-        "bofip" => Some("BOFiP-Impôts"),
+        "bofip" | "bofip-retired" => Some("BOFiP-Impôts"),
         "eur-lex" | "eu-law" => Some("EUR-Lex"),
         _ => None,
     };
@@ -1119,14 +1119,17 @@ fn ArticleBody(article: LawArticleResponse) -> impl IntoView {
     let published = article.source == "jorf";
     let modifications = (!article.modifications.is_empty())
         .then(|| view! { <ModificationsList groups=article.modifications /> });
+    let dir = crate::components::ui::text_direction(article.lang.as_deref());
     let body = match (published, modifications) {
         (false, Some(list)) => list.into_any(),
         (_, list) => view! {
-            <CitedBlock
-                text=texte
-                spans=article.texte_spans
-                class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]"
-            />
+            <div lang=article.lang dir=dir>
+                <CitedBlock
+                    text=texte
+                    spans=article.texte_spans
+                    class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]"
+                />
+            </div>
             {list}
         }
         .into_any(),

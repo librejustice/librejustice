@@ -85,6 +85,25 @@ pub fn of(text_uid: &str) -> Vec<TextAlias> {
     TABLE.get(text_uid).cloned().unwrap_or_default()
 }
 
+/// The text under `prefix` whose `number` row reads `number`, separators and leading zeros aside:
+/// a curated code cited by the number of the law that enacted it.
+pub fn numbered(prefix: &str, number: &str) -> Option<&'static str> {
+    let key = |n: &str| -> Vec<String> {
+        n.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(|t| t.trim_start_matches('0').to_uppercase())
+            .collect()
+    };
+    let wanted = key(number);
+    TABLE.iter().find_map(|(uid, aliases)| {
+        (uid.starts_with(prefix)
+            && aliases
+                .iter()
+                .any(|a| a.kind == TextAliasKind::Number && key(&a.value) == wanted))
+        .then_some(*uid)
+    })
+}
+
 /// The names a title gives in its closing brackets: `Steuergesetz (StG)` is cited `StG`,
 /// `Gesetz über den Schutz der Kulturgüter (Kantonales Kulturgüterschutzgesetz, kKGSG)` by a
 /// short title and an abbreviation.

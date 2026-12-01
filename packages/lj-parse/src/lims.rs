@@ -31,6 +31,12 @@ static TITLE: LazyLock<Regex> =
 static BARE_AMPERSAND: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&((?:[A-Za-z]+|#[0-9]+|#x[0-9A-Fa-f]+);)?").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
+static UNLABELLED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?i:annexe|schedule|appendix|formule|form) [0-9A-Z]+(?:\.[0-9]+)*\b").unwrap()
+});
+/// A schedule printing no label and nothing but a map or its repeal.
+static VACANT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:$|Abrogé\b|Repealed\b)").unwrap());
 static DAY: &str = r"(\d{1,2}(?:er)?\s+\p{L}+\s+\d{4})";
 /// New Brunswick's note, `La présente loi est refondue au 12 juin 2026.`, then LégisQuébec's header.
 static ASOF: LazyLock<[Regex; 2]> = LazyLock::new(|| {
@@ -74,6 +80,31 @@ fn escape_ampersands(xml: &str) -> std::borrow::Cow<'_, str> {
         })
         .into_owned()
         .into()
+}
+
+/// `ANNEXE ABROGATIVE` reads `Annexe abrogative`, `ANNEXE IV` reads `Annexe IV`.
+fn label_case(label: &str) -> String {
+    label
+        .split(' ')
+        .enumerate()
+        .map(|(n, word)| {
+            let numeral = word.chars().all(|c| "IVXLC".contains(c))
+                || word.chars().any(|c| c.is_ascii_digit())
+                || word.chars().count() == 1;
+            match (n, numeral) {
+                (_, true) => word.to_string(),
+                (0, false) => {
+                    let lower = word.to_lowercase();
+                    let mut chars = lower.chars();
+                    chars.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().chain(chars).collect()
+                    })
+                }
+                (_, false) => word.to_lowercase(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn iso(day: &str) -> Option<String> {
@@ -221,33 +252,19 @@ impl Page<'_> {
         }
     }
 
-    /// `ANNEXE ABROGATIVE` reads `Annexe abrogative`, `ANNEXE IV` reads `Annexe IV`.
-    fn schedule_num(&self, idx: usize) -> Option<(usize, String)> {
-        let node = self.find(idx, &|i| {
+    /// A schedule's label and the node printing it apart from its body. A schedule whose head
+    /// prints none is named by its body's first line, `ANNEXE A` atop its table.
+    fn schedule_num(&self, idx: usize) -> Option<(Option<usize>, String)> {
+        match self.find(idx, &|i| {
             self.class(i).to_lowercase().starts_with("label-schedule")
-        })?;
-        let label = self.text(node, None);
-        let words: Vec<String> = label
-            .split(' ')
-            .enumerate()
-            .map(|(n, word)| {
-                let numeral = word.chars().all(|c| "IVXLC".contains(c))
-                    || word.chars().any(|c| c.is_ascii_digit())
-                    || word.chars().count() == 1;
-                match (n, numeral) {
-                    (_, true) => word.to_string(),
-                    (0, false) => {
-                        let lower = word.to_lowercase();
-                        let mut chars = lower.chars();
-                        chars.next().map_or_else(String::new, |first| {
-                            first.to_uppercase().chain(chars).collect()
-                        })
-                    }
-                    (_, false) => word.to_lowercase(),
-                }
-            })
-            .collect();
-        Some((node, words.join(" ")))
+        }) {
+            Some(node) => Some((Some(node), label_case(&self.text(node, None)))),
+            None => {
+                let body = self.article(idx, (String::new(), None), &[]).texte;
+                let first = body.lines().next()?;
+                Some((None, label_case(UNLABELLED.find(first)?.as_str())))
+            }
+        }
     }
 
     /// A heading's depth is its id's, `ga:l_iii-gb:s_9-h1` two deep, wherever the page lays it.
@@ -266,14 +283,14 @@ impl Page<'_> {
                 let article = self.article(i, (num.replace('_', "."), None), headings);
                 articles.push((id.to_string(), article));
             } else if id.starts_with("sc-") {
-                let (label, num) = self
-                    .schedule_num(i)
-                    .ok_or_else(|| format!("schedule {id} without its label"))?;
-                headings.clear();
-                articles.push((
-                    id.to_string(),
-                    self.article(i, (num, Some(label)), headings),
-                ));
+                match self.schedule_num(i) {
+                    Some((label, num)) => {
+                        headings.clear();
+                        articles.push((id.to_string(), self.article(i, (num, label), headings)));
+                    }
+                    None if VACANT.is_match(&self.text(i, None)) => {}
+                    None => return Err(format!("schedule {id} without its label")),
+                }
             } else if !id.starts_with("na-") && !id.starts_with("nk-") {
                 self.walk(i, headings, articles)?;
             }
@@ -317,7 +334,10 @@ impl Page<'_> {
 pub fn lims_document(html: &str) -> Result<LimsDocument, String> {
     let title = TITLE
         .captures(html)
-        .map(|c| html_escape::decode_html_entities(c[1].trim()).into_owned())
+        .map(|c| {
+            let title = html_escape::decode_html_entities(&c[1]).into_owned();
+            title.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
         .filter(|t| !t.is_empty())
         .ok_or("no title")?;
     let tree = Tree::parse(&escape_ampersands(fragment(html)?))?;
@@ -463,5 +483,17 @@ mod tests {
         );
         assert_eq!(article(&doc, 3).texte, "FORMULE\nAbrogé : 2014-87");
         assert_eq!(article(&doc, 3).nota.as_deref(), Some("2014-87"));
+    }
+
+    #[test]
+    fn a_schedule_printing_no_label_is_named_by_its_body_and_left_out_when_a_map_or_a_repeal() {
+        let schedules = r#"<div class="Border" id="sc-nb:1"><div class="head-1"><span class="label"/></div><div class="body"><img src="/fr/resource/cr/1.jpg"/></div></div>
+<div class="Border" id="sc-nb:2"><div class="head-1"><span class="label"/></div><div>Abrogé : 2011-1</div><div class="body historicalnote">2011-1</div></div>
+<div class="Border" id="sc-nb:3"><div class="head-1"><span class="label"/></div><div class="body"><table><tr><td><span class="bold">ANNEXE C</span></td></tr><tr><td>Rivière</td><td>Rive droite</td></tr></table></div></div>"#;
+        let printed = r#"<div class="Border" id="sc-nb:1"><a class="partitions"/><div class="head-1"><span class="label"><div class="label-schedule-heading">ANNEXE 0.1</div></span><div class="title-text-schedule">FORMULE</div><div>Abrogé : 2014-87</div><div class="body historicalnote">2014-87</div></div></div>"#;
+        let doc = lims_document(&NEW_BRUNSWICK.replace(printed, schedules)).unwrap();
+        assert_eq!(nums(&doc), ["2", "3", "4", "Annexe C"]);
+        assert_eq!(doc.articles[3].0, "sc-nb:3");
+        assert_eq!(article(&doc, 3).texte, "ANNEXE C\nRivière | Rive droite");
     }
 }

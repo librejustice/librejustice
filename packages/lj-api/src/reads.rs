@@ -90,7 +90,12 @@ pub async fn report(
     }
     match report.landing {
         true => {
-            let own = own_host(&state.settings.web_base_url);
+            let settings = &state.settings;
+            let own: Vec<String> = std::iter::once(&settings.web_base_url)
+                .chain(settings.web_former_base_url.as_ref())
+                .map(String::as_str)
+                .map(own_host)
+                .collect();
             let from = provenance(
                 report.referrer.as_deref(),
                 report.utm_source.as_deref(),
@@ -168,6 +173,7 @@ fn page_kind(path: &str) -> &'static str {
             None => "home",
             Some("decision-search" | "norm-search" | "journal-search") => "search",
             Some("api-guide") => "info",
+            Some("quantum") => "tool",
             Some(_) => "unknown",
         };
     }
@@ -215,14 +221,22 @@ fn own_host(web_base_url: &str) -> String {
         .unwrap_or_default()
 }
 
-fn provenance(referrer: Option<&str>, utm_source: Option<&str>, own_host: &str) -> &'static str {
+/// `own_hosts` are the hosts of the site, the pages' and the one they left.
+fn provenance(
+    referrer: Option<&str>,
+    utm_source: Option<&str>,
+    own_hosts: &[String],
+) -> &'static str {
     if let Some(utm) = utm_source.map(str::trim).filter(|u| !u.is_empty()) {
         return origin_of(&utm.to_ascii_lowercase()).unwrap_or("other");
     }
     let Some(host) = referrer.and_then(host_of) else {
         return "direct";
     };
-    if host == own_host || host.ends_with(&format!(".{own_host}")) {
+    if own_hosts
+        .iter()
+        .any(|own| host == *own || host.ends_with(&format!(".{own}")))
+    {
         return "internal";
     }
     origin_of(&host).unwrap_or("other")
@@ -272,8 +286,12 @@ fn origin_of(name: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn own() -> Vec<String> {
+        vec!["librejustice.org".into(), "librejustice.fr".into()]
+    }
+
     fn de(referrer: &str) -> &'static str {
-        provenance(Some(referrer), None, "librejustice.fr")
+        provenance(Some(referrer), None, &own())
     }
 
     #[test]
@@ -315,15 +333,13 @@ mod tests {
             "internal"
         );
         assert_eq!(de("https://www.librejustice.fr/"), "internal");
+        assert_eq!(de("https://librejustice.org/ch"), "internal");
     }
 
     #[test]
     fn sans_referer_l_arrivee_est_directe() {
-        assert_eq!(provenance(None, None, "librejustice.fr"), "direct");
-        assert_eq!(
-            provenance(Some("n'importe quoi"), None, "librejustice.fr"),
-            "direct"
-        );
+        assert_eq!(provenance(None, None, &own()), "direct");
+        assert_eq!(provenance(Some("n'importe quoi"), None, &own()), "direct");
     }
 
     #[test]
@@ -337,6 +353,7 @@ mod tests {
         assert_eq!(page_kind("/fr/decision-search"), "search");
         assert_eq!(page_kind("/fr/journal-search"), "search");
         assert_eq!(page_kind("/fr/codes"), "unknown");
+        assert_eq!(page_kind("/fr/quantum/se"), "tool");
         assert_eq!(page_kind("/authorize-mcp"), "auth");
         assert_eq!(page_kind("/login"), "auth");
         assert_eq!(
@@ -373,13 +390,7 @@ mod tests {
 
     #[test]
     fn l_utm_prime_sur_le_referer() {
-        let de_utm = |utm| {
-            provenance(
-                Some("https://www.google.com/"),
-                Some(utm),
-                "librejustice.fr",
-            )
-        };
+        let de_utm = |utm| provenance(Some("https://www.google.com/"), Some(utm), &own());
         assert_eq!(de_utm("chatgpt.com"), "chatgpt");
         assert_eq!(de_utm("perplexity"), "perplexity");
         assert_eq!(de_utm("newsletter"), "other");

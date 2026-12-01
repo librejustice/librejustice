@@ -22,10 +22,10 @@ const MAX_SLUG_LEN: usize = 80;
 
 /// The cut tried when the first is taken, where the whole title would give slugs
 /// of over a thousand chars.
-const WIDE_SLUG_LEN: usize = 120;
+pub(super) const WIDE_SLUG_LEN: usize = 120;
 
 /// Cuts an already formed slug at `max`, on a dash boundary.
-fn truncate_slug(full: &str, max: usize) -> String {
+pub(super) fn truncate_slug(full: &str, max: usize) -> String {
     if full.len() <= max {
         return full.to_string();
     }
@@ -120,8 +120,9 @@ pub(super) fn country(a2: &str) -> Result<(&'static str, &'static [&'static str]
     })
 }
 
-/// What a country marker taken off the end of a slug leaves hanging: `loi-sur-la-preuve-au`.
-const DANGLING: &[&str] = &[
+/// What a country marker taken off a slug leaves hanging before it: `loi-sur-la-preuve-au`,
+/// `republique-de-du-1er-aout-2000`.
+pub(super) const DANGLING: &[&str] = &[
     "au", "aux", "d", "de", "des", "du", "en", "l", "la", "le", "les",
 ];
 
@@ -134,7 +135,6 @@ fn strip_country_tokens(slug: &str, tokens: &[&str], a2: &str) -> String {
     let mut seqs: Vec<Vec<&str>> = tokens.iter().map(|s| s.split('-').collect()).collect();
     seqs.push(vec![&a2_low]);
     seqs.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let mut tail_removed = false;
     for seq in &seqs {
         let mut i = 0;
         while i + seq.len() <= toks.len() {
@@ -143,16 +143,15 @@ fn strip_country_tokens(slug: &str, tokens: &[&str], a2: &str) -> String {
                 .map(String::as_str)
                 .eq(seq.iter().copied())
             {
-                tail_removed |= i + seq.len() == toks.len();
-                toks.drain(i..i + seq.len());
+                let mut from = i;
+                while from > 0 && DANGLING.contains(&toks[from - 1].as_str()) {
+                    from -= 1;
+                }
+                toks.drain(from..i + seq.len());
+                i = from;
             } else {
                 i += 1;
             }
-        }
-    }
-    if tail_removed {
-        while toks.last().is_some_and(|t| DANGLING.contains(&t.as_str())) {
-            toks.pop();
         }
     }
     toks.join("-")
@@ -198,7 +197,15 @@ fn cascade(src: &SlugSourceRow, slugify: impl Fn(&str) -> String) -> Result<(Vec
         Some(tokens) => strip_country_tokens(&slugify(title), tokens, &src.jurisdiction),
         None => slugify(title),
     };
-    let full_raw = stem_of(&src.title);
+    // A title in a script the slug does not carry, Arabic for one, is named by its uid's key.
+    let title = match slugify(&src.title).is_empty() {
+        true => src
+            .text_uid
+            .split_once('/')
+            .map_or(src.text_uid.as_str(), |(_, key)| key),
+        false => src.title.as_str(),
+    };
+    let full_raw = stem_of(title);
     if foreign && full_raw.is_empty() {
         bail!(
             "texte {} : titre réduit à son seul marqueur pays, aucun radical",
@@ -207,7 +214,7 @@ fn cascade(src: &SlugSourceRow, slugify: impl Fn(&str) -> String) -> Result<(Vec
     }
     let wide = truncate_slug(&full_raw, WIDE_SLUG_LEN);
     let mut candidates = vec![truncate_slug(&full_raw, MAX_SLUG_LEN), wide.clone()];
-    if let Some((name, _)) = src.title.split_once(',').filter(|_| foreign) {
+    if let Some((name, _)) = title.split_once(',').filter(|_| foreign) {
         let name = truncate_slug(&stem_of(name), MAX_SLUG_LEN);
         if !name.is_empty() {
             candidates.insert(0, name);
@@ -353,11 +360,45 @@ fn named_from(slug: &str, src: &SlugSourceRow) -> bool {
     slug.split('-').all(|w| words.contains(w))
 }
 
+/// Whether `slug` keeps the preposition that stood before a country marker in
+/// the title, joined to the word after the marker or ending a cut: the cascade
+/// cut the marker out, no hand did.
+fn bridges_a_marker(slug: &str, src: &SlugSourceRow) -> Result<bool> {
+    if matches!(src.jurisdiction.as_str(), "FR" | "EU" | "INTL") {
+        return Ok(false);
+    }
+    let (_, tokens) = country(&src.jurisdiction)?;
+    let a2 = src.jurisdiction.to_lowercase();
+    let title = lj_fold::slug(&src.title, '-');
+    let words: Vec<&str> = title.split('-').collect();
+    let mut bridged: HashSet<(&str, &str)> = HashSet::new();
+    let mut before: HashSet<&str> = HashSet::new();
+    for seq in tokens
+        .iter()
+        .map(|t| t.split('-').collect::<Vec<_>>())
+        .chain([vec![a2.as_str()]])
+    {
+        for i in 1..words.len().saturating_sub(seq.len()) {
+            if words[i..i + seq.len()] == seq[..] && DANGLING.contains(&words[i - 1]) {
+                bridged.insert((words[i - 1], words[i + seq.len()]));
+                before.insert(words[i - 1]);
+            }
+        }
+    }
+    let adjacent: HashSet<(&str, &str)> = words.windows(2).map(|w| (w[0], w[1])).collect();
+    let slug: Vec<&str> = slug.split('-').collect();
+    Ok(slug.windows(2).any(|w| {
+        let pair = (w[0], w[1]);
+        bridged.contains(&pair) && !adjacent.contains(&pair)
+    }) || slug.last().is_some_and(|w| before.contains(w)))
+}
+
 /// Command `remint-text-slugs`: renames every slug the cascade no longer
 /// mints from its text, each old address kept as a redirect. A slug whose words
-/// all come from the text was named by hand and stays. **Dry-run by default.**
-/// Replays as a no-op.
-pub async fn remint_text_slugs(applique: bool) -> Result<()> {
+/// all come from the text was named by hand and stays, unless it keeps the
+/// preposition of a country marker it dropped. `only` keeps the texts
+/// whose uid starts with it. **Dry-run by default.** Replays as a no-op.
+pub async fn remint_text_slugs(applique: bool, only: Option<&str>) -> Result<()> {
     let settings = Settings::from_env()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
@@ -388,12 +429,15 @@ pub async fn remint_text_slugs(applique: bool) -> Result<()> {
 
     let mut plan: Vec<(String, String, String)> = Vec::new();
     let mut by_hand = 0u64;
-    for (src, stored) in &texts {
+    for (src, stored) in texts
+        .iter()
+        .filter(|(src, _)| only.is_none_or(|p| src.text_uid.starts_with(p)))
+    {
         let (candidates, stem) = cascade(src, |s| lj_fold::slug(s, '-'))?;
         if minted_by(stored, &candidates, &stem) {
             continue;
         }
-        if named_from(stored, src) {
+        if named_from(stored, src) && !bridges_a_marker(stored, src)? {
             by_hand += 1;
             continue;
         }
@@ -494,6 +538,20 @@ mod tests {
     }
 
     #[test]
+    fn a_slug_joining_the_words_around_a_country_was_minted() {
+        let texte = src(
+            "Constitution de la République de Côte d'Ivoire du 1er août 2000",
+            "CI",
+            Some("2000-08-01"),
+            None,
+        );
+        let old = "constitution-de-la-republique-de-du-1er-aout-2000";
+        assert!(named_from(old, &texte));
+        assert!(bridges_a_marker(old, &texte).unwrap());
+        assert!(!bridges_a_marker("constitution-2000", &texte).unwrap());
+    }
+
+    #[test]
     fn la_date_sentinelle_cede_a_la_date_de_publication() {
         let mut texte = src(
             "Avis de vacance",
@@ -588,10 +646,61 @@ mod tests {
             pick_slug(&src("Constitution belge", "BE", None, None), &taken).unwrap(),
             "constitution"
         );
+        assert_eq!(
+            pick_slug(
+                &src(
+                    "Constitution de la République de Côte d'Ivoire du 1er août 2000",
+                    "CI",
+                    None,
+                    None
+                ),
+                &taken
+            )
+            .unwrap(),
+            "constitution-de-la-republique-du-1er-aout-2000"
+        );
+        assert_eq!(
+            pick_slug(
+                &src(
+                    "Décret n° 2021-881 portant adhésion de Madagascar au Protocole",
+                    "MG",
+                    None,
+                    None
+                ),
+                &taken
+            )
+            .unwrap(),
+            "decret-n-2021-881-portant-adhesion-au-protocole"
+        );
+        assert_eq!(
+            pick_slug(
+                &src("Loi sur la preuve au Canada", "CA", None, None),
+                &taken
+            )
+            .unwrap(),
+            "loi-sur-la-preuve"
+        );
         assert!(pick_slug(&src("Code civil", "ZZ", None, None), &taken).is_err());
         assert!(
             pick_slug(&src("Syrie", "SY", None, None), &taken).is_err(),
             "titre réduit au pays : erreur franche"
+        );
+    }
+
+    #[test]
+    fn a_title_the_slug_cannot_spell_takes_its_uid_key() {
+        let arabic = SlugSourceRow {
+            text_uid: "MA/ARRETE-1033-21".into(),
+            ..src(
+                "قرار لوزير الشغل والإدماج المهني بتحديد نموذج التقرير",
+                "MA",
+                Some("2021-04-12"),
+                None,
+            )
+        };
+        assert_eq!(
+            pick_slug(&arabic, &HashSet::new()).unwrap(),
+            "arrete-1033-21"
         );
     }
 

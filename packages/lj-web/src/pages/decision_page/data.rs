@@ -25,7 +25,7 @@ impl From<ApiError> for PageError {
 
 /// Voisins résolus, deux volets (principe / espèce). Ne porte JAMAIS d'erreur
 /// en rejet — l'erreur est repliée en `error: Option<String>`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct SimilarResult {
     pub principe: Vec<SimilarDecisionHit>,
     pub espece: Vec<SimilarDecisionHit>,
@@ -53,6 +53,13 @@ pub async fn fetch_detail(id: String, lang: Lang) -> Result<DecisionDetail, Page
         &detail.title,
         detail.date_lecture.as_deref(),
     );
+    if let Some(date) = detail.date_lecture.as_deref().filter(|_| lang != Lang::Fr) {
+        detail.citation = detail.citation.replacen(
+            &lj_vocab::citation_date(date),
+            &crate::helpers::format_date(&lang.ui().dates, date),
+            1,
+        );
+    }
     if let Some(seat) = detail
         .seat_parts
         .as_ref()
@@ -67,6 +74,11 @@ pub async fn fetch_detail(id: String, lang: Lang) -> Result<DecisionDetail, Page
     if let Some(named) = detail.court_names.get(lang.code()).cloned() {
         use crate::helpers::renamed;
         detail.title = renamed(&named, &detail.title, detail.jurisdiction_name.as_deref());
+        detail.citation = renamed(
+            &named,
+            &detail.citation,
+            detail.jurisdiction_name.as_deref(),
+        );
         detail.seat = detail.seat.map(|seat| renamed(&named, &seat, None));
         detail.jurisdiction_name = Some(named.name);
     }
@@ -84,8 +96,8 @@ pub async fn fetch_detail(id: String, lang: Lang) -> Result<DecisionDetail, Page
     Ok(detail)
 }
 
-/// Charge les voisins (non bloquant, streamé via `<Suspense>`). Ne rejette
-/// jamais : erreur repliée en `error`.
+/// The neighbours, asked by the browser alone. Never fails: the error is folded into `error`.
+#[cfg(feature = "hydrate")]
 pub async fn fetch_similar(id: String, lang: Lang) -> SimilarResult {
     if id.trim().is_empty() {
         return SimilarResult {

@@ -41,7 +41,7 @@ pub struct JuricafParsed {
 /// corps UTF-8 avec quelques octets 1252 crus — donc le repli est par
 /// octet, jamais par page entière (une page basculée en bloc mojibake
 /// tout son UTF-8 valide).
-fn decode_page(raw: &[u8]) -> String {
+pub(crate) fn decode_page(raw: &[u8]) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     loop {

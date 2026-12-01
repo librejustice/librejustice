@@ -28,6 +28,7 @@ pub const DATES: DatesUi = DatesUi {
     date_format: "dd/mm/jjjj",
     typed_label,
     clear,
+    out_of_span,
     undated: "\u{2014}",
     short_date,
     long_date,
@@ -55,6 +56,10 @@ fn typed_label(label: &str) -> String {
 
 fn clear(label: &str) -> String {
     format!("{label} wissen")
+}
+
+fn out_of_span(first: &str, last: &str) -> String {
+    format!("De zoekfunctie accepteert datums van {first} tot en met {last}.")
 }
 
 fn short_date(year: i32, month: u32, day: u32) -> String {

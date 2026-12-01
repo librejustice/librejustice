@@ -305,6 +305,27 @@ pub fn legilux_articles(xml: &str) -> Result<Vec<ConsolidatedArticle>, String> {
     Ok(out)
 }
 
+/// A ruling's text one block per line, from its title to its signatures.
+pub fn legilux_ruling_text(xml: &str) -> Result<String, String> {
+    let tree = Tree::parse(xml)?;
+    let mut render = Render {
+        tree: &tree,
+        notes: Vec::new(),
+    };
+    let mut lines = Lines::new(normalize);
+    for i in (0..tree.nodes.len()).filter(|&i| {
+        !tree.nodes[i].prefixed
+            && matches!(
+                tree.nodes[i].tag.as_str(),
+                "preface" | "preamble" | "body" | "conclusions"
+            )
+    }) {
+        render.node(i, &mut lines);
+        lines.line_break();
+    }
+    Ok(lines.finish().join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

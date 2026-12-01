@@ -286,9 +286,35 @@ fn directory_item(row: EntityDirectoryRow) -> EntityDirectoryItemDto {
     }
 }
 
-/// Entity search (`GET /entities/search`): denomination prefix over the whole
-/// registry, optional `category` narrowing, contentious volume first. `q` and
-/// `limit` are validated by the route.
+/// The uid an identifier names: a SIREN, grouped or not, a SIRET, a French VAT
+/// number (its last nine digits are the SIREN) or an RNA.
+fn identifier_uid(q: &str) -> Option<String> {
+    let id: String = q
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '.' | '-'))
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if !id.is_ascii() {
+        return None;
+    }
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let alnum = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
+    match id.len() {
+        9 if digits(&id) => Some(format!("siren:{id}")),
+        14 if digits(&id) => Some(format!("siren:{}", &id[..9])),
+        13 if id.starts_with("FR") && alnum(&id[2..4]) && digits(&id[4..]) => {
+            Some(format!("siren:{}", &id[4..]))
+        }
+        10 if id.starts_with('W') && alnum(&id[1..4]) && digits(&id[4..]) => {
+            Some(format!("rna:{id}"))
+        }
+        _ => None,
+    }
+}
+
+/// Entity search (`GET /entities/search`): an identifier names its entity, a name
+/// is searched over the whole registry, contentious volume first, with optional
+/// `category` narrowing. `q` and `limit` are validated by the route.
 ///
 /// `authenticated` decides the scope when no category is asked for: an anonymous
 /// caller searches [`PUBLIC_CATEGORIES`] only, so no unnamed search ever surfaces
@@ -305,10 +331,22 @@ pub async fn entity_search(
     let repo = DecisionRepository::new(&conn);
 
     let scope = search_scope(category, authenticated);
-    let folded_like = fold_search_prefix(q);
-    let rows = repo
-        .entity_search(&folded_like, scope.as_deref(), limit)
-        .await?;
+    let rows = match identifier_uid(q) {
+        Some(uid) => repo
+            .entity_by_uid(&uid, scope.as_deref())
+            .await?
+            .into_iter()
+            .collect(),
+        None => {
+            repo.entity_search(
+                &lj_fold::fold(q),
+                &fold_search_prefix(q),
+                scope.as_deref(),
+                limit,
+            )
+            .await?
+        }
+    };
     Ok(EntitySearchResponse {
         items: rows.into_iter().map(directory_item).collect(),
     })
@@ -398,6 +436,31 @@ mod tests {
     #[test]
     fn an_account_lifts_the_category_bound() {
         assert!(search_scope(None, true).is_none());
+    }
+
+    #[test]
+    fn an_identifier_names_its_entity_whatever_its_shape() {
+        for (q, uid) in [
+            ("552032534", "siren:552032534"),
+            ("552 032 534", "siren:552032534"),
+            ("552 032 534 00703", "siren:552032534"),
+            ("55203253400703", "siren:552032534"),
+            ("FR27552032534", "siren:552032534"),
+            ("FR 2D 211300553", "siren:211300553"),
+            ("w751222068", "rna:W751222068"),
+            ("W9F1000486", "rna:W9F1000486"),
+        ] {
+            assert_eq!(identifier_uid(q).as_deref(), Some(uid), "{q}");
+        }
+        for q in [
+            "Danone",
+            "WALTERBERG",
+            "55203253",
+            "BE0403170701",
+            "Société 552032534",
+        ] {
+            assert_eq!(identifier_uid(q), None, "{q}");
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Backend OpenAI-HTTP `/v1/embeddings`.
 
-use crate::backend::{format_query, Embedder, EMBEDDING_DIM, LEGAL_QUERY_INSTRUCTION};
+use crate::backend::{format_query, Embedder, EMBEDDING_DIM};
 use crate::error::{EmbedError, Result};
 use ndarray::Array2;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
@@ -173,11 +173,8 @@ impl Embedder for OpenAIHttpEmbedder {
         }
     }
 
-    async fn embed_query(&self, texts: &[String]) -> Result<Array2<f32>> {
-        let prefixed: Vec<String> = texts
-            .iter()
-            .map(|t| format_query(t, LEGAL_QUERY_INSTRUCTION))
-            .collect();
+    async fn embed_query(&self, texts: &[String], instruction: &str) -> Result<Array2<f32>> {
+        let prefixed: Vec<String> = texts.iter().map(|t| format_query(t, instruction)).collect();
         let body = serde_json::json!({ "model": self.model, "input": prefixed });
         self.post(&body, QUERY_TIMEOUT_S).await
     }

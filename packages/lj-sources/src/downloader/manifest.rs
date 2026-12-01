@@ -29,14 +29,9 @@ pub struct Entry {
     pub size: Option<u64>,
     #[serde(default)]
     pub sha256: Option<String>,
+    /// The source's `Last-Modified` for the version held, sent back as `If-Modified-Since`.
     #[serde(default)]
     pub last_modified: Option<String>,
-    /// `max(Date_de_reversement)` du registry `documents_reverses` pour ce ZIP,
-    /// normalisé `YYYYMMDDHHMMSS` (tri lexical = chronologique). Watermark de
-    /// fraîcheur : un ZIP n'est re-téléchargé que si le registry présente un
-    /// reversement plus récent. `None` = jamais vu au registry (mois stable).
-    #[serde(default)]
-    pub last_reversement: Option<String>,
     #[serde(default)]
     pub fetched_at: Option<String>,
     #[serde(default = "default_status")]
@@ -303,7 +298,6 @@ mod tests {
                 size: Some(42),
                 sha256: None,
                 last_modified: None,
-                last_reversement: None,
                 fetched_at: None,
                 status: "ok".to_string(),
                 fully_ingested: true,

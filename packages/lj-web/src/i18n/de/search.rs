@@ -210,7 +210,11 @@ fn decisions_stats(decisions: &str) -> String {
 }
 
 fn article_of(text: &str, num: &str) -> String {
-    format!("{text}, Artikel {}", super::article_num(num))
+    if lj_dtos::num_names_its_unit(num) {
+        format!("{text}, {num}")
+    } else {
+        format!("{text}, Artikel {}", super::article_num(num))
+    }
 }
 
 fn n_places(n: usize) -> String {

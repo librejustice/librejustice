@@ -5,8 +5,8 @@
 # and tests refusal.
 #
 # The target must be https, the cookie being `Secure` and so never sent in the
-# clear. It does not run alone: the runner injects `base`, `email`, `password`
-# and `api_key`. The account is a dedicated test account: it exists already, it
+# clear. It does not run alone: the runner injects `base` (the web host), `public`
+# (the protocol host), `email`, `password` and `api_key`. The account is a dedicated test account: it exists already, it
 # survives the run, and no real account is borrowed.
 #
 # PKCE: the verifier and challenge pair is the one of RFC 7636 appendix B, so a
@@ -83,7 +83,7 @@ jsonpath "$.hits" isCollection
 jsonpath "$.allHitPaths" isCollection
 
 # ── 7. Enregistrement dynamique du client (RFC 7591) ─────────────────────────
-POST {{base}}/oauth/register
+POST {{public}}/oauth/register
 Content-Type: application/json
 {
   "client_name": "contract-probe",
@@ -124,7 +124,7 @@ HTTP 303
 header "Location" contains "code={{code}}"
 
 # ── 9. Échange du code contre une paire, PKCE vérifié ────────────────────────
-POST {{base}}/oauth/token
+POST {{public}}/oauth/token
 [FormParams]
 grant_type: authorization_code
 code: {{code}}
@@ -144,7 +144,7 @@ jsonpath "$.id_token" isString
 jsonpath "$.id_token" matches "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
 
 # ── 9bis. UserInfo : le jeton rend l'identité de son compte ──────────────────
-GET {{base}}/oauth/userinfo
+GET {{public}}/oauth/userinfo
 Authorization: Bearer {{access}}
 HTTP 200
 [Asserts]
@@ -154,7 +154,7 @@ jsonpath "$.email" contains "@"
 jsonpath "$.email_verified" isBoolean
 
 # ── 10. Le jeton MCP ouvre un appel d'outil réel ─────────────────────────────
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -173,7 +173,7 @@ jsonpath "$.jsonrpc" == "2.0"
 jsonpath "$.result.isError" not == true
 
 # A case name inside a question: the list answers the question, the decision sits apart in `pinned`.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -193,7 +193,7 @@ jsonpath "$.result.structuredContent.pinned[0].title" contains "Danthony"
 jsonpath "$.result.structuredContent.pinned[0].url" contains "/decision/"
 
 # A stated mode is served as stated: `pinned` exists in `auto` only.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -211,7 +211,7 @@ HTTP 200
 jsonpath "$.result.isError" not == true
 jsonpath "$.result.structuredContent.pinned" not exists
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -232,7 +232,7 @@ jsonpath "$.result.structuredContent.pinned" not exists
 # The retired key narrows the set and does not open a rank: only a `seat` filter
 # does. A caller still on it reads the paths off the hits, where `seat` carries
 # the room, and the facet answers with the orders and their types alone.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -261,7 +261,7 @@ jsonpath "$.result.structuredContent.facets.seat['FR.CC.COMMERCIALE']" not exist
 # A filtered seat opens the rank right below it, whole: MCP serves the `seat`
 # facet, whose keys are dotted paths, handed back verbatim to the `seat` filter.
 # A room with no number is named by its specialisation.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -284,16 +284,17 @@ jsonpath "$.result.structuredContent.facets.seat['FR.CC.COMMERCIALE']" isInteger
 # ── 10 bis. La liste servie est enregistrable telle quelle par un client ─────
 # A combinator at the root of an `inputSchema` makes the client drop the tool,
 # with no error nor trace on the server side.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
 { "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }
 HTTP 200
 [Asserts]
-jsonpath "$.result.tools" count == 6
+jsonpath "$.result.tools" count == 8
 jsonpath "$.result.tools[*].name" contains "get_norm"
 jsonpath "$.result.tools[*].name" contains "get_notice"
+jsonpath "$.result.tools[*].name" contains "get_entity"
 jsonpath "$.result.tools[0].inputSchema.anyOf" not exists
 jsonpath "$.result.tools[1].inputSchema.anyOf" not exists
 jsonpath "$.result.tools[2].inputSchema.anyOf" not exists
@@ -305,7 +306,7 @@ jsonpath "$.result.tools[5].inputSchema.anyOf" not exists
 # Un client MCP est un modèle : il compose la forme d'appel qui lui paraît
 # naturelle, et le serveur accepte ce qui ne peut désigner qu'une cible unique.
 # Sans verrou, ces rattrapages repartent en arrière sans bruit.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -325,7 +326,7 @@ jsonpath "$.result.structuredContent.code" == "code-de-procedure-penale"
 jsonpath "$.result.structuredContent.number" == "706-88"
 
 # Un identifiant Légifrance se reconnaît à sa forme, où qu'il soit posé.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -342,7 +343,7 @@ jsonpath "$.result.structuredContent.code" == "code-civil"
 
 # The root of a text without articles: its body and no `number`, whose absence
 # tells the caller it holds a text and not an article.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -364,7 +365,7 @@ jsonpath "$.result.structuredContent.number" not exists
 # Racine d'un texte qui a des articles : elle rend sa table des matières, bornée,
 # et `omitted` dit ce qui manque. Un code entier ne tient pas dans une réponse ;
 # sa table, oui.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -383,7 +384,7 @@ jsonpath "$.result.structuredContent.omitted" isInteger
 jsonpath "$.result.structuredContent.text" not exists
 
 # A division read by its path, and by its Légifrance id, which lands on the same.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -399,7 +400,7 @@ jsonpath "$.result.isError" not == true
 jsonpath "$.result.structuredContent.title" == "Titre V : Du mariage"
 jsonpath "$.result.structuredContent.url" endsWith "/norm/fr/code-civil/livre-i/titre-v"
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -416,7 +417,7 @@ jsonpath "$.result.structuredContent.url" endsWith "/norm/fr/code-civil/livre-i/
 
 # Nom de texte écrit juste mais autrement ponctué, et code de juridiction au
 # tiret : deux rattrapages qui ne réécrivent que ce qui devient connu.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -439,7 +440,7 @@ HTTP 200
 jsonpath "$.result.isError" not == true
 
 # Le CGI renommé se filtre sous son nom, et un code inventé erre toujours.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -456,7 +457,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.result.isError" not == true
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -475,7 +476,7 @@ jsonpath "$.result.isError" == true
 
 # A citation naming no code has no other door: the search lists the carrying
 # texts instead of ranking the whole fund.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -499,7 +500,7 @@ jsonpath "$.result.structuredContent.facets.code['code-civil']" isInteger
 # is known, so both lock together: 2279 has two of each, and 350, amended by
 # an ordonnance alone, keeps the first and loses the second. The DILA label
 # breaks its line inside the law number, the JSON does not.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -518,7 +519,7 @@ jsonpath "$.result.structuredContent.legislative_history[0].date" == "2015-02-16
 jsonpath "$.result.structuredContent.legislative_history[0].href" == "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000030248562"
 jsonpath "$.result.structuredContent.legislative_history[1].label" == "LOI n°2008-561 du 17 juin 2008"
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -537,7 +538,7 @@ jsonpath "$.result.structuredContent.legislative_history" not exists
 # ── 10 quinquies. A retired tool name still calls its tool ──────────────────
 # A client freezes the tool list when the connector is installed, and keeps
 # calling the names of before a rename.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -552,7 +553,7 @@ HTTP 200
 jsonpath "$.result.isError" not == true
 jsonpath "$.result.structuredContent.number" == "1240"
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -567,9 +568,166 @@ HTTP 200
 jsonpath "$.result.isError" not == true
 jsonpath "$.result.structuredContent.total" > 0
 
+# ── 10 sexies. A prefecture's recueils: a hit is the act holding the words ──
+# Newest first in the département `zone` names and the month the dates bound,
+# each hit the act its words are in, its page in the url.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 26,
+  "method": "tools/call",
+  "params": { "name": "search_notices", "arguments": { "fund": ["raa"], "query": "délégation de signature", "zone": ["51"], "date_from": "2026-11-01", "date_to": "2026-11-30", "limit": 3 } }
+}
+HTTP 200
+[Captures]
+act_url: jsonpath "$.result.structuredContent.hits[0].url"
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.total" > 0
+jsonpath "$.result.structuredContent.hits[0].fund" == "raa"
+jsonpath "$.result.structuredContent.hits[0].actor" == "Préfecture de la Marne"
+jsonpath "$.result.structuredContent.hits[0].published" startsWith "2026-11"
+jsonpath "$.result.structuredContent.hits[0].url" matches "/notice/fr/raa:-?[0-9]+#page=[0-9]+$"
+jsonpath "$.result.structuredContent.hits[0].reference" matches "^51-2026-[0-9]{2}-[0-9]{2}-[0-9]{5}$"
+jsonpath "$.result.structuredContent.hits[0].journal" matches "(?i)n° ?51-2026-[0-9]{3} du "
+jsonpath "$.result.structuredContent.hits[0].description" isString
+
+# A journal searched as a fund of its own is refused as a path, naming the fund.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 27,
+  "method": "tools/call",
+  "params": { "name": "search_notices", "arguments": { "jurisdiction": "FR.RAA", "query": "délégation de signature" } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" == true
+jsonpath "$.result.content[0].text" contains "fund: [\\\"raa\\\"]"
+
+# The hit's url opens on its act.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 28,
+  "method": "tools/call",
+  "params": { "name": "get_notice", "arguments": { "url": "{{act_url}}" } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.body" isString
+jsonpath "$.result.structuredContent.pages" isString
+jsonpath "$.result.structuredContent.page_count" isInteger
+bytes count < 150000
+
+# The largest recueil, 4.7 million characters, opens on its cover and sommaire.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 29,
+  "method": "tools/call",
+  "params": { "name": "get_notice", "arguments": { "url": "{{base}}/notice/fr/raa:4274330922117592138" } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.page_count" > 100
+jsonpath "$.result.structuredContent.pages" startsWith "1"
+bytes count < 150000
+
+# ── 10 septies. An entity found by a former name, then its page ────────────
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 30,
+  "method": "tools/call",
+  "params": { "name": "search_entities", "arguments": { "query": "GDF Suez", "limit": 3 } }
+}
+HTTP 200
+[Captures]
+entity_url: jsonpath "$.result.structuredContent.hits[0].url"
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.hits[0].name" == "ENGIE"
+jsonpath "$.result.structuredContent.hits[0].siren" == "542107651"
+jsonpath "$.result.structuredContent.hits[0].url" endsWith "/entity/fr/siren/542107651"
+
+# Its page: the head office's SIRET, the decisions naming it and the next page of them.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 31,
+  "method": "tools/call",
+  "params": { "name": "get_entity", "arguments": { "url": "{{entity_url}}" } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.siren" == "542107651"
+jsonpath "$.result.structuredContent.siret" startsWith "542107651"
+jsonpath "$.result.structuredContent.vat_numbers[0]" endsWith "542107651"
+jsonpath "$.result.structuredContent.name_history[*].name" contains "GDF SUEZ"
+jsonpath "$.result.structuredContent.decision_count" > 20
+jsonpath "$.result.structuredContent.decisions" count == 20
+jsonpath "$.result.structuredContent.decisions[0].url" contains "/decision/"
+jsonpath "$.result.structuredContent.next_page" endsWith "?page=2"
+
+# A lawyer's page is served as the site serves it.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 32,
+  "method": "tools/call",
+  "params": { "name": "get_entity", "arguments": { "url": "{{base}}/entity/fr/cnb/044267" } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.url" endsWith "/entity/fr/cnb/044267"
+jsonpath "$.result.structuredContent.decision_count" > 0
+
+# Lawyers are searched under their own category, from the account.
+POST {{base}}/mcp
+Authorization: Bearer {{access}}
+Accept: application/json, text/event-stream
+Content-Type: application/json
+{
+  "jsonrpc": "2.0",
+  "id": 33,
+  "method": "tools/call",
+  "params": { "name": "search_entities", "arguments": { "query": "Martin", "category": "lawyer", "limit": 3 } }
+}
+HTTP 200
+[Asserts]
+jsonpath "$.result.isError" not == true
+jsonpath "$.result.structuredContent.hits" count == 3
+jsonpath "$.result.structuredContent.hits[0].url" contains "/entity/fr/cnb/"
+
 # ── 11. Le grant refresh tourne, et rote les deux jetons ─────────────────────
 # An access token outlives 30 days through this grant alone.
-POST {{base}}/oauth/token
+POST {{public}}/oauth/token
 [FormParams]
 grant_type: refresh_token
 refresh_token: {{refresh}}
@@ -583,7 +741,7 @@ jsonpath "$.access_token" != "{{access}}"
 jsonpath "$.refresh_token" != "{{refresh}}"
 
 # ── 12. Le jeton issu du refresh appelle un outil ────────────────────────────
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access2}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -601,7 +759,7 @@ HTTP 200
 jsonpath "$.result.isError" not == true
 
 # ── 13. L'ancien refresh est mort : la rotation tient ────────────────────────
-POST {{base}}/oauth/token
+POST {{public}}/oauth/token
 [FormParams]
 grant_type: refresh_token
 refresh_token: {{refresh}}
@@ -612,22 +770,22 @@ HTTP 400
 
 # ── 13 bis. The run hands back every token it still holds ───────────────────
 # Rotation spends the old refresh token alone: the first access token lives on.
-POST {{base}}/oauth/revoke
+POST {{public}}/oauth/revoke
 [FormParams]
 token: {{access}}
 HTTP 200
 
-POST {{base}}/oauth/revoke
+POST {{public}}/oauth/revoke
 [FormParams]
 token: {{access2}}
 HTTP 200
 
-POST {{base}}/oauth/revoke
+POST {{public}}/oauth/revoke
 [FormParams]
 token: {{refresh2}}
 HTTP 200
 
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer {{access2}}
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -636,7 +794,7 @@ HTTP 401
 [Asserts]
 jsonpath "$.error" == "invalid_token"
 
-POST {{base}}/oauth/token
+POST {{public}}/oauth/token
 [FormParams]
 grant_type: refresh_token
 refresh_token: {{refresh2}}
@@ -645,7 +803,7 @@ HTTP 400
 
 # ── 14. Un jeton MCP inventé est refusé ──────────────────────────────────────
 # Refused with `invalid_token` and the challenge naming the resource metadata.
-POST {{base}}/mcp
+POST {{public}}/mcp
 Authorization: Bearer lj_jeton_qui_nexiste_pas
 Accept: application/json, text/event-stream
 Content-Type: application/json
@@ -657,7 +815,7 @@ header "WWW-Authenticate" contains "resource_metadata="
 
 # ── 14 bis. The public door answers at the grain of the MCP tools ────────────
 # A hit carries the url that chains to `get_decision`; the browser DTO does not.
-GET {{base}}/api/search?query=usufruit&limit=1&ai_rerank=1
+GET {{public}}/api/search?query=usufruit&limit=1&ai_rerank=1
 Authorization: Bearer {{api_key}}
 HTTP 200
 [Asserts]
@@ -667,7 +825,7 @@ jsonpath "$.total" exists
 
 # ── 14 bis bis. A parameter the contract does not name is refused ───────────
 # Ignored, it would answer another question than the one asked. Every one is named.
-GET {{base}}/api/search?query=usufruit&limit=1&foo=1&bar=2
+GET {{public}}/api/search?query=usufruit&limit=1&foo=1&bar=2
 Authorization: Bearer {{api_key}}
 HTTP 422
 [Asserts]
@@ -676,20 +834,20 @@ jsonpath "$.detail[0].loc[1]" == "foo"
 jsonpath "$.detail[1].loc[1]" == "bar"
 
 # ── 14 bis ter. The former names are still read ─────────────────────────────
-GET {{base}}/api/search?q=usufruit&limit=1&aiMode=false
+GET {{public}}/api/search?q=usufruit&limit=1&aiMode=false
 Authorization: Bearer {{api_key}}
 HTTP 200
 [Asserts]
 jsonpath "$.query" == "usufruit"
 
-GET {{base}}/api/norm/code%20civil/Article%201240?date=2020-01-01
+GET {{public}}/api/norm/code%20civil/Article%201240?date=2020-01-01
 Authorization: Bearer {{api_key}}
 HTTP 200
 [Asserts]
 jsonpath "$.code" == "code-civil"
 
 # ── 14 ter. A code is named as a model composes it, an article likewise ──────
-GET {{base}}/api/norm/code%20civil/Article%201240
+GET {{public}}/api/norm/code%20civil/Article%201240
 Authorization: Bearer {{api_key}}
 HTTP 200
 [Asserts]

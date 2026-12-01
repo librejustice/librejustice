@@ -13,21 +13,13 @@ pub(crate) enum DateError {
     TooLate,
 }
 
-/// Bornes basse/haute des dates : la fenêtre que Tantivy indexe en i64
-/// nanosecondes.
-pub(crate) const DATE_GE: &str = "1678-01-01";
-pub(crate) const DATE_LE: &str = "2262-01-01";
-
 /// Parse une date `dateFrom`/`dateTo` : strict `YYYY-MM-DD` puis plage
 /// [1678-01-01, 2262-01-01].
 pub(crate) fn parse_search_date(s: &str) -> std::result::Result<chrono::NaiveDate, DateError> {
     let d = parse_iso_strict(s).map_err(DateError::Parse)?;
-    // `ge`/`le` sont des constantes valides → `unwrap` sûr.
-    let ge = chrono::NaiveDate::from_ymd_opt(1678, 1, 1).unwrap();
-    let le = chrono::NaiveDate::from_ymd_opt(2262, 1, 1).unwrap();
-    if d < ge {
+    if s < lj_dtos::SEARCH_DATE_MIN {
         Err(DateError::TooEarly)
-    } else if d > le {
+    } else if s > lj_dtos::SEARCH_DATE_MAX {
         Err(DateError::TooLate)
     } else {
         Ok(d)

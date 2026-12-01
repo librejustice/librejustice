@@ -123,7 +123,13 @@ impl CndaClient {
             .map_err(|e| SourceError::Invalid(format!("requête cnda pdf {url}: {e}")))?;
         let status = resp.status().as_u16();
         match status {
-            200 => Ok(Some(resp.bytes().await?.to_vec())),
+            200 => {
+                let bytes = resp.bytes().await?.to_vec();
+                Ok(match bytes.starts_with(b"PK\x03\x04") {
+                    true => Some(bytes),
+                    false => crate::pdf::served(&url, bytes),
+                })
+            }
             404 => Ok(None),
             other => Err(SourceError::Invalid(format!(
                 "cnda pdf statut {other} {url}"

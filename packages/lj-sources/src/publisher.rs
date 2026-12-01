@@ -15,11 +15,32 @@ pub const USER_AGENT: &str = "LibreJusticeBot/0.1 (+https://librejustice.fr)";
 const PACE: Duration = Duration::from_secs(2);
 const PAUSES: [u64; 3] = [60, 300, 900];
 const TIMEOUT: Duration = Duration::from_secs(300);
+/// Wallex sends some acts to an ELI address ending in an encoded space, which it answers 400.
+const TRAILING_SPACE: &str = "%20";
 
 tokio::task_local! {
     /// The moment the running command must be done by. A pause is taken only if it and one more
     /// request end before it: past that, the publisher is given up rather than waited for.
     pub static GIVE_UP_BY: Instant;
+}
+
+/// reqwest's redirects, except one to a path ending in [`TRAILING_SPACE`], handed back unfollowed.
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > 10 {
+            attempt.error("too many redirects")
+        } else if attempt.url().path().ends_with(TRAILING_SPACE) {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    })
+}
+
+/// What a GET answered: its body, or the target of a redirect [`redirects`] did not follow.
+enum Answer {
+    Body(Vec<u8>),
+    Moved(String),
 }
 
 fn fits(secs: u64) -> bool {
@@ -112,6 +133,7 @@ impl PacedClient {
             .user_agent(USER_AGENT)
             .proxy(reqwest::Proxy::all(proxy)?)
             .cookie_store(cookies)
+            .redirect(redirects())
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(120))
             .timeout(TIMEOUT)
@@ -129,10 +151,38 @@ impl PacedClient {
         Self { pace, ..self }
     }
 
+    /// The page's text, a redirect to a path ending in [`TRAILING_SPACE`] followed without it.
     pub async fn text(&self, url: &str) -> Result<String> {
-        let body = self.send(|| self.http.get(url)).await?;
-        String::from_utf8(body)
-            .map_err(|e| SourceError::Invalid(format!("{url} is not UTF-8: {e}")))
+        let mut at = reqwest::Url::parse(url)
+            .map_err(|e| SourceError::Invalid(format!("{url} is not a URL: {e}")))?;
+        for _ in 0..3 {
+            match self
+                .exchange(
+                    || self.http.get(at.clone()),
+                    Answer::Body,
+                    None,
+                    Some(Answer::Moved),
+                )
+                .await?
+            {
+                Answer::Body(body) => {
+                    return String::from_utf8(body)
+                        .map_err(|e| SourceError::Invalid(format!("{at} is not UTF-8: {e}")))
+                }
+                Answer::Moved(location) => {
+                    let mut target = location.trim_end();
+                    while let Some(trimmed) = target.strip_suffix(TRAILING_SPACE) {
+                        target = trimmed.trim_end();
+                    }
+                    at = at.join(target).map_err(|e| {
+                        SourceError::Invalid(format!("{at} redirects to {location}: {e}"))
+                    })?;
+                }
+            }
+        }
+        Err(SourceError::Invalid(format!(
+            "{url} still redirects at {at}"
+        )))
     }
 
     /// One request's status, paced, without pause nor retry.
@@ -145,11 +195,44 @@ impl PacedClient {
         Ok(self.http.get(url).send().await?.status().as_u16())
     }
 
+    /// One request's status and body, paced, without pause nor retry.
+    pub async fn answer(
+        &self,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<(u16, Vec<u8>)> {
+        let mut last = self.last.lock().await;
+        if let Some(at) = *last {
+            tokio::time::sleep(self.pace.saturating_sub(at.elapsed())).await;
+        }
+        *last = Some(Instant::now());
+        let response = request().send().await?;
+        let status = response.status().as_u16();
+        Ok((status, response.bytes().await?.to_vec()))
+    }
+
     /// A 403, a 429, a 5xx or a failed or stalled connection pauses then retries, three times or
     /// until a pause no longer fits before [`GIVE_UP_BY`]; then a 403, a 429 or a
     /// [`Refusal::on_transport`] is [`SourceError::Refused`], a 5xx [`SourceError::Invalid`],
     /// another connection failure its error.
     pub async fn send(&self, request: impl Fn() -> reqwest::RequestBuilder) -> Result<Vec<u8>> {
+        self.exchange(request, |body| body, None, None).await
+    }
+
+    /// [`Self::send`], `None` when the publisher answers 404.
+    pub async fn send_found(
+        &self,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<Option<Vec<u8>>> {
+        self.exchange(request, Some, Some(None), None).await
+    }
+
+    async fn exchange<T>(
+        &self,
+        request: impl Fn() -> reqwest::RequestBuilder,
+        found: impl Fn(Vec<u8>) -> T,
+        missing: Option<T>,
+        moved: Option<fn(String) -> T>,
+    ) -> Result<T> {
         let mut last = self.last.lock().await;
         let url = || {
             request()
@@ -187,8 +270,22 @@ impl PacedClient {
                 }
             };
             let status = response.status().as_u16();
+            if status == 404 {
+                if let Some(missing) = missing {
+                    return Ok(missing);
+                }
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|l| l.to_str().ok());
+            if let (Some(moved), Some(location), true) =
+                (moved, location, response.status().is_redirection())
+            {
+                return Ok(moved(location.to_owned()));
+            }
             match (status, pause) {
-                (200 | 206, _) => return Ok(response.bytes().await?.to_vec()),
+                (200 | 206, _) => return Ok(found(response.bytes().await?.to_vec())),
                 (403 | 429 | 500..=599, Some(&secs)) if fits(secs) => {
                     tracing::warn!(
                         publisher = self.publisher,
@@ -280,6 +377,34 @@ mod tests {
         drop(closed);
         let e = h1.get(url).send().await.unwrap_err();
         assert_eq!(Refusal::on_transport(&e), None);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_an_address_ending_in_a_space_is_followed_without_it() {
+        let (proxy, url) = listener().await;
+        tokio::spawn(async move {
+            loop {
+                let mut socket = proxy.accept().await.unwrap().0;
+                let mut request = vec![0; 4096];
+                let n = socket.read(&mut request).await.unwrap();
+                let line = String::from_utf8_lossy(&request[..n]);
+                let path = line.split(' ').nth(1).unwrap().to_owned();
+                let answer = if path.ends_with("/contents/acts/5/5145.html") {
+                    "301 Moved Permanently\r\nLocation: /eli/loi-decret/2001/01/02/2000003794%20"
+                } else if path.ends_with("/eli/loi-decret/2001/01/02/2000003794") {
+                    "200 OK\r\nContent-Length: 3"
+                } else {
+                    "400 Bad Request"
+                };
+                let answer = format!("HTTP/1.1 {answer}\r\nConnection: close\r\n\r\nact");
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let client = PacedClient::new(&url, "wallex")
+            .unwrap()
+            .paced(Duration::ZERO);
+        let page = client.text("http://wallex.test/contents/acts/5/5145.html");
+        assert_eq!(page.await.unwrap(), "act");
     }
 
     #[tokio::test]

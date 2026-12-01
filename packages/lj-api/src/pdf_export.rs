@@ -56,7 +56,7 @@ fn xml_escape(text: &str) -> String {
 
 /// Blocks of a decision PDF: the canonical citation, the one the print sheet
 /// heads its page with, then the body, then the provenance footer.
-pub fn build_decision_story(detail: &DecisionDetail) -> Vec<PdfBlock> {
+pub fn build_decision_story(detail: &DecisionDetail, web: &str) -> Vec<PdfBlock> {
     let mut story: Vec<PdfBlock> = vec![
         PdfBlock {
             style: PdfBlockStyle::Title,
@@ -78,7 +78,7 @@ pub fn build_decision_story(detail: &DecisionDetail) -> Vec<PdfBlock> {
 
     // Pied de provenance/audit (source, ECLI, permalien) — même contenu que le
     // bloc « Source » du web et l'export DOCX (`lj_dtos::provenance_rows`).
-    let provenance = lj_dtos::provenance_rows(detail);
+    let provenance = lj_dtos::provenance_rows(detail, web);
     if !provenance.is_empty() {
         story.push(PdfBlock {
             style: PdfBlockStyle::Spacer,
@@ -97,8 +97,8 @@ pub fn build_decision_story(detail: &DecisionDetail) -> Vec<PdfBlock> {
 
 /// Decision PDF as bytes: composition in [`build_decision_story`], binary
 /// rendering by `printpdf`.
-pub fn build_decision_pdf(detail: &DecisionDetail) -> Vec<u8> {
-    let story = build_decision_story(detail);
+pub fn build_decision_pdf(detail: &DecisionDetail, web: &str) -> Vec<u8> {
+    let story = build_decision_story(detail, web);
     render_pdf(&story)
 }
 
@@ -639,6 +639,7 @@ mod tests {
             id: "abc123".to_string(),
             jurisdiction_type: JurisdictionType::Cc,
             title: "Cour de cassation, chambre sociale, 29 mai 2026, 24-17.384".to_string(),
+            citation: String::new(),
             case_name: None,
             paragraphs: vec!["Premier <para> & suite".to_string(), "Second".to_string()],
             paragraph_spans: Vec::new(),
@@ -687,7 +688,7 @@ mod tests {
 
     #[test]
     fn story_opens_on_the_citation() {
-        let story = build_decision_story(&detail());
+        let story = build_decision_story(&detail(), "https://librejustice.fr");
         assert_eq!(story.len(), 6);
         assert_eq!(story[0].style, PdfBlockStyle::Title);
         assert_eq!(
@@ -707,7 +708,7 @@ mod tests {
 
     #[test]
     fn pdf_is_well_formed() {
-        let bytes = build_decision_pdf(&detail());
+        let bytes = build_decision_pdf(&detail(), "https://librejustice.fr");
         assert!(bytes.starts_with(b"%PDF-"), "préfixe %PDF- manquant");
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("%%EOF"), "marqueur %%EOF manquant");

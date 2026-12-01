@@ -7,10 +7,46 @@ use crate::error::{Result, SourceError};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+/// `bytes` when they open as a PDF; else `None`, what `url` served in its place named in a warning.
+pub fn served(url: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.starts_with(b"%PDF") {
+        return Some(bytes);
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(120)])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    tracing::warn!(url, served = %head, "a page or a message served where a PDF was expected");
+    None
+}
+
 /// A scanned PDF succeeds and yields an all but empty text: falling back to OCR
 /// is the caller's call.
 pub fn pdftotext_extract(bytes: &[u8]) -> Result<String> {
     poppler("pdftotext", &["-q", "-enc", "UTF-8", "-", "-"], bytes)
+}
+
+/// The text in the order the pages draw it, which keeps a margin heading beside its paragraph.
+pub fn pdftotext_raw_extract(bytes: &[u8]) -> Result<String> {
+    poppler(
+        "pdftotext",
+        &["-q", "-raw", "-enc", "UTF-8", "-", "-"],
+        bytes,
+    )
+}
+
+/// Every page's blocks, lines and words with their boxes, as XHTML.
+pub fn pdftotext_bbox_extract(bytes: &[u8]) -> Result<String> {
+    poppler(
+        "pdftotext",
+        &["-q", "-bbox-layout", "-enc", "UTF-8", "-", "-"],
+        bytes,
+    )
+}
+
+/// Every picture of every page, with its size in pixels and its resolution.
+pub fn pdfimages_list(bytes: &[u8]) -> Result<String> {
+    poppler("pdfimages", &["-list", "-"], bytes)
 }
 
 /// The columns kept side by side, for a table of contents whose page numbers
@@ -51,6 +87,15 @@ pub fn pdftohtml_xml_extract(bytes: &[u8]) -> Result<String> {
     poppler(
         "pdftohtml",
         &["-q", "-xml", "-i", "-stdout", "-", "sortie"],
+        bytes,
+    )
+}
+
+/// The same, the invisible text included: the OCR layer laid under a scanned page.
+pub fn pdftohtml_xml_hidden_extract(bytes: &[u8]) -> Result<String> {
+    poppler(
+        "pdftohtml",
+        &["-q", "-xml", "-i", "-hidden", "-stdout", "-", "sortie"],
         bytes,
     )
 }

@@ -113,7 +113,90 @@ const COPY_TYPES: &[Type] = &[
     Type::INT2,
 ];
 
+/// A row on the survey's table, with the card fields of its decision.
+#[derive(Debug, Clone)]
+pub struct QuantumPointRow {
+    pub poste: String,
+    pub public_id: String,
+    pub search_title: Option<String>,
+    pub date_lecture: Option<NaiveDate>,
+    pub juridiction: Option<String>,
+    pub pc_extract_version: i16,
+    pub montant_cents: Option<i64>,
+    pub valeur_unitaire_cents: Option<i64>,
+    pub quantite: Option<f64>,
+    pub unite: Option<String>,
+    pub taux_pct: Option<f64>,
+    pub cotation: Option<f64>,
+    pub taux_dfp_pct: Option<f64>,
+    pub age: Option<i16>,
+    pub sexe: Option<String>,
+    pub annee: Option<i16>,
+    pub regimes: Vec<String>,
+}
+
 impl DecisionRepository<'_> {
+    /// The table's rows for these postes, each from the highest reading of its decision.
+    #[tracing::instrument(name = "db.quantum_points", skip(self), fields(db.system = "postgresql"))]
+    pub async fn quantum_points(&self, postes: &[&str]) -> Result<Vec<QuantumPointRow>> {
+        let rows = self
+            .conn
+            .query(
+                "WITH best AS (
+                   SELECT decision_id, max(pc_extract_version) AS v FROM decision_quantum GROUP BY 1)
+                 SELECT o.poste, d.public_id, d.search_title, d.date_lecture, o.juridiction,
+                        o.pc_extract_version, o.montant_cents, o.valeur_unitaire_cents, o.quantite,
+                        o.unite, o.taux_pct, o.cotation, o.taux_dfp_pct, o.age, o.sexe, o.annee,
+                        coalesce(ARRAY(SELECT jsonb_array_elements_text(q.quantum->'regimes')), '{}')
+                 FROM quantum_observation o
+                 JOIN best b ON b.decision_id = o.decision_id AND b.v = o.pc_extract_version
+                 JOIN decision_quantum q
+                   ON q.decision_id = o.decision_id AND q.pc_extract_version = o.pc_extract_version
+                 JOIN decisions d ON d.id = o.decision_id
+                 WHERE o.poste = ANY($1) AND o.hors_table IS NULL AND o.axe IS NOT NULL
+                   AND o.preuve IN ('confirmee', 'sommee') AND d.deleted_at IS NULL
+                 ORDER BY d.public_id, o.victime_ord, o.poste_ord",
+                &[&postes],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| QuantumPointRow {
+                poste: r.get(0),
+                public_id: r.get(1),
+                search_title: r.get(2),
+                date_lecture: r.get(3),
+                juridiction: r.get(4),
+                pc_extract_version: r.get(5),
+                montant_cents: r.get(6),
+                valeur_unitaire_cents: r.get(7),
+                quantite: r.get(8),
+                unite: r.get(9),
+                taux_pct: r.get(10),
+                cotation: r.get(11),
+                taux_dfp_pct: r.get(12),
+                age: r.get(13),
+                sexe: r.get(14),
+                annee: r.get(15),
+                regimes: r.get(16),
+            })
+            .collect())
+    }
+
+    /// What changes whenever a reading is written or dropped: the readings' count and last write.
+    #[tracing::instrument(name = "db.quantum_stamp", skip(self), fields(db.system = "postgresql"))]
+    pub async fn quantum_stamp(&self) -> Result<String> {
+        let row = self
+            .conn
+            .query_one(
+                "SELECT count(*)::text || '/' || coalesce(max(updated_at)::text, '')
+                 FROM decision_quantum",
+                &[],
+            )
+            .await?;
+        Ok(row.get(0))
+    }
+
     /// The decisions naming a poste of the corporel, by id: the fonds the
     /// deterministic pass reads.
     #[tracing::instrument(name = "db.quantum_fonds_ids", skip(self), fields(db.system = "postgresql"))]

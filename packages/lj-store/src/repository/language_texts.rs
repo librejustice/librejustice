@@ -121,6 +121,70 @@ impl DecisionRepository<'_> {
         Ok(rows.iter().map(|r| r.get(0)).collect())
     }
 
+    /// Whether a version of `text_uid` holds a text in `language` beside its `texte`.
+    #[tracing::instrument(name = "db.holds_language_text", skip(self), fields(db.system = "postgresql"))]
+    pub async fn holds_language_text(&self, text_uid: &str, language: &str) -> Result<bool> {
+        let row = self
+            .conn
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM legal_article a
+                                JOIN legal_article_text t ON t.article_id = a.id
+                                WHERE a.text_uid = $1 AND t.language = $2)",
+                &[&text_uid, &language],
+            )
+            .await?;
+        Ok(row.get(0))
+    }
+
+    /// The language of the `texte` of `text_uid`, which every version of a text shares, `None`
+    /// for a text with no version.
+    #[tracing::instrument(name = "db.texte_language", skip(self), fields(db.system = "postgresql"))]
+    pub async fn texte_language(&self, text_uid: &str) -> Result<Option<String>> {
+        let row = self
+            .conn
+            .query_opt(
+                "SELECT language FROM legal_article WHERE text_uid = $1 LIMIT 1",
+                &[&text_uid],
+            )
+            .await?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
+    /// The jurisdictions holding a text in Arabic, one titled in that script.
+    #[tracing::instrument(name = "db.arabic_text_jurisdictions", skip(self), fields(db.system = "postgresql"))]
+    pub async fn arabic_text_jurisdictions(&self) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                r"SELECT DISTINCT t.jurisdiction FROM legal_text t
+                 WHERE t.id @@@ paradedb.regex('title', '[\x{0621}-\x{064A}].*')
+                   AND EXISTS (SELECT 1 FROM legal_article a
+                               WHERE a.text_uid = t.text_uid AND a.language = 'ar')
+                 ORDER BY 1",
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
+    /// The texts whose uid starts with `prefix` holding a version whose `texte` is not named
+    /// `language`.
+    #[tracing::instrument(name = "db.texts_not_in_language", skip(self), fields(db.system = "postgresql"))]
+    pub async fn texts_not_in_language(&self, prefix: &str, language: &str) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT t.text_uid FROM legal_text t
+                 WHERE starts_with(t.text_uid, $1)
+                   AND EXISTS (SELECT 1 FROM legal_article a
+                               WHERE a.text_uid = t.text_uid AND a.language <> $2)
+                 ORDER BY t.text_uid",
+                &[&prefix, &language],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Names `language` the language of every `texte` of `text_uid`. Returns the rows changed.
     #[tracing::instrument(name = "db.set_texte_language", skip(self), fields(db.system = "postgresql"))]
     pub async fn set_texte_language(&self, text_uid: &str, language: &str) -> Result<u64> {

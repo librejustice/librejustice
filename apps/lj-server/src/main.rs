@@ -45,6 +45,10 @@ fn cores() -> usize {
 
 async fn run() -> Result<()> {
     let settings = Settings::from_env()?;
+    lj_web::site::init(lj_web::site::Hosts {
+        web: settings.web_base_url.trim_end_matches('/').to_string(),
+        public: settings.public_base_url.trim_end_matches('/').to_string(),
+    });
     let _telemetry_guard = telemetry::init_telemetry(&settings)?;
     install_panic_hook();
     tracing_executor::install(tokio::runtime::Handle::current())?;
@@ -233,6 +237,7 @@ async fn run() -> Result<()> {
             pinned_render::Renders::new(cores()),
             pinned_render::render,
         ))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), held_in))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             lj_api::page_gates::session_gates,
@@ -303,6 +308,23 @@ async fn run() -> Result<()> {
         )
         .route("/profil", redirect_preserving_query("/profile"))
         .route("/connexion", redirect_preserving_query("/login-link"))
+        // The skills' former archives, the first two named by the ChatGPT app's submission.
+        .route(
+            "/skills/recherche-jurisprudence.zip",
+            redirect_preserving_query("/skills/legal-research.zip"),
+        )
+        .route(
+            "/skills/recherche-normes.zip",
+            redirect_preserving_query("/skills/legal-research.zip"),
+        )
+        .route(
+            "/skills/case-law-research.zip",
+            redirect_preserving_query("/skills/legal-research.zip"),
+        )
+        .route(
+            "/skills/legal-texts-research.zip",
+            redirect_preserving_query("/skills/legal-research.zip"),
+        )
         .route(
             lj_vocab::files::ENTRY,
             axum::routing::get(move || async move {
@@ -322,6 +344,10 @@ async fn run() -> Result<()> {
         .nest_service("/fonts", fonts_service)
         .nest_service("/redactor", redactor_service)
         .layer(axum::middleware::from_fn(place_prefix_moved))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            lj_api::hosts::route,
+        ))
         // A compressed video goes out chunked, without a length: the CDN caches it
         // that way and then answers a byte range with the whole file.
         .layer(
@@ -826,6 +852,39 @@ fn names_a_root_file(req: &axum::extract::Request) -> bool {
 
 /// The home page, the three searches and the API guide, reached without a
 /// jurisdiction, answer with the reader's, which differs per reader and so is never cached.
+/// A text held in another language than its jurisdiction's gives its address that language,
+/// read here because the page's shell is written before the text is fetched.
+async fn held_in(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let read = matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD
+    );
+    let text = req.uri().path().strip_prefix("/norm/").and_then(|rest| {
+        let mut segments = rest.splitn(3, '/');
+        let (segment, slug) = (segments.next()?, segments.next()?);
+        (!slug.is_empty()).then(|| (segment.to_string(), slug.to_string()))
+    });
+    let (Some((segment, slug)), true) = (text, read) else {
+        return next.run(req).await;
+    };
+    let path = format!("/norm/{segment}/{slug}");
+    let language = lj_web::i18n::jurisdiction_default(&path);
+    match lj_api::legi::held_language(&state, &segment, &slug, language.code()).await {
+        Ok(Some(lang)) => {
+            req.extensions_mut()
+                .insert(lj_web::i18n::HeldIn { path, lang });
+        }
+        Ok(None) => {}
+        Err(e) => return e.into_response(),
+    }
+    next.run(req).await
+}
+
 async fn reader_home(
     axum::extract::State(state): axum::extract::State<AppState>,
     req: axum::extract::Request,
@@ -1313,6 +1372,10 @@ mod tests {
                 Some("/entity/fr/siren/552081317"),
             ),
             ("/notice/eu/boamp-25-1", Some("/notice/fr/boamp-25-1")),
+            (
+                "/notice/fr/rne:552081317-6a1b2c3d",
+                Some("/internal/entity/siren/552081317/documents/acte/6a1b2c3d"),
+            ),
             (
                 "/notice/fr/jo-dj:DJ/ACCORD-0",
                 Some("/notice/dj/jo-dj:DJ/ACCORD-0"),

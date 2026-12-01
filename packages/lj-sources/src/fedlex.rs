@@ -16,6 +16,14 @@ pub const SPARQL_URL: &str = "https://fedlex.data.admin.ch/sparqlendpoint";
 
 static RS_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]+(\.[0-9]+)*$").unwrap());
 static MANIFESTATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-xml-(\d+)\.xml$").unwrap());
+static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?[a-z]+>").unwrap());
+
+/// A title as Fedlex writes it, `n<sup>o</sup> 6` or `1<sup>er</sup> mai`, in plain text.
+fn plain(title: &str) -> String {
+    MARKUP
+        .replace_all(&title.replace("n<sup>o</sup>", "n°"), "")
+        .into_owned()
+}
 
 #[derive(Deserialize)]
 struct Row {
@@ -38,11 +46,17 @@ struct ListedRow {
     lang: Value,
     title: Value,
     short: Option<Value>,
+    signed: Option<Value>,
 }
 
 #[derive(Deserialize)]
 struct ChangedRow {
     rs: Value,
+}
+
+#[derive(Deserialize)]
+struct InForceRow {
+    in_force: Value,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +66,7 @@ struct CompilationRow {
     published: Option<Value>,
     adopted: Option<Value>,
     title: Option<Value>,
+    in_force: Option<Value>,
 }
 
 /// An act of the official compilation (RO) that published or changed an act in force.
@@ -62,6 +77,8 @@ pub struct CompilationAct {
     pub published: Option<String>,
     pub adopted: Option<String>,
     pub title: Option<String>,
+    /// The day it entered into force, `2016-08-16`.
+    pub in_force: Option<String>,
     /// `basic` when it publishes the act, else each of Fedlex's impact types it has on it.
     pub kinds: Vec<String>,
 }
@@ -76,6 +93,8 @@ pub struct ListedAct {
     /// Its ELI in the systematic collection, `https://fedlex.data.admin.ch/eli/cc/24/233_245_233`.
     pub eli: String,
     pub titles: BTreeMap<&'static str, (String, Option<String>)>,
+    /// The day it was signed or adopted, `1950-11-04`.
+    pub signed: Option<String>,
 }
 
 const LANGUAGES: [(&str, &str); 3] = [("DEU", "de"), ("FRA", "fr"), ("ITA", "it")];
@@ -202,10 +221,11 @@ SELECT ?lang ?date ?url ?modified WHERE {{
         Ok(answer.results.bindings)
     }
 
-    /// The internal acts of the systematic collection in force, the treaties (`0.x`) left out.
-    /// One unsorted query: the endpoint refuses to sort past 10,000 rows, and the three languages
-    /// give about 5,400.
-    pub async fn index(&self) -> Result<Vec<ListedAct>> {
+    /// The acts of the systematic collection in force: the internal ones, or the treaties (`0.x`)
+    /// alone. One unsorted query: the endpoint refuses to sort past 10,000 rows, and the three
+    /// languages give about 5,400 internal and 8,800 treaty rows.
+    pub async fn index(&self, treaties: bool) -> Result<Vec<ListedAct>> {
+        let international = if treaties { "" } else { "!" };
         let languages = LANGUAGES
             .iter()
             .map(|(code, _)| format!("<{LANGUAGE_URI}{code}>"))
@@ -213,14 +233,15 @@ SELECT ?lang ?date ?url ?modified WHERE {{
             .join(", ");
         let query = format!(
             r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
-SELECT DISTINCT ?abstract ?rs ?lang ?title ?short WHERE {{
+SELECT DISTINCT ?abstract ?rs ?lang ?title ?short ?signed WHERE {{
   ?abstract a jolux:ConsolidationAbstract ; jolux:historicalLegalId ?rs ;
     jolux:inForceStatus <https://fedlex.data.admin.ch/vocabulary/enforcement-status/0> ;
     jolux:isRealizedBy ?expr .
-  FILTER(!STRSTARTS(?rs, "0."))
+  FILTER({international}STRSTARTS(?rs, "0."))
   ?expr jolux:language ?lang ; jolux:title ?title .
   FILTER(?lang IN ({languages}))
   OPTIONAL {{ ?expr jolux:titleShort ?short }}
+  OPTIONAL {{ ?abstract jolux:dateDocument ?signed }}
 }}"#
         );
         let rows: Vec<ListedRow> = self.select(&query).await?;
@@ -239,10 +260,11 @@ SELECT DISTINCT ?abstract ?rs ?lang ?title ?short WHERE {{
                     rs: r.rs.value,
                     eli: r.work.value,
                     titles: BTreeMap::new(),
+                    signed: r.signed.map(|s| s.value),
                 });
             act.titles
                 .entry(lang)
-                .or_insert((r.title.value, r.short.map(|s| s.value)));
+                .or_insert((plain(&r.title.value), r.short.map(|s| plain(&s.value))));
         }
         Ok(acts.into_values().collect())
     }
@@ -261,6 +283,27 @@ SELECT DISTINCT ?rs WHERE {{
         Ok(rows.into_iter().map(|r| r.rs.value).collect())
     }
 
+    /// The day the act in force numbered `rs` entered into force for Switzerland.
+    pub async fn entry_into_force(&self, rs: &str) -> Result<Option<NaiveDate>> {
+        if !RS_NUMBER.is_match(rs) {
+            return Err(SourceError::Invalid(format!("not an RS number: {rs:?}")));
+        }
+        let query = format!(
+            r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
+SELECT ?in_force WHERE {{
+  ?abstract jolux:historicalLegalId "{rs}" ;
+    jolux:inForceStatus <https://fedlex.data.admin.ch/vocabulary/enforcement-status/0> ;
+    jolux:dateEntryInForce ?in_force .
+}}"#
+        );
+        let rows: Vec<InForceRow> = self.select(&query).await?;
+        let days = rows
+            .iter()
+            .map(|r| literal_day(&r.in_force.value))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(days.into_iter().min())
+    }
+
     /// The RO acts of the act in force numbered `rs`: the one that published it, and those whose
     /// legal analysis names an impact on it or on one of its parts, ordered by path.
     pub async fn compilation_acts(&self, rs: &str) -> Result<Vec<CompilationAct>> {
@@ -269,7 +312,7 @@ SELECT DISTINCT ?rs WHERE {{
         }
         let query = format!(
             r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
-SELECT DISTINCT ?act ?kind ?published ?adopted ?title WHERE {{
+SELECT DISTINCT ?act ?kind ?published ?adopted ?title ?in_force WHERE {{
   ?abstract jolux:historicalLegalId "{rs}" ;
     jolux:inForceStatus <https://fedlex.data.admin.ch/vocabulary/enforcement-status/0> .
   {{ ?abstract jolux:basicAct ?act . BIND("basic" AS ?kind) }}
@@ -282,6 +325,7 @@ SELECT DISTINCT ?act ?kind ?published ?adopted ?title WHERE {{
     ?analysis jolux:legalAnalysisHasLegalResourceImpact ?impact ; jolux:legalAnalysisOfLegalResource ?act . }}
   OPTIONAL {{ ?act jolux:publicationDate ?published }}
   OPTIONAL {{ ?act jolux:dateDocument ?adopted }}
+  OPTIONAL {{ ?act jolux:dateEntryInForce ?in_force }}
   OPTIONAL {{ ?act jolux:isRealizedBy ?expr .
     ?expr jolux:language <{LANGUAGE_URI}FRA> ; jolux:title ?title }}
 }}"#
@@ -304,11 +348,13 @@ SELECT DISTINCT ?act ?kind ?published ?adopted ?title WHERE {{
                     published: None,
                     adopted: None,
                     title: None,
+                    in_force: None,
                     kinds: Vec::new(),
                 });
             act.published = act.published.take().or(r.published.map(|v| v.value));
             act.adopted = act.adopted.take().or(r.adopted.map(|v| v.value));
-            act.title = act.title.take().or(r.title.map(|v| v.value));
+            act.title = act.title.take().or(r.title.map(|v| plain(&v.value)));
+            act.in_force = act.in_force.take().or(r.in_force.map(|v| v.value));
             if !act.kinds.iter().any(|k| k == kind) {
                 act.kinds.push(kind.to_string());
             }
@@ -320,7 +366,13 @@ SELECT DISTINCT ?act ?kind ?published ?adopted ?title WHERE {{
         Ok(acts)
     }
 
+    /// A state's file, from the portal's host: the data host's `robots.txt` disallows its
+    /// `/filestore/`, which the portal serves byte for byte.
     pub async fn xml(&self, url: &str) -> Result<String> {
-        self.paced.text(url).await
+        let url = url.replace(
+            "https://fedlex.data.admin.ch/filestore/",
+            "https://www.fedlex.admin.ch/filestore/",
+        );
+        self.paced.text(&url).await
     }
 }

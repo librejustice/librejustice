@@ -158,7 +158,7 @@ pub async fn load_quantum_gold(dir: &Path) -> Result<()> {
 /// `PC_EXTRACT_VERSION`, each value anchored on the passage that writes it. A
 /// decision that no longer yields anything loses its automatic reading; a
 /// manual revision is never touched.
-pub async fn extract_quantum(limit: Option<usize>) -> Result<()> {
+pub async fn extract_quantum(limit: Option<usize>, only: &[i64]) -> Result<()> {
     let settings = Settings::from_env()?;
     let pool = lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -168,6 +168,9 @@ pub async fn extract_quantum(limit: Option<usize>) -> Result<()> {
     let repo = DecisionRepository::new(&conn);
 
     let mut ids = repo.quantum_fonds_ids().await?;
+    if !only.is_empty() {
+        ids.retain(|id| only.contains(id));
+    }
     if let Some(l) = limit {
         ids.truncate(l);
     }

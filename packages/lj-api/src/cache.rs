@@ -28,6 +28,8 @@ impl CachePolicy {
 pub const CACHE_SEARCH: CachePolicy = CachePolicy::new(3600, 300);
 /// Décision : contenu immuable après ingestion, 24 h CDN / 1 h navigateur.
 pub const CACHE_DECISION: CachePolicy = CachePolicy::new(86400, 3600);
+/// The bodily-injury survey, republished by hand: 5 min CDN, none in the browser.
+pub const CACHE_SURVEY: CachePolicy = CachePolicy::new(300, 0);
 /// Sitemaps : régénérés par le cron (hebdo), 1 h CDN / 1 h navigateur.
 pub const CACHE_SITEMAP: CachePolicy = CachePolicy::new(3600, 3600);
 

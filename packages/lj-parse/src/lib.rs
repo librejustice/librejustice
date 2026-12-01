@@ -16,14 +16,21 @@ mod a2aj;
 mod adala;
 mod adala_ar;
 mod adlc;
+mod alberta;
 mod amf;
 mod anbenin;
+mod appenzell_volumes;
 mod ariane;
+mod bclaws;
+mod bo_ma;
 mod bwb;
+mod cada;
 mod cc_site;
 mod cce;
+mod ccomptes;
 mod ce_list;
 mod cnda;
+pub mod cnil_site;
 mod cnlegis;
 mod codex;
 mod comeu;
@@ -33,7 +40,9 @@ mod contribution;
 mod court_sites;
 mod court_summary;
 mod court_summary_ocr;
+mod cssf;
 mod ddd;
+mod decisia;
 mod dglex;
 mod dila;
 mod dila_judi;
@@ -46,56 +55,101 @@ mod fedlex;
 pub mod formex;
 mod gallilex;
 mod hal;
+mod hudoc_esc;
+mod icj;
+mod jo_sgg;
+mod jo_tg;
+mod joradp;
+mod joradp_ar;
+mod jors;
+mod jort;
+mod jort_ar;
 mod juportal;
 mod juradm_site;
 mod juricaf;
 mod justel;
 mod justice_laws;
 mod justice_lu;
+mod justice_tn;
 mod lead;
+mod lebon;
 mod legalis;
 mod legilux;
+mod legilux_ruling;
 mod legimonaco;
 mod lexfind;
 mod lexwork;
 mod lims;
+mod manitoba;
+mod memorial;
+mod newfoundland;
 mod opencaselaw;
+pub mod parliament;
+pub mod parliament_amendment;
+pub mod parliament_debate;
+pub mod parliament_text;
 mod pdf_articles;
+pub mod pdf_pages;
 mod peachjam;
 pub mod questions;
+mod raadvst;
 mod rechtspraak;
 mod reflow;
-mod scc_csc;
+mod rgd;
 mod service_public;
+mod sgg;
+mod sgg_bj;
+mod undl;
+mod untc;
 mod vd;
 mod wallex;
 mod wiki_names;
+mod yukon;
 pub use a2aj::{
     a2aj_court, a2aj_names, a2aj_source_uid, parse_a2aj, A2ajCourt, A2ajDecision, A2ajLanguage,
     A2ajRefused, A2AJ_COURTS,
 };
 pub use adala::{
-    adala_consolidated, adala_folder, adala_identity, adala_promulgation, AdalaFile, AdalaFolder,
-    AdalaIdentity,
+    adala_code, adala_consolidated, adala_convention_nature, adala_dated, adala_folder,
+    adala_french_text, adala_identity, adala_named_day, adala_own_line, adala_promulgation,
+    adala_published, adala_signature, adala_signed_on, AdalaFile, AdalaFolder, AdalaIdentity,
 };
 pub use adala_ar::{
-    adala_arabic_articles, adala_arabic_body, adala_arabic_consolidated, adala_arabic_day,
-    adala_arabic_identity, adala_arabic_promulgation, adala_arabic_text,
+    adala_arabic_articles, adala_arabic_body, adala_arabic_consolidated, adala_arabic_days,
+    adala_arabic_identity, adala_arabic_promulgation, adala_arabic_repealed,
+    adala_arabic_signature, adala_arabic_text,
 };
 pub use adlc::{adlc_is_decision, adlc_number, adlc_source_fields, adlc_text};
+pub use alberta::{alberta_product, alberta_text, AbProduct, AbText};
 pub use amf::{amf_decided, amf_named_until, amf_source_fields};
-pub use anbenin::{anbenin_laws, anbenin_pdfs, AnbeninLaw};
+pub use anbenin::{anbenin_constitution, anbenin_laws, anbenin_pdfs, AnbeninLaw};
+pub use appenzell_volumes::{parse_appenzell_volume, APPENZELL_VOLUMES, STANDESKOMMISSION};
 pub use ariane::{
     analyse_body, build_ariane_source_fields, parse_ajce_html, parse_dce_html, AjceAnalysis,
     AjceEntry, AjceRubrique, DceParsed,
 };
+pub use bclaws::{bclaws_listing, bclaws_text, BcListed, BcText};
+pub use bo_ma::{bo_acts, bo_text, BoAct, BoNature};
 pub use bwb::{
-    bwb_abbreviations, bwb_manifest, bwb_sitemap, bwb_toestand, BwbListed, BwbState, BwbToestand,
+    bwb_abbreviations, bwb_concluded, bwb_manifest, bwb_sitemap, bwb_toestand, BwbListed, BwbState,
+    BwbToestand, BwbTreatyText,
 };
-pub use cc_site::{cc_site_decision, CcSiteDecision, CcSitePage, CcSiteRefused};
+pub use cada::{
+    cada_listing, cada_number, cada_page_record, cada_record_number, cada_source_fields, cada_text,
+    CadaListing, CADA_SITE,
+};
+pub use cc_site::{
+    cc_annexes_source_fields, cc_site_annexes, cc_site_decision, CcAnnex, CcAnnexKind,
+    CcSiteDecision, CcSitePage, CcSiteRefused,
+};
 pub use cce::{
     cce_names, cce_source_uid, parse_cce, CceArret, CceLanguage, CceParsed, CceRefused, CCE_CODE,
     CCE_LABEL, CCE_LANGUAGES, CCE_PLACE, CCE_TYPE,
+};
+pub use ccomptes::{
+    ccomptes_docket, ccomptes_document_pdf, ccomptes_page, ccomptes_sitemap,
+    ccomptes_source_fields, ccomptes_url, financial_court, financial_court_of, ruling_kind,
+    CcomptesDocument, CcomptesPage, FinancialCourt, CCOMPTES_SITE,
 };
 pub use ce_list::{
     ce_list_names, is_pseudonymised, parse_ce_list_anchors, parse_ce_list_page, split_joint_name,
@@ -115,19 +169,27 @@ pub use contribution::contribution_source_fields;
 use contribution::source_uid_is_contribution;
 pub use court_sites::{
     african_court_advisories, african_court_advisory_pdf, african_court_listing,
-    cassation_ci_listing, cc_bj_listing, cc_ci_listing, cc_dj_listing, cc_ma_listing, cc_ma_page,
-    ccja_listing, cndj_ci_listing, ejo_ruling, garbled_layer, hcc_mg_listing, holds_a_decision,
-    html_text, jurisprudence_mg_listing, jurisprudence_mg_page, parse_site_decision, site_court,
-    site_court_of_uid, SiteBody, SiteCourt, SiteEntry, SiteListing, SiteParsed, CCJA_PAGE,
-    CC_MA_PAGE, SITE_COURTS,
+    cassation_ci_listing, cassation_tn_ruling, cc_bj_listing, cc_ci_listing, cc_dj_listing,
+    cc_dz_listing, cc_ma_listing, cc_ma_page, ccja_listing, cndj_ci_listing, ejo_ruling,
+    garbled_layer, hcc_mg_listing, holds_a_decision, html_text, jurisprudence_mg_listing,
+    jurisprudence_mg_page, parse_site_decision, site_court, site_court_of_uid, SiteBody, SiteCourt,
+    SiteEntry, SiteListing, SiteParsed, CASSATION_TN_BASE, CCJA_PAGE, CC_MA_PAGE, SITE_COURTS,
 };
 pub use court_summary::{
     cassation_summary_for, cassation_summary_numbers_arrets, cedh_legal_summary,
     cedh_legal_summary_pending, cjue_court_summary, cjue_summary_without_head,
 };
 pub use court_summary_ocr::{cjue_case_number, cjue_court_summary_ocr, OcrBlock, OcrPage};
+pub use cssf::{
+    cssf_circular, cssf_own_pages, cssf_sitemap, cssf_slug, cssf_text_uid, CssfCircular,
+    CssfEffect, CssfFile,
+};
 pub use ddd::{
     ddd_concerns_minor, ddd_jurisprudence_court, ddd_jurisprudence_source_uid, ddd_source_fields,
+};
+pub use decisia::{
+    decisia_decision, decisia_site_of_uid, decisia_source_uid, DecisiaDecision, DecisiaPage,
+    DecisiaRefused,
 };
 pub use dglex::{dglex_articles, dglex_listing, DglexList, DglexListed};
 use dila::source_fields_is_dila;
@@ -148,17 +210,47 @@ pub use ejo::{
 };
 pub use elaws::{elaws_articles, elaws_sitemap, elaws_title, ElawsKind, ElawsListed};
 pub use entscheidsuche::{
-    court_names, entscheidsuche_scan, parse_entscheidsuche, states_day, swiss_court,
-    EntscheidsucheParsed, SwissCourt, ENTSCHEIDSUCHE_PARSE_VERSION, SWISS_COURTS,
+    court_names, entscheidsuche_kept_out, entscheidsuche_later_reports, entscheidsuche_scan,
+    parse_entscheidsuche, report_publication, states_day, swiss_court, EntscheidsucheParsed,
+    Publication, SwissCourt, ENTSCHEIDSUCHE_PARSE_VERSION, REPORTS, SWISS_COURTS,
 };
 use european::source_uid_is_html_europe;
 pub use european::{
     cedh_case_name, celex_is_opinion, celex_to_case_number, cjue_advocate_general, cjue_case_name,
     cjue_title_case_name, eurlex_act_text, europe_names, parse_cedh, parse_cjue,
 };
-pub use fedlex::fedlex_articles;
+pub use fedlex::{fedlex_articles, fedlex_unnumbered};
 pub use gallilex::{gallilex_articles, gallilex_page, GallilexPage};
 pub use hal::{build_hal_source_fields, extract_dockets, extract_law_numbers, HalDeposit};
+pub use hudoc_esc::{
+    esc_listing, esc_source_uid, parse_esc_decision, EscDecision, EscKind, EscListing, EscParsed,
+    EscText, CEDS_CODE, CEDS_LABEL, CEDS_TYPE,
+};
+pub use icj::{
+    icj_case, icj_case_numbers, icj_listed, icj_names, icj_source_uid, icj_text,
+    parse_icj_decision, IcjCase, IcjDecision, IcjFile, IcjKind, IcjOpinion, IcjParsed, CIJ_CODE,
+    CIJ_LABEL, CIJ_TYPE, ICJ_SITE,
+};
+pub use jo_sgg::{jo_sgg_layer, jo_sgg_listing, jo_sgg_pages, JoSggIssue, JoSite, JO_ML, JO_MR};
+pub use jo_tg::{
+    jo_tg_acts, jo_tg_issue, jo_tg_listing, jo_tg_masthead_day, JoTgAct, JoTgIssue, JoTgListed,
+    JoTgListing,
+};
+pub use joradp::{
+    joradp_acts, joradp_heading, joradp_masthead_day, joradp_text, JoradpAct, JoradpNature,
+};
+pub use joradp_ar::{
+    joradp_ar_acts, joradp_ar_articles, joradp_ar_page, joradp_ar_pairs, joradp_ar_text,
+};
+pub use jors::{
+    jors_acts, jors_listing, jors_masthead_number, jors_without_running_heads, JorsAct, JorsIssue,
+    JorsListing, JorsNature,
+};
+pub use jort::{jort_acts, jort_issue_day, JortAct, JortNature};
+pub use jort_ar::{
+    jort_ar_acts, jort_ar_articles, jort_ar_body, jort_ar_general, jort_ar_individual,
+    jort_ar_issue_day,
+};
 pub use juportal::{
     belgian_court, ecli_court_and_kind, is_juportal_page, juportal_feed, juportal_names,
     juportal_page_lang, juportal_taken, parse_juportal, BelgianCourt, JuportalParsed,
@@ -176,44 +268,73 @@ pub use justel::{
     JustelListed, JustelNoText, JustelPage, JustelUntil,
 };
 pub use justice_laws::{
-    justice_laws_articles, justice_laws_index, JusticeLawsEntry, JusticeLawsInstrument,
-    JusticeLawsKind,
+    justice_laws_articles, justice_laws_index, justice_laws_made, JusticeLawsEntry,
+    JusticeLawsInstrument, JusticeLawsKind,
 };
 pub use justice_lu::{
     lu_court, parse_justice_lu, JusticeLuParsed, LuCourt, LuMember, LU_COURTS, LU_PLACE,
 };
+pub use justice_tn::{justice_tn_code, JusticeTnArticle, JusticeTnCode, JusticeTnCut};
 use lead::augment_lead;
+pub use lebon::{
+    lebon_decisions, lebon_description, lebon_is_tables, lebon_pagination, lebon_source_fields,
+    lebon_source_uid, lebon_views, LebonCourt, LebonDecision, LebonView, GALLICA_SOURCE,
+};
 pub use legalis::{
     legalis_court, legalis_date, legalis_decision, legalis_source_uid, LegalisCourt,
     LegalisDecision, LegalisPage, LegalisRefused,
 };
-pub use legilux::legilux_articles;
+pub use legilux::{legilux_articles, legilux_ruling_text};
+pub use legilux_ruling::{
+    memorial_ruling_heading, memorial_ruling_text, parse_legilux_ruling, LegiluxRuling,
+    LegiluxRulingParsed, LU_CONSTITUTIONAL_COURT,
+};
 pub use legimonaco::{
     monaco_court, parse_legimonaco, LegimonacoParsed, MonacoCourt, MONACO, MONACO_COURTS,
 };
 pub use lexfind::{lexfind_articles, LexfindLayout};
 pub use lexwork::lexwork_articles;
 pub use lims::{lims_document, LimsDocument};
+pub use manitoba::{manitoba_links, manitoba_text, MbLink, MbText};
+pub use memorial::{memorial_acts, memorial_page_number, MemorialAct};
+pub use newfoundland::{newfoundland_links, newfoundland_text, NlLink, NlText};
 pub use opencaselaw::{
     obwalden_names, parse_opencaselaw, OpenCaseLawParsed, OpenCaseLawRefused, OBWALDEN_COURTS,
 };
 pub use peachjam::{peachjam_page, peachjam_sitemap, PeachjamListed, PeachjamPage};
+pub use raadvst::{
+    parse_raadvst, parse_raadvst_listing, raadvst_court, raadvst_dotted, raadvst_ecli,
+    raadvst_source_uid, raadvst_year_counts, RaadvstArret, RaadvstLanguage, RaadvstListing,
+    RaadvstParsed, RaadvstRefused, RaadvstRow, RaadvstUnknownPath, RAADVST_BASE_URL,
+    RAADVST_LANGUAGES,
+};
 pub use rechtspraak::{
     dutch_court, parse_rechtspraak, rechtspraak_checksummed, rechtspraak_court_segment,
     rechtspraak_dockets, rechtspraak_listing, rechtspraak_names, rechtspraak_taken, DutchCourt,
     RechtspraakListing, RechtspraakParsed, DUTCH_COURTS, DUTCH_PLACE,
 };
 pub use reflow::reflow_page_text;
-pub use scc_csc::{
-    scc_decision, scc_page_url, scc_source_uid, SccDecision, SccPage, SccRefused, SCC_CODE,
-    SCC_LABEL, SCC_PLACE, SCC_TYPE,
+pub use rgd::{
+    rgd_head, rgd_post, rgd_source_fields, rgd_source_uid, rgd_text, RgdHead, RgdPost, RgdRefused,
+    RGD_SOURCE,
 };
 pub use service_public::{
     parse_service_public_sheet, ArticleSpan, ServicePublicSheet, SheetReference,
 };
+pub use sgg::{sgg_issues, sgg_request_token, BoIssue};
+pub use sgg_bj::{
+    sgg_bj_act, sgg_bj_day, sgg_bj_individual, sgg_bj_listing, sgg_bj_number, SggBjAct, SggBjDoc,
+    SggBjKind,
+};
+pub use undl::{
+    parse_un_document, un_body_code, un_documents, un_names, un_source_uid, undl_records,
+    MarcRecord, UnBody, UnDocument, UnParsed, UnSkip, ONU_TYPE, UN_BODIES,
+};
+pub use untc::{untc_clean_share, untc_french_authentic, untc_text};
 pub use vd::vd_articles;
 pub use wallex::{wallex_page, WallexPage, WallexVersion};
 pub use wiki_names::{wiki_list_entries, wiki_page_entry, wiki_usage_name, WikiEntry};
+pub use yukon::{yukon_listing, yukon_text, YkListed, YkText};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // XML opendata (TA / CAA / CE)
@@ -1741,7 +1862,7 @@ impl FromSourceFields for Decision {
     /// `build_source_fields*`, and the one path the ingest, the re-extraction
     /// and the display read a decision through. A French text in capitals is read
     /// recased, which is the text the ingest stores. Dispatches on the `source_uid`
-    /// prefix for the scraped fonds (`cedh/`, `cjue/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `juradm-site/`, `scc-csc/`, `cce/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
+    /// prefix for the scraped fonds (`cedh/`, `cjue/`, `hudoc-esc/`, `undl/`, `icj/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `cada/`, `ccomptes/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `legilux/`, `juradm-site/`, `rgd/`, `gallica/`, a Decisia site's source such as `scc-csc/`, `cce/`, `raadvst-consetat/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
     /// the shape of `source_fields`: `Dossier`/`Audience` for the opendata XML,
     /// `META_COMMUN` and `META_JURI` for the DILA bulk, the Judilibre JSON otherwise.
     fn from_source_fields(full_text: &str, source_fields: &Value, source_uid: &str) -> Decision {
@@ -1755,6 +1876,12 @@ impl FromSourceFields for Decision {
         let full_text = recased.as_deref().unwrap_or(full_text);
         if source_uid_is_html_europe(source_uid) {
             european::from_source_fields_html_europe(full_text, source_fields, source_uid)
+        } else if hudoc_esc::source_uid_is_hudoc_esc(source_uid) {
+            hudoc_esc::from_source_fields_hudoc_esc(full_text, source_fields, source_uid)
+        } else if undl::source_uid_is_undl(source_uid) {
+            undl::from_source_fields_undl(full_text, source_fields, source_uid)
+        } else if icj::source_uid_is_icj(source_uid) {
+            icj::from_source_fields_icj(full_text, source_fields, source_uid)
         } else if source_uid_is_cnda(source_uid) {
             cnda::from_source_fields_cnda(full_text, source_fields, source_uid)
         } else if ddd::source_uid_is_ddd(source_uid) {
@@ -1765,6 +1892,10 @@ impl FromSourceFields for Decision {
             amf::from_source_fields_amf(full_text, source_fields, source_uid)
         } else if adlc::source_uid_is_adlc(source_uid) {
             adlc::from_source_fields_adlc(full_text, source_fields, source_uid)
+        } else if cada::source_uid_is_cada(source_uid) {
+            cada::from_source_fields_cada(full_text, source_fields, source_uid)
+        } else if ccomptes::source_uid_is_ccomptes(source_uid) {
+            ccomptes::from_source_fields_ccomptes(full_text, source_fields, source_uid)
         } else if comeu::source_uid_is_comeu(source_uid) {
             comeu::from_source_fields_comeu(full_text, source_fields, source_uid)
         } else if consiliaweb::source_uid_is_consiliaweb(source_uid) {
@@ -1783,12 +1914,18 @@ impl FromSourceFields for Decision {
             rechtspraak::from_source_fields_rechtspraak(full_text, source_fields, source_uid)
         } else if source_uid.starts_with("justice-lu/") {
             justice_lu::from_source_fields_justice_lu(full_text, source_fields, source_uid)
+        } else if source_uid.starts_with("legilux/") {
+            legilux_ruling::from_source_fields_legilux(full_text, source_fields, source_uid)
+        } else if rgd::source_uid_is_rgd(source_uid) || lebon::source_uid_is_gallica(source_uid) {
+            lebon::recueil_decision(full_text, source_fields, source_uid)
         } else if source_uid.starts_with("juradm-site/") {
             juradm_site::from_source_fields_juradm_site(full_text, source_fields, source_uid)
-        } else if source_uid.starts_with("scc-csc/") {
-            scc_csc::from_source_fields_scc(full_text, source_fields, source_uid)
+        } else if decisia::decisia_site_of_uid(source_uid).is_some() {
+            decisia::from_source_fields_decisia(full_text, source_fields, source_uid)
         } else if source_uid.starts_with("cce/") {
             cce::from_source_fields_cce(full_text, source_fields, source_uid)
+        } else if source_uid.starts_with("raadvst-consetat/") {
+            raadvst::from_source_fields_raadvst(full_text, source_fields, source_uid)
         } else if court_sites::site_court_of_uid(source_uid).is_some() {
             court_sites::from_source_fields_site(full_text, source_fields, source_uid)
         } else if source_uid.starts_with("opencaselaw/") {

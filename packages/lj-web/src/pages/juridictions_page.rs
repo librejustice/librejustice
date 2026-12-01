@@ -11,8 +11,8 @@ use leptos_meta::{Meta, Title};
 use leptos_router::components::A;
 use leptos_router::hooks::{use_params_map, use_query_map};
 use lj_dtos::{
-    JurisdictionCatalogueResponse, JurisdictionHubResponse, JurisdictionType,
-    JurisdictionTypeGroup, JurisdictionYearResponse,
+    JurisdictionCatalogueResponse, JurisdictionHubDecision, JurisdictionHubResponse,
+    JurisdictionType, JurisdictionTypeGroup, JurisdictionYearResponse,
 };
 
 use crate::api::{ApiClient, Failure};
@@ -204,9 +204,9 @@ fn JuridictionsLoaded(juris: String, response: JurisdictionCatalogueResponse) ->
     let ui = &all.hubs;
     let title = ui.jurisdictions_title;
     let description = ui.jurisdictions_description;
-    let url = format!("https://librejustice.fr/decision-index/{juris}");
+    let url = crate::site::web_url(&format!("/decision-index/{juris}"));
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
+        (all.shell.home, crate::site::web_url("/")),
         (ui.jurisdictions, url.clone()),
     ]);
 
@@ -346,10 +346,10 @@ fn JuridictionHubLoaded(mut hub: JurisdictionHubResponse) -> impl IntoView {
             .url_segment(Some(&hub.code))
     );
     let hub_href = format!("{index}/{}", hub.code);
-    let url = format!("https://librejustice.fr{hub_href}");
+    let url = crate::site::web_url(&hub_href);
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
-        (ui.jurisdictions, format!("https://librejustice.fr{index}")),
+        (all.shell.home, crate::site::web_url("/")),
+        (ui.jurisdictions, crate::site::web_url(&index)),
         (&hub.label, url.clone()),
     ]);
     let search_href = crate::jurisdiction::use_reader_scope().seat_href(
@@ -432,6 +432,7 @@ pub fn JuridictionYearPage() -> impl IntoView {
     let scope = crate::jurisdiction::use_reader_scope();
     let known = scope.known_resource();
     let ui = &crate::i18n::use_ui().hubs;
+    let reader = crate::i18n::use_reader_lang();
     let page_data = Resource::new_blocking(
         move || {
             (
@@ -442,17 +443,19 @@ pub fn JuridictionYearPage() -> impl IntoView {
                     .get("page")
                     .and_then(|p| p.parse::<u32>().ok())
                     .unwrap_or(1),
+                reader.get().code(),
             )
         },
-        move |(code, annee, page)| {
+        move |(code, annee, page, lang)| {
             sendable(async move {
                 let year: i32 = annee.parse().map_err(|_| PageError {
                     status: 404,
                     failure: Failure::Said(ui.invalid_year.to_string()),
                 })?;
                 ApiClient::from_context()
-                    .fetch_juridiction_year(&code, year, page)
+                    .fetch_juridiction_year(&code, year, page, lang)
                     .await
+                    .map(subjects)
                     .map_err(PageError::from)
             })
         },
@@ -475,6 +478,21 @@ pub fn JuridictionYearPage() -> impl IntoView {
             })}
         </Suspense>
     }
+}
+
+/// Each decision's summary cut to its first sentence, the matter it rules on, before the page
+/// carries it to the browser.
+fn subjects(mut page: JurisdictionYearResponse) -> JurisdictionYearResponse {
+    let jurisdiction_type = page.jurisdiction_type;
+    for d in &mut page.decisions {
+        d.summary = d.summary.take().map(|summary| {
+            crate::seo::decision::first_sentence(
+                &crate::components::ui::shown_summary(jurisdiction_type, &summary, None, None)
+                    .plain(),
+            )
+        });
+    }
+    page
 }
 
 #[component]
@@ -504,7 +522,7 @@ fn JuridictionYearLoaded(mut page: JurisdictionYearResponse) -> impl IntoView {
     );
     let hub_href = format!("{index}/{}", page.code);
     let year_href = format!("{hub_href}/{}", page.year);
-    let base_url = format!("https://librejustice.fr{year_href}");
+    let base_url = crate::site::web_url(&year_href);
     // Canonical par page (?page=N au-delà de la première) : chaque page de la
     // pagination est un document distinct, pas un doublon de la première.
     let canonical = if page.page > 1 {
@@ -513,9 +531,9 @@ fn JuridictionYearLoaded(mut page: JurisdictionYearResponse) -> impl IntoView {
         base_url.clone()
     };
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
-        (ui.jurisdictions, format!("https://librejustice.fr{index}")),
-        (&page.label, format!("https://librejustice.fr{hub_href}")),
+        (all.shell.home, crate::site::web_url("/")),
+        (ui.jurisdictions, crate::site::web_url(&index)),
+        (&page.label, crate::site::web_url(&hub_href)),
         (&page.year.to_string(), base_url.clone()),
     ]);
     let search_href = crate::jurisdiction::use_reader_scope().seat_href(
@@ -551,29 +569,40 @@ fn JuridictionYearLoaded(mut page: JurisdictionYearResponse) -> impl IntoView {
                 </A>
             </header>
 
-            <ul class="flex flex-col divide-y divide-[var(--color-rule)]">
-                {page
-                    .decisions
+            <YearMonths base=year_href.clone() months=page.months />
+
+            <div class="flex flex-col gap-6">
+                {by_day(page.decisions)
                     .into_iter()
-                    .map(|d| {
-                        let href = lj_dtos::decision_path(
-                            jurisdiction_type,
-                            Some(&page.code),
-                            &d.public_id,
-                        );
+                    .map(|(day, decisions)| {
+                        let code = page.code.clone();
                         view! {
-                            <li class="py-2.5">
-                                <A
-                                    href=href
-                                    attr:class="block text-base text-[var(--color-ink)] hover:text-[var(--color-accent)]"
+                            <section class="flex flex-col">
+                                <h2
+                                    id=format!("d-{day}")
+                                    class="scroll-mt-24 border-b border-[var(--color-rule)] pb-1.5 text-sm text-[var(--color-ink-muted)]"
                                 >
-                                    {d.title}
-                                </A>
-                            </li>
+                                    {crate::helpers::format_date(&all.dates, &day)}
+                                </h2>
+                                <ul class="flex flex-col divide-y divide-[var(--color-rule)]">
+                                    {decisions
+                                        .into_iter()
+                                        .map(|d| {
+                                            view! {
+                                                <YearDecision
+                                                    decision=d
+                                                    jurisdiction_type=jurisdiction_type
+                                                    code=code.clone()
+                                                />
+                                            }
+                                        })
+                                        .collect_view()}
+                                </ul>
+                            </section>
                         }
                     })
                     .collect_view()}
-            </ul>
+            </div>
 
             <YearPagination
                 base=year_href
@@ -582,6 +611,89 @@ fn JuridictionYearLoaded(mut page: JurisdictionYearResponse) -> impl IntoView {
             />
         </div>
     }
+}
+
+/// The page's decisions under their day, newest first as they came.
+fn by_day(decisions: Vec<JurisdictionHubDecision>) -> Vec<(String, Vec<JurisdictionHubDecision>)> {
+    let mut days: Vec<(String, Vec<JurisdictionHubDecision>)> = Vec::new();
+    for d in decisions {
+        match days.last_mut() {
+            Some((day, list)) if *day == d.date_lecture => list.push(d),
+            _ => days.push((d.date_lecture.clone(), vec![d])),
+        }
+    }
+    days
+}
+
+#[component]
+fn YearDecision(
+    decision: JurisdictionHubDecision,
+    jurisdiction_type: JurisdictionType,
+    code: String,
+) -> impl IntoView {
+    let href = lj_dtos::decision_path(jurisdiction_type, Some(&code), &decision.public_id);
+    let subject = decision.summary.map(|subject| {
+        view! {
+            <p
+                lang=decision.summary_lang
+                class="mt-0.5 line-clamp-2 text-sm text-[var(--color-ink-muted)]"
+            >
+                {subject}
+            </p>
+        }
+    });
+    view! {
+        <li class="py-2.5">
+            <A
+                href=href
+                attr:class="block text-base text-[var(--color-ink)] hover:text-[var(--color-accent)]"
+            >
+                {decision.title}
+            </A>
+            {subject}
+        </li>
+    }
+}
+
+/// The year's twelve months, each that holds decisions a link to the page and the day its newest
+/// decision opens. A full load, so the browser lands on the day the router would not wait for.
+#[component]
+fn YearMonths(base: String, months: Vec<lj_dtos::JurisdictionYearMonth>) -> impl IntoView {
+    let dates = &crate::i18n::use_ui().dates;
+    (months.len() > 1).then(|| {
+        view! {
+            <nav aria-label=dates.month class="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+                {(1..=12u32)
+                    .map(|m| {
+                        let label = dates.months_short[m as usize - 1];
+                        match months.iter().find(|held| held.month == m) {
+                            Some(held) => {
+                                let page = match held.page {
+                                    1 => String::new(),
+                                    p => format!("?page={p}"),
+                                };
+                                let href = format!("{base}{page}#d-{}", held.latest);
+                                Either::Left(
+                                    view! {
+                                        <a href=href rel="external" class=DEEP_LINK>
+                                            {label}
+                                        </a>
+                                    },
+                                )
+                            }
+                            None => {
+                                Either::Right(
+                                    view! {
+                                        <span class="text-[var(--color-ink-subtle)]">{label}</span>
+                                    },
+                                )
+                            }
+                        }
+                    })
+                    .collect_view()}
+            </nav>
+        }
+    })
 }
 
 /// Pagination par liens `<a>` crawlables : première / précédente / suivante /

@@ -51,6 +51,29 @@ fn bracketed_paragraph(chars: &[char], s: usize, e: usize) -> bool {
         && before.next().is_some_and(char::is_ascii_digit)
 }
 
+/// « DÉCIDE : Article 1er. La requête est rejetée. » or a quoted act's « Art. 2. Les actes » : a
+/// clause heading opens a sentence and its number closes on a full stop.
+fn clause_heading(chars: &[char], s: usize, e: usize) -> bool {
+    let mut head = s;
+    while head > 0 && chars[head - 1].is_whitespace() {
+        head -= 1;
+    }
+    let Some(word) = ["Article", "Art."].iter().find(|w| {
+        let n = w.chars().count();
+        head >= n && chars[head - n..head].iter().copied().eq(w.chars())
+    }) else {
+        return false;
+    };
+    let mut b = head - word.chars().count();
+    while b > 0 && chars[b - 1].is_whitespace() {
+        b -= 1;
+    }
+    chars[s].is_ascii_digit()
+        && (b == 0 || matches!(chars[b - 1], ':' | '.' | ';'))
+        && chars.get(e) == Some(&'.')
+        && chars.get(e + 1).is_none_or(|c| c.is_whitespace())
+}
+
 /// Pliage canonique de comparaison : `fold_chars` + espaces réduits à un.
 /// Forme des clés de `full_titles` / `code_titles` et des candidats du walker.
 fn canon_fold(s: &str) -> String {
@@ -86,6 +109,8 @@ enum Anchor {
     /// Référence BOFiP « BOI-IR-BASE-10-10 » : le code EST l'identité — il égale
     /// le `text_uid` catalogue. Majuscules exigées dans l'original.
     Boi,
+    /// An act a Moroccan text in Arabic cites by its number: « القانون التنظيمي رقم 27.11 ».
+    ArabicAct,
     /// Citation de jurisprudence : juridiction, « pourvoi », « affaire », « RG »…
     /// — le lexer borne le span au token identifiant et dérive la clé pendante par
     /// famille. Flux séparé (`CompiledCase`), jamais composé avec les instruments.
@@ -213,6 +238,18 @@ const ANCHORS: &[(&str, Anchor)] = &[
     ("enrolee", Anchor::Case),
     ("enroles", Anchor::Case),
     ("enrolees", Anchor::Case),
+    ("القانون التنظيمي", Anchor::ArabicAct),
+    ("قانون تنظيمي", Anchor::ArabicAct),
+    ("القانون", Anchor::ArabicAct),
+    ("قانون", Anchor::ArabicAct),
+    ("الظهير الشريف", Anchor::ArabicAct),
+    ("ظهير شريف", Anchor::ArabicAct),
+    ("الظهير", Anchor::ArabicAct),
+    ("ظهير", Anchor::ArabicAct),
+    ("المرسوم بقانون", Anchor::ArabicAct),
+    ("مرسوم بقانون", Anchor::ArabicAct),
+    ("المرسوم", Anchor::ArabicAct),
+    ("مرسوم", Anchor::ArabicAct),
 ];
 
 /// L'automate structurel + les index de snap, bâtis UNE fois par run. Les
@@ -886,6 +923,27 @@ fn lex_dated(vocab: &CompiledVocab, folded: &str, bs: usize, be: usize) -> Optio
     has_id.then_some(Mention {
         e: pos,
         text_key: String::new(),
+        is_code: false,
+        weak: false,
+        treaty_short: false,
+    })
+}
+
+/// An Arabic act cited by its number, keyed as its French title reads: « القانون التنظيمي
+/// رقم 27.11 » is `Loi organique n° 27-11`, « الظهير الشريف رقم 1.11.171 » `Dahir n° 1-11-171`.
+fn lex_arabic_act(folded: &str, bs: usize, be: usize) -> Option<Mention> {
+    let nature = match folded[bs..be].trim_start_matches("ال") {
+        "قانون تنظيمي" | "قانون التنظيمي" => "Loi organique",
+        "قانون" => "Loi",
+        "ظهير الشريف" | "ظهير شريف" | "ظهير" => "Dahir",
+        "مرسوم بقانون" => "Décret-loi",
+        _ => "Décret",
+    };
+    let c = RE_LEX_ARABIC_NUM.captures(&folded[be..])?;
+    let num: Vec<&str> = c[1].split(['.', '-', '/']).map(str::trim).collect();
+    Some(Mention {
+        e: be + c.get(1).expect("number group").end(),
+        text_key: format!("{nature} n° {}", num.join("-")),
         is_code: false,
         weak: false,
         treaty_short: false,
@@ -2309,7 +2367,9 @@ fn scan_all(
             .enumerate()
             .filter(|(_, (s, _))| {
                 folded[bs..].starts_with(s)
-                    && (bs + s.len() >= bytes.len() || !bytes[bs + s.len()].is_ascii_alphanumeric())
+                    && (bs + s.len() >= bytes.len()
+                        || !bytes[bs + s.len()].is_ascii_alphanumeric()
+                        || (*s == "loi" && glued_number(&folded[bs + s.len()..])))
             })
             .max_by_key(|(_, (s, _))| s.len())
             .map(|(_, (s, class))| (bs + s.len(), Pat::Anchor(*class)))
@@ -2561,6 +2621,7 @@ fn scan_all(
                     }
                     Anchor::Constitution => lex_constitution(folded, chars, byte2char, bs, be),
                     Anchor::Boi => lex_boi(folded, chars, byte2char, bs, be),
+                    Anchor::ArabicAct => lex_arabic_act(folded, bs, be),
                     Anchor::ArtWord | Anchor::SameConn | Anchor::Case => unreachable!(),
                 };
                 if let Some(mention) = lexed {
@@ -3168,7 +3229,7 @@ struct Resolver<'a> {
     /// document.
     owner_place: Option<&'a str>,
     analyses: FxHashMap<String, std::sync::Arc<KeyAnalysis>>,
-    memo: FxHashMap<(String, Option<String>), LinkTarget>,
+    memo: FxHashMap<(String, String, Option<String>), LinkTarget>,
 }
 
 /// Cache statique des [`KeyAnalysis`] : fonction PURE de `text_key` (pliages +
@@ -3202,7 +3263,11 @@ impl Resolver<'_> {
     }
 
     fn resolve(&mut self, instrument: &str, text_key: &str, ak: Option<&str>) -> LinkTarget {
-        let k = (text_key.to_string(), ak.map(str::to_string));
+        let k = (
+            instrument.to_string(),
+            text_key.to_string(),
+            ak.map(str::to_string),
+        );
         if let Some(t) = self.memo.get(&k) {
             return t.clone();
         }
@@ -3432,7 +3497,12 @@ fn compose(
     let orphan_after = |e: usize| {
         let rest = &folded[char2byte[e]..];
         RE_ORPHAN.is_match(rest)
-            || (place.is_some() && RE_POSSESSIVE_GEN.is_match(rest))
+            || (place.is_some()
+                && (RE_POSSESSIVE_GEN.is_match(rest)
+                    || RE_OTHER_REFERENCE.is_match(rest)
+                    || RE_SUBDIVIDED_GEN
+                        .find(rest)
+                        .is_some_and(|g| !rest[g.end()..].starts_with("meme "))))
             || RE_ZONE_STEP
                 .captures(rest)
                 .is_some_and(|c| !matches!(&c[1], "ou" | "ni" | "et"))
@@ -3513,7 +3583,8 @@ fn compose(
         if instr_emits.iter().any(|&(is, ie)| *s >= is && *s < ie) {
             continue;
         }
-        if place.is_some() && bracketed_paragraph(chars, *s, *e) {
+        if place.is_some() && (bracketed_paragraph(chars, *s, *e) || clause_heading(chars, *s, *e))
+        {
             continue;
         }
         let ak = Some(num_key.clone());
@@ -3548,6 +3619,20 @@ fn compose(
             }
             adjacent = true;
         }
+        // Nearer than the instrument an enumeration inherits: « 13(1) de la Charte et 3 du PIDCP ».
+        if let Some(kind) = place
+            .as_ref()
+            .and_then(|p| snap.place_own_genitive(p.as_str(), &folded[char2byte[*e]..]))
+        {
+            resolved = Some((kind.to_string(), kind.to_string()));
+            adjacent = true;
+        } else if place
+            .as_ref()
+            .is_some_and(|p| snap.place_unheld_genitive(p.as_str(), &folded[char2byte[*e]..]))
+        {
+            resolved = None;
+            adjacent = true;
+        }
         // 3. Anaphore → mention PRÉCÉDENTE la plus proche dont la clé porte la
         //    nature citée (« du même livre » → « livre des procédures fiscales ») ET
         //    qui possède l'article au catalogue.
@@ -3575,8 +3660,9 @@ fn compose(
                         resolved = Some((surface.clone(), tk.clone()));
                         break;
                     }
-                    // A territory's own code is the one designated, linked or not.
-                    if names_territory(&canon_fold(tk)) {
+                    // A territory's own code is the one designated, linked or not, and « ce texte »
+                    // at a court outside France the last one it named.
+                    if names_territory(&canon_fold(tk)) || (nat == "texte" && place.is_some()) {
                         break;
                     }
                 }
@@ -3690,6 +3776,17 @@ fn compose(
         //    nus (« régie par les dispositions des articles 1049 à 1055 » dans le
         //    CPC = le CPC) ; l'unicité s'abstient alors, l'auto-résolution tranche en
         //    aval sur le porteur.
+        // A court outside France cites many texts the base does not hold: its sole cited carrier
+        // of a bare number is that number's text only when named near the article.
+        let named_near = |uid: &str, at: usize| {
+            instr_resolved.iter().any(|(j, (_, _, u))| {
+                u.as_deref() == Some(uid) && tok_start(&toks[*j]).abs_diff(at) <= NAMED_NEAR
+            }) || out
+                .iter()
+                .rev()
+                .take_while(|c| at.saturating_sub(c.char_end) <= NAMED_NEAR)
+                .any(|c| c.target.ref_text_uid.as_deref() == Some(uid))
+        };
         let owner_claims = owner_text_uid.is_some_and(|u| snap.has_article(u, num_key));
         if resolved.is_none() && !adjacent && !orphan && direct_target.is_none() && !owner_claims {
             let public_key = lj_norm::article_key::article_key(num_key);
@@ -3699,7 +3796,9 @@ fn compose(
                     && num_key[1..].starts_with(". ");
                 let mut inter = doc_uids.iter().filter(|u| cands.binary_search(*u).is_ok());
                 let uid = match (inter.next(), inter.next()) {
-                    (Some(uid), None) => Some(uid.as_str()),
+                    (Some(uid), None) if place.is_none() || named_near(uid, *s) => {
+                        Some(uid.as_str())
+                    }
                     (Some(_), Some(_)) if prefixed => {
                         let mut in_window = out
                             .iter()
@@ -3918,11 +4017,19 @@ static RE_LEX_CIRC_AUTHOR: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+static RE_LEX_ARABIC_NUM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s+(?:رقم|عدد)\s*:?\s*([0-9]+(?:\s?[./-]\s?[0-9]+){1,2})\b").unwrap()
+});
 /// Numéro d'acte FR : préfixé « n°/no » (numéro libre) ou nu (forme NN-NNN
 /// exigée).
 static RE_LEX_NUM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s+(?:n\s*[°oº]\s*\.?\s*[\w./-]*\d[\w./-]*|\d+-\d[\w./-]*)").unwrap()
+    Regex::new(r"^(?:\s*n\s*[°º]|\s+n\s*o)\s*\.?\s*[\w./-]*\d[\w./-]*|^\s+\d+-\d[\w./-]*").unwrap()
 });
+
+/// A number sign a PDF's text glues to the nature before it: « Loin° 91-009 ».
+fn glued_number(after: &str) -> bool {
+    after.starts_with("n°") || after.starts_with("nº")
+}
 /// Date d'acte : « du 1er janvier 2020 », « des 16 et 24 août 1790 »,
 /// « en date du 5 juin 2015 », « du 16/01/2018 », « du 09-07-1991 ».
 static RE_LEX_DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -4303,7 +4410,7 @@ static RE_SAME_PRECITE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(?:[lrd]\s*\.?\s*'?\s*|a\s*\.\s*)?(\d+(?:er)?(?:\.\d+)*(?:\s*-\s*\d+)*(?:\s+(?:{ART_NUM_SUFFIX})\b)?(?:\s*-\s*\d+)*)",
+        r"^(?:[lrd]\s*\.?\s*'?\s*|a\s*\.\s*)?(\d+(?:er)?(?:\.\d+)*(?:/\d+)*(?:\s*-\s*\d+)*(?:\s+(?:{ART_NUM_SUFFIX})\b)?(?:\s*-\s*\d+)*)",
     ))
     .unwrap()
 });
@@ -4343,6 +4450,28 @@ static RE_FORUM_GEN: LazyLock<Regex> = LazyLock::new(|| {
 static RE_ORPHAN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^[\s,]*(?:et\s+)?(?:(?:alineas?|alienas?|al\.?|§|paragraphes?|points?)\s*\d*\s*,?\s*|\([^)]{1,60}\)\s*)*(?:(?:du|de\s+la|des|dudit|de\s+ladite)\s|de\s+l')",
+    )
+    .unwrap()
+});
+/// « l'article 14, § 1er, alinéa 1er, 1°, des lois sur le Conseil d'État » belongs to that act.
+static RE_SUBDIVIDED_GEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^[\s,]*(?:(?:alineas?|al\.?|§|paragraphes?|points?)\s*(?:\d+(?:er)?)?\s*,?\s*|\d{1,2}\s*°\s*,?\s*|\([^)]{1,60}\)\s*)*(?:(?:du|de\s+la|des)\s|de\s+l')",
+    )
+    .unwrap()
+});
+/// How near an article, in characters, a court outside France names the text it takes alone.
+const NAMED_NEAR: usize = 300;
+
+/// What a court outside France writes after an article that belongs to another reference than a
+/// code it cited, past the article's subdivisions (« al. 1er, », « paragraphe a, », « alinéa premier »):
+/// a demonstrative (« 70, 71 et 74 de ce dahir », « 2 (7°) de cette police »), a genitive after a
+/// subdivision (« 13, 5°, du dahir », « 7, paragraphe a, du dahir »), the old code by its
+/// abbreviation (« l'art. 200, al. 1er, C. instr. crim. »),
+/// or the numbered paragraphs of a commentary (« Le Poittevin, art. 202, nos 251 s. », OCR « n0 »).
+static RE_OTHER_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^°?(?:\s*\([^)]{1,60}\))?[\s,]*(?:(?:alineas?|al\.?|§|paragraphes?|points?)\s*(?:\d+(?:er)?|premier|[a-z]\b)?\s*,?\s*|°\s*,?\s*)*(?:de\s+(?:ce|cet|cette|ces)\s|(?:du|de\s+la|des)\s|de\s+l'|n\s*(?:°|o|0)s?\s*\d|c\.\s*instr\b)",
     )
     .unwrap()
 });
@@ -6511,7 +6640,7 @@ mod tests {
     }
 
     #[test]
-    fn a_swiss_court_never_cites_a_french_text() {
+    fn a_court_of_another_legal_order_never_cites_a_french_text() {
         let texts = vec![
             text(
                 "LEGITEXT000006070716",
@@ -6541,6 +6670,14 @@ mod tests {
         assert!(matches!(federal_court, Some(Forum::Foreign(p, None)) if p.as_str() == "CH"));
         let cpc = "les frais sont répartis selon l'article 106 du code de procédure civile";
         let out = extract_citations(cpc, &vocab, &snap, federal_court);
+        assert_eq!(target_of(&out), (None, None));
+        let african_court = Forum::of(
+            Some("COUR_DROITS_HOMME"),
+            None,
+            Some("geo:UNIONAFRICAINE"),
+            None,
+        );
+        let out = extract_citations(cpc, &vocab, &snap, african_court);
         assert_eq!(target_of(&out), (None, None));
         let out = extract_citations(cpc, &vocab, &snap, None);
         assert_eq!(target_of(&out).0, Some("LEGITEXT000006070716"));
@@ -6609,6 +6746,42 @@ mod tests {
                 "Code de la famille",
                 None,
             ),
+            law(
+                "DJ/LOI-4-AN-93-3L",
+                "Loi Organique n° 4/AN/93/3eme L fixant les règles d’organisation et de fonctionnement du Conseil Constitutionnel",
+                "Loi organique du 7 avril 1993",
+                Some(jiff::civil::date(1993, 4, 7)),
+            ),
+            law(
+                "DJ/LOI-4-AN-94-3L",
+                "Loi n° 4/AN/94/3ème L portant budget de l’Etat pour l’exercice 1994",
+                "Loi du 30 janvier 1994",
+                Some(jiff::civil::date(1994, 1, 30)),
+            ),
+            law(
+                "DJ/LOI-1-AN-92-9L",
+                "Loi n° 1/AN/92/9e L Relative aux part politique en république de Djibouti",
+                "Loi n° 1/AN/92/9e L Relative aux part politique en république de Djibouti",
+                Some(jiff::civil::date(1992, 9, 23)),
+            ),
+            law(
+                "DJ/LOI-14-AN-11-6L",
+                "Loi n° 14/AN/11/6ème L portant modification de la loi organique relative aux élections",
+                "Loi n° 14/AN/11/6ème L",
+                Some(jiff::civil::date(2012, 6, 4)),
+            ),
+            law(
+                "DJ/LOI-92-AN-10-6L",
+                "Loi n° 92/AN/10/6ème L portant révision de la Constitution",
+                "Loi n° 92/AN/10/6ème L",
+                Some(jiff::civil::date(2010, 4, 21)),
+            ),
+            law(
+                "DJ/LOI-4-163-1910",
+                "Loi n° 4-163-1910 modifiant les articles 347 et 359 du Code civil",
+                "Loi n° 4-163-1910",
+                None,
+            ),
         ];
         let articles: Vec<(String, String)> = ["BJ/LOI-2004-07", "BJ/LOI-2007-27"]
             .iter()
@@ -6663,6 +6836,297 @@ mod tests {
                 Some("MA/CODE-FAMILLE"),
             ),
             ("l'article 49 de la loi n° 70-03", "SN", None),
+            (
+                "l'article 54 de la loi organique n°4/AN/93/3ème L du 07 avril 1993",
+                "DJ",
+                Some("DJ/LOI-4-AN-93-3L"),
+            ),
+            (
+                "Vu la loi organique n° 4/AN/1993/3e L",
+                "DJ",
+                Some("DJ/LOI-4-AN-93-3L"),
+            ),
+            (
+                "Vu la loi n° 4/AN/94/3ème L",
+                "DJ",
+                Some("DJ/LOI-4-AN-94-3L"),
+            ),
+            (
+                "Vu la loi n°1/AN/92/2ème L relative aux partis politiques",
+                "DJ",
+                Some("DJ/LOI-1-AN-92-9L"),
+            ),
+            (
+                "Vu la loi organique n°1/AN/92 relative aux élections",
+                "DJ",
+                None,
+            ),
+            (
+                "Vu la Loi organique n° 14/AN/11/6ème L",
+                "DJ",
+                Some("DJ/LOI-14-AN-11-6L"),
+            ),
+            ("Vu la loi n° 14/AN/11", "DJ", Some("DJ/LOI-14-AN-11-6L")),
+            (
+                "Vu la Loi constitutionnelle n° 92/AN/10/6ème L",
+                "DJ",
+                Some("DJ/LOI-92-AN-10-6L"),
+            ),
+        ] {
+            assert_eq!(linked(cite, place).as_deref(), uid, "{place}: {cite}");
+        }
+    }
+
+    #[test]
+    fn at_the_african_court_an_article_of_its_rules_takes_no_text() {
+        let texts: Vec<CatalogText> = [
+            ("INTL/CADHP", "Charte africaine des droits de l'homme et des peuples", "CHARTE"),
+            ("INTL/CADHP-COUR", "Protocole relatif à la Charte africaine des droits de l'homme et des peuples portant création d'une Cour africaine des droits de l'homme et des peuples", "PROTOCOLE"),
+        ]
+        .iter()
+        .map(|(uid, title, nature)| {
+            let mut t = text(uid, title, title, nature, 60);
+            t.jurisdiction = Some("INTL".to_string());
+            t
+        })
+        .collect();
+        let articles = [
+            ("INTL/CADHP", "2"),
+            ("INTL/CADHP", "56"),
+            ("INTL/CADHP-COUR", "3"),
+            ("INTL/CADHP-COUR", "26"),
+            ("INTL/CADHP-COUR", "34"),
+        ]
+        .iter()
+        .map(|(u, n)| (u.to_string(), n.to_string()))
+        .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str| -> Vec<(String, Option<String>)> {
+            let chars: Vec<char> = cite.chars().collect();
+            extract_citations(
+                cite,
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some("UNIONAFRICAINE"), None),
+            )
+            .iter()
+            .filter(|c| c.article.is_some() && c.target.ref_text_uid.is_some())
+            .map(|c| {
+                (
+                    chars[c.char_start..c.char_end].iter().collect(),
+                    c.target.ref_text_uid.clone(),
+                )
+            })
+            .collect()
+        };
+        let charter = Some("INTL/CADHP".to_string());
+        let protocol = Some("INTL/CADHP-COUR".to_string());
+        assert_eq!(
+            linked(
+                "conformément aux articles 56 de la Charte et 40 du Règlement intérieur de la Cour"
+            ),
+            [("56".to_string(), charter.clone())]
+        );
+        assert_eq!(
+            linked("les articles 3(1) du Protocole et 26 du Règlement ne confèrent"),
+            [("3".to_string(), protocol.clone())]
+        );
+        assert_eq!(
+            linked("au sens de l'article 34(1), (2) et (4) de son Règlement intérieur"),
+            []
+        );
+        assert_eq!(
+            linked("au regard de l'article 56 de la Charte, et de l'article 40 du Règlement intérieur de la Cour. 7. Il"),
+            [("56".to_string(), charter.clone())]
+        );
+        assert_eq!(
+            linked("la Charte africaine des droits de l'homme et des peuples. Le 3 février 2015, conformément à l'article 35(2) et (3) du Règlement intérieur de la Cour, la requête"),
+            []
+        );
+        assert_eq!(
+            linked("en violation de l'article 2 de la Charte13 et de l'article 3 du Protocole"),
+            [("2".to_string(), charter), ("3".to_string(), protocol)]
+        );
+    }
+
+    #[test]
+    fn a_law_whose_number_sign_is_glued_to_its_nature_is_read_as_a_law() {
+        let texts: Vec<CatalogText> = [
+            (
+                "BJ/LOI-94-013",
+                "Loi n° 94-013 du 17 janvier 1995 portant règles générales pour les élections",
+            ),
+            (
+                "BJ/LOI-94-030",
+                "Loi n° 94-030 du 17 janvier 1995 portant mise en conformité de la loi n° 94-013",
+            ),
+        ]
+        .iter()
+        .map(|(uid, title)| {
+            let mut t = text(uid, title, "Loi du 17 janvier 1995", "LOI", 100);
+            t.jurisdiction = Some("BJ".to_string());
+            t
+        })
+        .collect();
+        let articles = ["BJ/LOI-94-013", "BJ/LOI-94-030"]
+            .iter()
+            .map(|uid| (uid.to_string(), "57".to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        for (cite, law) in [
+            (
+                "l'article 57 de la Loin° 94-013 du 17 janvier 1995",
+                "BJ/LOI-94-013",
+            ),
+            (
+                "l'article 57 de la loin° 94-030 du 17 janvier 1995",
+                "BJ/LOI-94-030",
+            ),
+        ] {
+            let out =
+                extract_citations(cite, &vocab, &snap, Forum::of(None, None, Some("BJ"), None));
+            let art = out.iter().find(|c| c.article.is_some()).expect(cite);
+            assert_eq!(art.target.ref_text_uid.as_deref(), Some(law), "{cite}");
+            assert!(art.instrument.to_lowercase().starts_with("loin°"), "{cite}");
+        }
+    }
+
+    #[test]
+    fn outside_the_union_an_act_number_takes_no_union_act_unless_the_citation_names_the_union() {
+        let texts: Vec<CatalogText> = [
+            ("EU/REG/1-1995", "Règlement (CE) n° 1/95 de la Commission du 3 janvier 1995 modifiant le règlement (CEE) n° 1418/76", "Règlement (CE) n° 1/95"),
+            ("EU/REG/44-2001", "Règlement (CE) n° 44/2001 du Conseil du 22 décembre 2000 concernant la compétence judiciaire, la reconnaissance et l'exécution des décisions en matière civile et commerciale", "Règlement (CE) n° 44/2001"),
+        ]
+        .iter()
+        .map(|(uid, title, key)| {
+            let mut t = text(uid, title, key, "REGLEMENT", 70);
+            t.jurisdiction = Some("EU".to_string());
+            t
+        })
+        .collect();
+        let articles = [("EU/REG/1-1995", "107"), ("EU/REG/44-2001", "5")]
+            .iter()
+            .map(|(u, n)| (u.to_string(), n.to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str, place: &str| {
+            let out = extract_citations(
+                cite,
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some(place), None),
+            );
+            out.iter()
+                .find(|c| c.article.is_some())
+                .and_then(|c| c.target.ref_text_uid.clone())
+        };
+        for (cite, place, uid) in [
+            (
+                "l'article 107 du Règlement n° 01/95/CM portant Statut des fonctionnaires",
+                "UEMOA",
+                None,
+            ),
+            (
+                "l'article 107 du Règlement n° 01/95",
+                "BE",
+                Some("EU/REG/1-1995"),
+            ),
+            (
+                "l'article 5 du règlement (CE) n° 44/2001",
+                "CA",
+                Some("EU/REG/44-2001"),
+            ),
+            ("l'article 5 du règlement n° 44/2001", "CA", None),
+            (
+                "l'article 5 du règlement n° 44/2001",
+                "CH",
+                Some("EU/REG/44-2001"),
+            ),
+        ] {
+            assert_eq!(linked(cite, place).as_deref(), uid, "{place}: {cite}");
+        }
+    }
+
+    #[test]
+    fn an_arabic_act_cited_by_its_number_takes_the_act_of_the_place() {
+        let acts = [
+            (
+                "MA/LOI-27-11",
+                "Dahir n° 1-11-165 portant promulgation de la loi organique n° 27-11",
+                "27-11",
+            ),
+            ("MA/LOI-29-93", "Conseil constitutionnel", "29-93"),
+            (
+                "MA/LOI-18-17",
+                "Dahir portant promulgation de la loi n° 18-17 portant approbation de l'Accord",
+                "18-17",
+            ),
+            ("MA/LOI-12-18", "Concurrence", "12-18"),
+            ("MA/DAHIR-1-77-176", "Chambre constitutionnelle", "1-77-176"),
+            ("MA/DECRET-2-12-412", "Marchés publics", "2-12-412"),
+        ];
+        let texts: Vec<_> = acts
+            .iter()
+            .map(|(uid, title, _)| {
+                let mut t = text(uid, title, title, "LOI", 10);
+                t.jurisdiction = Some("MA".to_string());
+                t
+            })
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), Vec::new()).with_aliases(
+            acts.iter()
+                .map(|(uid, _, num)| {
+                    (
+                        uid.to_string(),
+                        "number".to_string(),
+                        String::new(),
+                        num.to_string(),
+                    )
+                })
+                .collect(),
+        );
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str, place: &str| {
+            let forum = Some(Forum::Foreign(
+                crate::link::Place::new(place).unwrap(),
+                None,
+            ));
+            let out = extract_citations(cite, &vocab, &snap, forum);
+            out.first().and_then(|c| c.target.ref_text_uid.clone())
+        };
+        for (cite, place, uid) in [
+            (
+                "طبقا لمقتضيات القانون التنظيمي رقم 27.11 المتعلق بمجلس النواب",
+                "MA",
+                Some("MA/LOI-27-11"),
+            ),
+            (
+                "بناء على القانون التنظيمي رقم 93.29 المتعلق بالمجلس الدستوري",
+                "MA",
+                Some("MA/LOI-29-93"),
+            ),
+            (
+                "الصادر بتنفيذه الظهير الشريف رقم 1.77.176 بتاريخ 9 ماي 1977",
+                "MA",
+                Some("MA/DAHIR-1-77-176"),
+            ),
+            (
+                "الظهير الشريف رقم 176.77.1",
+                "MA",
+                Some("MA/DAHIR-1-77-176"),
+            ),
+            ("المرسوم رقم 2.12.412", "MA", Some("MA/DECRET-2-12-412")),
+            ("الظهير الشريف رقم 1.11.165", "MA", Some("MA/LOI-27-11")),
+            ("القانون التنظيمي رقم 17.18", "MA", None),
+            (
+                "en application de la loi n° 18-17",
+                "MA",
+                Some("MA/LOI-18-17"),
+            ),
+            ("القانون التنظيمي رقم 27.11", "SN", None),
         ] {
             assert_eq!(linked(cite, place).as_deref(), uid, "{place}: {cite}");
         }
@@ -6772,6 +7236,124 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_constitution_reads_the_one_in_force_on_the_decision_date() {
+        let constitutions = [
+            ("1959", "29 avril 1959", "première"),
+            ("1975", "31 décembre 1975", "deuxième"),
+            ("1992", "18 septembre 1992", "troisième"),
+            ("2010", "11 décembre 2010", "quatrième"),
+        ];
+        let texts: Vec<CatalogText> = constitutions
+            .iter()
+            .map(|(year, day, rank)| {
+                let title = format!(
+                    "Constitution n° {year} du {day} constitution de la République de madagascar (constitution de la {rank} République)"
+                );
+                let mut t = text(&format!("MG/CONSTITUTION-{year}"), &title, &title, "CONSTITUTION", 0);
+                t.jurisdiction = Some("MG".to_string());
+                t
+            })
+            .collect();
+        let articles = constitutions
+            .iter()
+            .map(|(year, _, _)| (format!("MG/CONSTITUTION-{year}"), "116".to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str, date: Option<&str>| {
+            let out =
+                extract_citations(cite, &vocab, &snap, Forum::of(None, None, Some("MG"), date));
+            let (uid, ak) = target_of(&out);
+            (uid.map(str::to_string), ak.map(str::to_string))
+        };
+        let bare = "La Haute Cour constitutionnelle, Vu la Constitution ;";
+        let article = "selon l'article 116 de la Constitution, la Haute Cour";
+        for (cite, date, uid) in [
+            (bare, Some("2017-07-24"), Some("MG/CONSTITUTION-2010")),
+            (bare, Some("2004-05-12"), Some("MG/CONSTITUTION-1992")),
+            (bare, Some("1980-01-10"), Some("MG/CONSTITUTION-1975")),
+            (bare, None, None),
+            (article, Some("2004-05-12"), Some("MG/CONSTITUTION-1992")),
+        ] {
+            assert_eq!(linked(cite, date).0.as_deref(), uid, "{date:?}: {cite}");
+        }
+        assert_eq!(
+            linked(article, Some("2017-07-24")).1.as_deref(),
+            Some("116")
+        );
+    }
+
+    #[test]
+    fn a_code_replaced_through_a_law_the_base_lacks_reads_by_the_decision_date() {
+        let texts: Vec<CatalogText> = ["BJ/LOI-2013-06", "BJ/LOI-2019-43"]
+            .iter()
+            .map(|uid| {
+                let mut t = text(uid, "Code électoral", "Code électoral", "LOI", 0);
+                t.jurisdiction = Some("BJ".to_string());
+                t
+            })
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), Vec::new());
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |date: &str| {
+            let out = extract_citations(
+                "en application du code électoral, la Cour",
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some("BJ"), Some(date)),
+            );
+            target_of(&out).0.map(str::to_string)
+        };
+        assert_eq!(linked("2016-03-01").as_deref(), Some("BJ/LOI-2013-06"));
+        assert_eq!(linked("2019-03-01"), None);
+        assert_eq!(linked("2021-03-01").as_deref(), Some("BJ/LOI-2019-43"));
+    }
+
+    #[test]
+    fn the_ccja_rules_of_procedure_are_not_the_court_of_justice_s() {
+        let ccja = "OHADA/REGLEMENT-1996-PROCEDURE-CCJA";
+        let mut t = text(
+            ccja,
+            "Règlement de procédure de la Cour commune de justice et d'arbitrage du 18 avril 1996",
+            "Règlement de procédure de la Cour commune de justice et d'arbitrage",
+            "REGLEMENT",
+            59,
+        );
+        t.jurisdiction = Some("OHADA".to_string());
+        let mut cjue = text(
+            "EU/RPROC/CJUE",
+            "Règlement de procédure de la Cour de justice",
+            "Règlement de procédure de la Cour de justice",
+            "REGLEMENT",
+            0,
+        );
+        cjue.jurisdiction = Some("EU".to_string());
+        let texts = vec![t, cjue];
+        let snap = LinkSnapshot::build(texts.clone(), vec![(ccja.to_string(), "28".to_string())]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str| {
+            let out = extract_citations(
+                cite,
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some("OHADA"), Some("2021-05-27")),
+            );
+            let (uid, ak) = target_of(&out);
+            (uid.map(str::to_string), ak.map(str::to_string))
+        };
+        assert_eq!(
+            linked("Vu le Règlement de procédure de la Cour Commune de Justice et d’Arbitrage de l’OHADA ;").0.as_deref(),
+            Some(ccja)
+        );
+        assert_eq!(
+            linked(
+                "sur le fondement de l’article 28 du Règlement de procédure de la CCJA, la Cour"
+            ),
+            (Some(ccja.to_string()), Some("28".to_string()))
+        );
+    }
+
+    #[test]
     fn the_1998_enforcement_act_reads_by_its_date_or_the_decision_date() {
         let old = "OHADA/ACTE-UNIFORME-1998-ORGANISATION-DES-PROCEDURES-SIMPLIFIEES-DE-RECOUVREMENT-ET-DES-VOIES-D-EXECUTION";
         let new = "OHADA/ACTE-UNIFORME-2023-ORGANISATION-DES-PROCEDURES-SIMPLIFIEES-DE-RECOUVREMENT-ET-DES-VOIES-D-EXECUTION";
@@ -6832,6 +7414,261 @@ mod tests {
         ] {
             assert_eq!(linked(cite, date).as_deref(), uid, "{date:?}: {cite}");
         }
+    }
+
+    #[test]
+    fn an_article_outside_france_takes_no_code_it_does_not_belong_to() {
+        let cpp = "MA/CODE-PROCEDURE-PENALE-1959";
+        let mut t = text(
+            cpp,
+            "Code de procédure pénale",
+            "Code de procédure pénale",
+            "CODE",
+            700,
+        );
+        t.jurisdiction = Some("MA".to_string());
+        let texts = vec![t];
+        let articles = ["2", "70", "71", "74", "202", "312", "347"]
+            .iter()
+            .map(|n| (cpp.to_string(), n.to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str| -> Vec<Option<String>> {
+            extract_citations(
+                cite,
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some("MA"), Some("1962-03-01")),
+            )
+            .iter()
+            .filter(|c| c.article.is_some())
+            .map(|c| c.target.ref_text_uid.clone())
+            .collect()
+        };
+        let head = "Vu l'article 347 du Code de procédure pénale ; ";
+        assert_eq!(linked(head), [Some(cpp.to_string())]);
+        for tail in [
+            "les infractions prévues aux articles 70, 71 et 74 de ce dahir.",
+            "il s'est fondé sur l'article 2 (7°) de cette police.",
+            "le serment prescrit par l'art. 312 C. instr. crim. a été prêté.",
+            "V. Le Poittevin, art. 202, nos 251 s.",
+            "V. Le Poittevin, Art. 202, n0 68.",
+            "vu l'article 2, paragraphe a, du dahir du 25 juin 1927.",
+            "ces dispositions reprennent celles de l'art. 312, al. 1er, C. instr. crim.",
+        ] {
+            let out = linked(&format!("{head}{tail}"));
+            assert_eq!(out[0].as_deref(), Some(cpp), "{tail}");
+            assert!(out[1..].iter().all(Option::is_none), "{tail}: {out:?}");
+        }
+        let bare = "l'article 312 prescrit le serment. ";
+        assert_eq!(linked(&format!("{bare}{head}"))[0].as_deref(), Some(cpp));
+        let far = format!(
+            "{bare}{}{head}",
+            "Attendu que la cour a statué. ".repeat(12)
+        );
+        assert_eq!(linked(&far)[0], None);
+    }
+
+    #[test]
+    fn a_moroccan_court_s_c_proc_pen_is_the_code_of_criminal_procedure_of_its_date() {
+        let (cpp, cpp_1959) = ("MA/CODE-PROCEDURE-PENALE", "MA/CODE-PROCEDURE-PENALE-1959");
+        let texts: Vec<CatalogText> = [cpp, cpp_1959]
+            .iter()
+            .map(|uid| {
+                let mut t = text(
+                    uid,
+                    "Code de procédure pénale",
+                    "Code de procédure pénale",
+                    "CODE",
+                    700,
+                );
+                t.jurisdiction = Some("MA".to_string());
+                t
+            })
+            .collect();
+        let articles = [cpp, cpp_1959]
+            .iter()
+            .map(|uid| (uid.to_string(), "571".to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles).with_aliases(vec![(
+            cpp.to_string(),
+            "abbreviation".to_string(),
+            "fr".to_string(),
+            "C. proc. pén.".to_string(),
+        )]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |cite: &str, date: &str| -> Vec<Option<String>> {
+            extract_citations(
+                cite,
+                &vocab,
+                &snap,
+                Forum::of(None, None, Some("MA"), Some(date)),
+            )
+            .iter()
+            .filter(|c| c.article.is_some())
+            .map(|c| c.target.ref_text_uid.clone())
+            .collect()
+        };
+        let cite = "en application de l'art. 571 C. proc. Pén. (Arrêts nos 472 et 473).";
+        assert_eq!(linked(cite, "1962-12-20"), [Some(cpp_1959.to_string())]);
+        assert_eq!(linked(cite, "2015-03-04"), [Some(cpp.to_string())]);
+    }
+
+    #[test]
+    fn two_laws_of_one_day_cited_by_their_numbers_take_their_own_texts() {
+        let texts: Vec<CatalogText> = [
+            ("BJ/LOI-2017-42", "Loi n° 2017-42 du 2 juillet 2018 portant statut des personnels de la Police républicaine", 90),
+            ("BJ/LOI-2018-02", "Loi n° 2018-02 du 2 juillet 2018 modifiant et complétant la loi organique n° 94-027", 9),
+        ]
+        .iter()
+        .map(|(uid, title, vigueur)| {
+            let mut t = text(uid, title, "Loi du 2 juillet 2018", "LOI", *vigueur);
+            t.jurisdiction = Some("BJ".to_string());
+            t
+        })
+        .collect();
+        let snap = LinkSnapshot::build(texts.clone(), vec![]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked: Vec<Option<String>> = extract_citations(
+            "la loi n° 2017-42 du 2 juillet 2018 et la loi n° 2018-02 du 02 juillet 2018",
+            &vocab,
+            &snap,
+            Forum::of(None, None, Some("BJ"), Some("2022-12-01")),
+        )
+        .iter()
+        .map(|c| c.target.ref_text_uid.clone())
+        .collect();
+        assert_eq!(
+            linked,
+            [
+                Some("BJ/LOI-2017-42".to_string()),
+                Some("BJ/LOI-2018-02".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_african_court_cites_the_respondent_s_act_by_its_number_and_date_alone() {
+        let texts: Vec<CatalogText> = [
+            ("BJ/LOI-2018-13", "Loi n° 2018-13 du 02 juillet 2018 modifiant la Loi n° 2001-37 portant organisation judiciaire", "BJ"),
+            ("ML/LOI-2018-13", "Loi n° 2018-13 du 02 juillet 2018 portant statut des magistrats", "ML"),
+        ]
+        .iter()
+        .map(|(uid, title, iso)| {
+            let mut t = text(uid, title, "Loi du 2 juillet 2018", "LOI", 9);
+            t.jurisdiction = Some(iso.to_string());
+            t
+        })
+        .collect();
+        let snap = LinkSnapshot::build(texts.clone(), vec![]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let forum = Forum::of(
+            Some("COUR_DROITS_HOMME"),
+            None,
+            Some("geo:UNIONAFRICAINE"),
+            Some("2023-09-05"),
+        );
+        let linked = |banner: &str| -> Vec<Option<String>> {
+            let doc = format!(
+                "AFFAIRE HOUNGUE ÉRIC NOUDEHOUENOU C. {banner} REQUÊTE N° 003/2020 ARRÊT. \
+                 L'article 6 de la loi n° 2018-13 du 02 juillet 2018 et la loi n° 2018-13 du \
+                 3 juillet 2018, puis la loi du 2 juillet 2018."
+            );
+            extract_citations(&doc, &vocab, &snap, forum)
+                .iter()
+                .map(|c| c.target.ref_text_uid.clone())
+                .collect()
+        };
+        assert_eq!(
+            linked("RÉPUBLIQUE DU BÉNIN"),
+            [Some("BJ/LOI-2018-13".to_string()), None, None]
+        );
+        assert_eq!(linked("RÉPUBLIQUE DU GHANA"), [None, None, None]);
+    }
+
+    #[test]
+    fn the_african_court_s_charter_articles_stay_its_charter_s_beside_another_treaty() {
+        let (charter, iccpr) = (
+            "INTL/CADHP",
+            "INTL/PACTE-INTERNATIONAL-DROITS-CIVILS-POLITIQUES-1966",
+        );
+        let texts: Vec<CatalogText> = [
+            (
+                charter,
+                "Charte africaine des droits de l'homme et des peuples",
+                "CHARTE",
+            ),
+            (
+                iccpr,
+                "Pacte international relatif aux droits civils et politiques",
+                "TRAITE",
+            ),
+        ]
+        .iter()
+        .map(|(uid, title, nature)| {
+            let mut t = text(uid, title, title, nature, 60);
+            t.jurisdiction = Some("INTL".to_string());
+            t
+        })
+        .collect();
+        let articles = [
+            (charter, "2"),
+            (charter, "13"),
+            (iccpr, "2"),
+            (iccpr, "3"),
+            (iccpr, "13"),
+            (iccpr, "25"),
+        ]
+        .iter()
+        .map(|(uid, n)| (uid.to_string(), n.to_string()))
+        .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let linked = |place: &str, tail: &str| -> Vec<(String, Option<String>)> {
+            let forum = Forum::of(
+                Some("COUR_DROITS_HOMME"),
+                None,
+                Some(place),
+                Some("2023-09-05"),
+            );
+            let doc = format!(
+                "Le Requérant invoque le Pacte international relatif aux droits civils et politiques (PIDCP) ; {tail}"
+            );
+            extract_citations(&doc, &vocab, &snap, forum)
+                .iter()
+                .skip(2)
+                .map(|c| {
+                    (
+                        c.article.clone().unwrap_or_default(),
+                        c.target.ref_text_uid.clone(),
+                    )
+                })
+                .collect()
+        };
+        let (c, i) = (Some(charter.to_string()), Some(iccpr.to_string()));
+        assert_eq!(
+            linked(
+                "geo:UNIONAFRICAINE",
+                "aux articles 2 et 13(1) de la Charte et aux articles 3 et 25 du PIDCP."
+            ),
+            [
+                ("2".into(), c.clone()),
+                ("13".into(), c.clone()),
+                ("3".into(), i.clone()),
+                ("25".into(), i.clone())
+            ]
+        );
+        assert_eq!(
+            linked(
+                "geo:UNIONAFRICAINE",
+                "à l'article 13 de la Charte et à l'article 3 du PIDCP."
+            ),
+            [("13".into(), c.clone()), ("3".into(), i.clone())]
+        );
+        assert!(linked("geo:BJ", "aux articles 2 et 13(1) de la Charte.")
+            .iter()
+            .all(|(_, uid)| uid.as_deref() != Some(charter)));
     }
 
     #[test]
@@ -7170,6 +8007,105 @@ mod tests {
         assert_eq!(
             linked(&format!("l'article 1 du Traité OHADA ; {recovery}"))[2],
             ("14".to_string(), Some(traite.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_belgian_article_numbered_after_a_slash_takes_its_law() {
+        let law = "BE/1980121550";
+        let mut t = text(
+            law,
+            "Loi du 15 décembre 1980 sur l'accès au territoire, le séjour, l'établissement et l'éloignement des étrangers",
+            "Loi du 15 décembre 1980 sur l'accès au territoire, le séjour, l'établissement et l'éloignement des étrangers",
+            "LOI",
+            900,
+        );
+        t.jurisdiction = Some("BE".to_string());
+        let texts = vec![t];
+        let articles = ["48", "48-3", "48-4", "62"]
+            .iter()
+            .map(|n| (law.to_string(), n.to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles).with_aliases(vec![(
+            law.to_string(),
+            "title".to_string(),
+            "fr".to_string(),
+            "Loi sur les étrangers".to_string(),
+        )]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let named: Vec<(Option<String>, Option<String>)> = extract_citations(
+            "au sens de l'article 48/4 de la loi sur les étrangers. » - Concernant",
+            &vocab,
+            &snap,
+            Some(Forum::Foreign(crate::link::Place::new("BE").unwrap(), None)),
+        )
+        .iter()
+        .filter(|c| c.article.is_some())
+        .map(|c| (c.target.ref_text_uid.clone(), c.target.ref_num_key.clone()))
+        .collect();
+        assert_eq!(named, [(Some(law.to_string()), Some("48-4".to_string()))]);
+        let cite = "la violation des articles 48/3, 48/4 et 62 de la loi du 15 décembre 1980 sur \
+                    l'accès au territoire, le séjour, l'établissement et l'éloignement des étrangers";
+        let linked: Vec<(Option<String>, Option<String>)> = extract_citations(
+            cite,
+            &vocab,
+            &snap,
+            Some(Forum::Foreign(crate::link::Place::new("BE").unwrap(), None)),
+        )
+        .iter()
+        .filter(|c| c.article.is_some())
+        .map(|c| (c.target.ref_text_uid.clone(), c.target.ref_num_key.clone()))
+        .collect();
+        let at = |k: &str| (Some(law.to_string()), Some(k.to_string()));
+        assert_eq!(linked, [at("48-3"), at("48-4"), at("62")]);
+    }
+
+    #[test]
+    fn a_belgian_ruling_s_clauses_and_an_unknown_act_s_articles_take_no_text() {
+        let decree = "BE-CFR/1994029323";
+        let mut t = text(
+            decree,
+            "Décret du 6 juin 1994 fixant le statut des membres du personnel subsidié",
+            "Décret du 6 juin 1994",
+            "DECRET",
+            100,
+        );
+        t.jurisdiction = Some("BE".to_string());
+        let texts = vec![t];
+        let articles = ["1", "2", "17", "20"]
+            .iter()
+            .map(|n| (decree.to_string(), n.to_string()))
+            .collect();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let ruling = "l'article 20, § 3, du décret du 6 juin 1994 ; l'article 17, § 1er, des lois \
+                      sur le Conseil d'État, coordonnées le 12 janvier 1973, et l'article 2, 1°, \
+                      de la loi du 29 juillet 1991. PAR CES MOTIFS, LE CONSEIL D'ÉTAT DÉCIDE : \
+                      Article 1er. La requête est rejetée. Article 2. La partie adverse supporte \
+                      les dépens.";
+        let chars: Vec<char> = ruling.chars().collect();
+        let linked: Vec<(String, Option<String>)> = extract_citations(
+            ruling,
+            &vocab,
+            &snap,
+            Some(Forum::Foreign(crate::link::Place::new("BE").unwrap(), None)),
+        )
+        .iter()
+        .filter(|c| c.article.is_some())
+        .map(|c| {
+            (
+                chars[c.char_start..c.char_end].iter().collect(),
+                c.target.ref_text_uid.clone(),
+            )
+        })
+        .collect();
+        assert_eq!(
+            linked,
+            [
+                ("20".to_string(), Some(decree.to_string())),
+                ("17".to_string(), None),
+                ("2".to_string(), None),
+            ]
         );
     }
 }

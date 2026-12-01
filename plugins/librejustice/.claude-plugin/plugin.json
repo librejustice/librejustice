@@ -1,12 +1,12 @@
 {
   "name": "librejustice",
-  "description": "Free and open source, LibreJustice gives your agent ~5 million decisions from French, European, Swiss, Belgian, Luxembourg, Dutch and African courts, linked article by article to ~2.1 million legal articles and their ~1.8 million past versions. It also searches 24 official journals. The plugin carries six MCP tools over OAuth and two research skills.",
-  "version": "1.20.0",
+  "description": "Free and open source, LibreJustice gives your agent ~5.9 million court decisions, ~6.3 million legal articles in force, and 24 official journals, from European (France, Switzerland, Belgium, Luxembourg, the Netherlands, Monaco) and African (Senegal, Benin, Côte d'Ivoire, Morocco, Madagascar, Djibouti…) countries, Canada, the European Union and OHADA. Decisions are linked article by article to the texts they cite. The plugin carries eight MCP tools over OAuth and one research skill.",
+  "version": "2.0.0",
   "author": {
     "name": "LibreJustice"
   },
   "homepage": "https://librejustice.fr",
   "privacyPolicyUrl": "https://librejustice.fr/privacy",
-  "keywords": ["jurisprudence", "droit", "france", "justice", "loi", "mcp"],
+  "keywords": ["case-law", "legal-research", "legislation", "official-journals", "justice", "mcp"],
   "mcpServers": "./.mcp.json"
 }

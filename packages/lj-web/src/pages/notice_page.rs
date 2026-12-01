@@ -15,8 +15,6 @@ use crate::pages::juridictions_page::{set_cache_control, HubError, HubSkeleton};
 use crate::pages::law_code_page::{publication_block, publication_note};
 use crate::pages::law_page::data::{sendable, PageError};
 
-const BASE: &str = "https://librejustice.fr";
-
 #[component]
 pub fn NoticePage() -> impl IntoView {
     let params = use_params_map();
@@ -90,11 +88,8 @@ fn PublicationLoaded(notice: PublicationNotice) -> impl IntoView {
     };
     let journal = (ui.journal_name)(&journal).to_string();
     let canonical = match notice.norm.as_ref().and_then(|n| n.href.as_deref()) {
-        Some(norm) => format!("{BASE}{norm}"),
-        None => format!(
-            "{BASE}{}",
-            lj_vocab::notice_path(&notice.jurisdiction, &notice.uid)
-        ),
+        Some(norm) => crate::site::web_url(norm),
+        None => crate::site::web_url(&lj_vocab::notice_path(&notice.jurisdiction, &notice.uid)),
     };
     let individual = notice.individual;
     let p = notice.publication;

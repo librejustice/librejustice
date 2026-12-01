@@ -254,6 +254,7 @@ pub(crate) struct DecisionMeta {
     pub(crate) summary: Option<String>,
     pub(crate) summary_quote: Option<std::ops::Range<usize>>,
     pub(crate) summary_body: Option<std::ops::Range<usize>>,
+    pub(crate) summary_lang: Option<String>,
     pub(crate) chars: Option<i64>,
     /// Axes formation : position recomposée + type de formation, pour le siège du
     /// titre des hits.
@@ -459,7 +460,8 @@ pub(crate) async fn hydrate_decisions(
              CASE WHEN pt.summary_quote_start IS NOT NULL \
                THEN ARRAY[pt.summary_quote_start, pt.summary_quote_end] END, \
              CASE WHEN pt.summary_body_start IS NOT NULL \
-               THEN ARRAY[pt.summary_body_start, pt.summary_body_end] END \
+               THEN ARRAY[pt.summary_body_start, pt.summary_body_end] END, \
+             pt.summary_lang \
              FROM decisions d \
              LEFT JOIN LATERAL {text} pt ON true \
              LEFT JOIN LATERAL (SELECT max(char_end) AS chars FROM decision_chunks \
@@ -548,6 +550,7 @@ pub(crate) async fn hydrate_decisions(
                 summary,
                 summary_quote,
                 summary_body,
+                summary_lang: r.get(26),
                 chars: chars.map(|c| c as i64),
                 seat: r
                     .get::<_, Option<tokio_postgres::types::Json<lj_core::chamber::Seat>>>(13)
@@ -701,6 +704,21 @@ pub(crate) fn display_title(m: &DecisionMeta, refs: &Referential) -> String {
     )
 }
 
+/// The title a summary's header opens on: the court, the date and the number, the
+/// name going on a line of its own.
+pub(crate) fn header_title(m: &DecisionMeta, refs: &Referential) -> String {
+    lj_core::titles::decision_title(
+        &display_jurisdiction(m, refs),
+        None,
+        m.date_lecture.as_deref(),
+        None,
+        m.docket_numbers
+            .as_deref()
+            .and_then(lj_core::titles::docket_display)
+            .as_deref(),
+    )
+}
+
 /// The seat's parts (chamber · formation/office), shown on a second line under
 /// the title. `None` when no axis is left.
 pub(crate) fn display_seat(m: &DecisionMeta, refs: &Referential) -> Option<lj_dtos::SeatParts> {
@@ -800,6 +818,7 @@ fn make_hit(
         chars: m.chars,
         summary_quote: m.summary_quote.as_ref().and_then(clip),
         summary_body: m.summary_body.as_ref().and_then(clip),
+        summary_lang: summary.as_ref().and(m.summary_lang.clone()),
         summary: summary.as_deref().map(lj_summary::summary_teaser),
         official_url: m.official_url.clone(),
         cited_articles: cited_articles(&m.cited_terms, ranks),

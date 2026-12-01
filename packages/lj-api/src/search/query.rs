@@ -299,11 +299,10 @@ fn cross(left: &[Leg], right: &[Leg]) -> Vec<Leg> {
 /// et restent porteurs de sens.
 const TANTIVY_SYNTAX: &[char] = &['\'', '(', ')', '[', ']', '{', '}', ':', '^', '\\'];
 
-/// Token composé uniquement d'étoiles : un wildcard sans préfixe n'est pas une
-/// prefix-query — `+*` fait rejeter la query entière par `paradedb.parse`.
-/// Droppé comme un stopword.
-fn is_bare_star(tok: &str) -> bool {
-    !tok.is_empty() && tok.chars().all(|c| c == '*')
+/// A token of stars or of nothing once its sign is stripped: `+*` and a lone `-`
+/// make `paradedb.parse` reject the whole query. Dropped like a stopword.
+fn holds_no_term(tok: &str) -> bool {
+    tok.chars().all(|c| c == '*')
 }
 
 /// Re-sert un token nu porteur de syntaxe tantivy en phrase double-quotée :
@@ -325,7 +324,7 @@ fn enforce_and_precedence(query: &str) -> String {
         // `split_groups` left each grouping parenthesis a token of its own.
         let toks = TOKEN_RE
             .find_iter(query)
-            .filter(|m| !is_bare_star(m.as_str().trim_start_matches(['+', '-'])))
+            .filter(|m| !holds_no_term(m.as_str().trim_start_matches(['+', '-'])))
             .map(|m| {
                 let tok = m.as_str();
                 match tok.as_bytes().first() {
@@ -365,7 +364,8 @@ fn enforce_and_precedence(query: &str) -> String {
     let mut next_neg = false;
     for m in TOKEN_RE.find_iter(query) {
         let tok = m.as_str();
-        if tok == "AND" {
+        // Without ` OR ` in the query, an `OR` left stands at one end, dangling.
+        if tok == "AND" || tok == "OR" {
             continue;
         }
         if tok == "NOT" {
@@ -386,7 +386,7 @@ fn enforce_and_precedence(query: &str) -> String {
             }
             continue;
         }
-        if is_bare_star(tok.trim_start_matches(['+', '-'])) {
+        if holds_no_term(tok.trim_start_matches(['+', '-'])) {
             next_neg = false;
             continue;
         }
@@ -445,6 +445,15 @@ pub fn body_query_for_arm(query: &str, arm: BodyArm) -> String {
         return query.to_string();
     }
     let parts = phrase_combo_clauses(&toks, &[]);
+    let body = arm_clauses(&toks, parts, arm);
+    lj_textsearch::body_tok::grouped_amounts(query)
+        .into_iter()
+        .fold(body, |body, [spaced, dotted]| {
+            format!("{body} \"{spaced}\" {dotted}")
+        })
+}
+
+fn arm_clauses(toks: &[String], parts: Vec<String>, arm: BodyArm) -> String {
     match arm {
         // parts[0] = le sac OR (toujours en tête) ; les clauses phrase sont jetées.
         BodyArm::Bag => parts.into_iter().next().unwrap_or_default(),
@@ -613,7 +622,7 @@ pub(crate) fn lexical_parse(query: &str) -> String {
 pub(crate) fn query_lacks_searchable_terms(query: &str) -> bool {
     let has_prefix_wildcard = query
         .split_whitespace()
-        .any(|t| t.contains('*') && !is_bare_star(t.trim_start_matches(['+', '-'])));
+        .any(|t| t.contains('*') && !holds_no_term(t.trim_start_matches(['+', '-'])));
     !has_prefix_wildcard && tokenize_body(query).iter().all(|t| is_stopword(t))
 }
 
@@ -807,6 +816,19 @@ mod tests {
     #[test]
     fn bare_star_token_is_dropped() {
         assert_eq!(translate_boolean("2 * 3"), "+2 +3");
+        assert_eq!(
+            translate_boolean(r#""accident" - "travail""#),
+            r#"+"accident" +"travail""#
+        );
+        assert_eq!(
+            translate_boolean("bail + loyer OU fermage"),
+            "bail loyer OR fermage"
+        );
+        assert_eq!(
+            translate_boolean("fristlose Kündigung Art. 337 OR"),
+            "+fristlose +Kündigung +Art. +337"
+        );
+        assert_eq!(translate_boolean("OU congés payés"), "+congés +payés");
         assert_eq!(translate_boolean("faute ** dommage"), "+faute +dommage");
         assert_eq!(translate_boolean("congés OU *"), "congés");
         assert_eq!(translate_boolean("répar* ET faute"), "+répar* +faute");

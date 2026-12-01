@@ -44,6 +44,15 @@ pub fn summary(d: &str, lang: &str) -> String {
     read_summary("coalesce(r.summary, p.summary)", d, lang)
 }
 
+/// Subquery: the language [`summary`] is written in.
+pub fn summary_lang(d: &str, lang: &str) -> String {
+    read_summary(
+        "CASE WHEN r.summary IS NULL THEN p.lang ELSE r.lang END",
+        d,
+        lang,
+    )
+}
+
 /// Subquery: `[quote_start, quote_end, body_start, body_end]` of [`summary`], each NULL
 /// when not stored.
 pub fn summary_bounds(d: &str, lang: &str) -> String {

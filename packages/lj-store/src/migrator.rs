@@ -49,6 +49,11 @@ pub fn embedded_migrations() -> Vec<Migration> {
             name: "0476_release_2026_11_21.sql",
             sql: include_str!("../migrations/0476_release_2026_11_21.sql"),
         },
+        Migration {
+            version: 512,
+            name: "0512_release_2026_12_01.sql",
+            sql: include_str!("../migrations/0512_release_2026_12_01.sql"),
+        },
     ]
 }
 

@@ -1,5 +1,5 @@
 {
-  "instructions": "Search French, European, Swiss and Belgian case law: all French courts plus, among others, the CNDA, the Conseil constitutionnel, the CNIL, the Défenseur des droits, the CEDH and the CJUE; and read legal texts at any date: codes, laws, Journal officiel, collective agreements, EU law, treaties, foreign codes, Service-Public sheets; and search the official journals: Journal officiel, ministry bulletins, foreign journals, public procurement, BODACC, JOAFE. The engine understands meaning, not just keywords: phrase the query as a natural question or a list of descriptive terms; synonyms and reformulations are handled. Typical workflow: search_decisions for a shortlist, then get_decision to read candidates in full. Previews, facets and chronologies are machine-made and only orient: never judge relevance, quote, or state what a decision holds from them. Iterate by refining the query or filters. Open any `url` with the matching tool: /decision/ links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice. When mentioning a decision, hyperlink its `title` (or a conventional citation) to its `url`.",
+  "instructions": "Search European (France, Switzerland, Benelux, Monaco…), African (Senegal, Morocco, Tunisia, Mali…) and Canadian case law: all French courts plus, among others, the CNDA, the Conseil constitutionnel, the CNIL, the Défenseur des droits, the CEDH, the CJUE and OHADA's CCJA; and read legal texts at any date: codes, laws, Journal officiel, collective agreements, EU law, treaties, other countries' codes, Service-Public sheets; and search the official journals: Journal officiel, ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, company deeds; and find French companies, public bodies and associations by name or SIREN. The engine understands meaning, not just keywords: phrase the query as a natural question or a list of descriptive terms; synonyms and reformulations are handled. Typical workflow: search_decisions for a shortlist, then get_decision to read candidates in full. Previews, facets and chronologies are machine-made and only orient: never judge relevance, quote, or state what a decision holds from them. Iterate by refining the query or filters. Open any `url` with the matching tool: /decision/ links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice, /entity/ links with get_entity. When mentioning a decision, hyperlink its `title` (or a conventional citation) to its `url`.",
   "protocolVersions": [
     "2025-11-25",
     "2025-06-18",
@@ -514,12 +514,12 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Fetch the full text and metadata of a decision by its `url`. The text carries inline markdown links to cited articles (/norm/, open with get_norm) and cited decisions (/decision/, open with get_decision); a citation spanning several articles (« articles 3 à 6 », « et suivants ») links its first article and appends the others as labelled links right after the span. `case_chronology` lists the prior AND subsequent decisions of the same case, international courts included, each with its solution. `standing` reads that chain: NO_KNOWN_REVIEW means no known later step settles it, not that the decision is final. `commentaries` lists documents around the decision (conclusions, reports…). `official_url` is the decision at its official publisher, proof of its authenticity.",
+      "description": "Fetch the full text and metadata of a decision by its `url`. The text carries inline markdown links to cited articles (/norm/, open with get_norm) and cited decisions (/decision/, open with get_decision); a citation spanning several articles (« articles 3 à 6 », « et suivants ») links its first article and appends the others as labelled links right after the span. `case_chronology` lists the prior AND subsequent decisions of the same case, international courts included, each with its solution. `standing` reads that chain: NO_KNOWN_REVIEW means no known later step settles it, not that the decision is final. `commentaries` lists documents around the decision (conclusions, reports…). `cited_by` lists decisions citing this one, the most authoritative first. `official_url` is the decision at its official publisher, proof of its authenticity.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "url": {
-            "description": "A librejustice.fr decision URL, from a search_decisions hit or an inline citation link; search_decisions first if you have neither.",
+            "description": "A LibreJustice decision URL, from a search_decisions hit or an inline citation link; search_decisions first if you have neither.",
             "minLength": 1,
             "type": "string"
           }
@@ -595,6 +595,39 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "citation": {
+            "type": "string"
+          },
+          "cited_by": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "url"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cited_by_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "commentaries": {
             "items": {
@@ -854,6 +887,7 @@
         },
         "required": [
           "title",
+          "citation",
           "url",
           "jurisdiction_type",
           "standing",
@@ -899,7 +933,7 @@
             "type": "string"
           },
           "url": {
-            "description": "A librejustice.fr article URL `/norm/{jurisdiction}/{code}/{article}`: take it from a search_norms hit or an inline citation link, or compose it: {jurisdiction} is the enacting state as ISO 3166-1 alpha-2 lowercase (\"fr\", \"be\"), \"eu\" for the Union, its treaties included, \"intl\" for a treaty signed outside it (the ECHR, a bilateral accord), {code} is the code slug (\"code-civil\", as in facets.legal_instrument), {article} the lowercase article key (\"l761-1\" for L. 761-1, \"1240\" for 1240). `/norm/{jurisdiction}/{code}` alone addresses the text itself, which is how a text with no articles (circulaire, publication decree) is read.",
+            "description": "A LibreJustice article URL `/norm/{jurisdiction}/{code}/{article}`: take it from a search_norms hit or an inline citation link, or compose it: {jurisdiction} is the enacting state as ISO 3166-1 alpha-2 lowercase (\"fr\", \"be\"), \"eu\" for the Union, its treaties included, \"intl\" for a treaty signed outside it (the ECHR, a bilateral accord), {code} is the code slug (\"code-civil\", as in facets.legal_instrument), {article} the lowercase article key (\"l761-1\" for L. 761-1, \"1240\" for 1240). `/norm/{jurisdiction}/{code}` alone addresses the text itself, which is how a text with no articles (circulaire, publication decree) is read.",
             "type": "string"
           }
         },
@@ -1291,7 +1325,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Find legal articles from their subject, their wording, or an article number with no code named; returns a shortlist with highlighted snippets and the exact `total`. Query in French, descriptive terms (« délai de recours contentieux refus implicite »); put the code in the `code` filter (slug or exact name), keep the query for the subject. With no `query`, hits are whole texts, the most recently changed first. The response carries a `facets` block (`code`, `jurisdiction`, `scope`): per filter name, a map of filter value to article count, reuse those keys verbatim to refine. Chain a hit into get_norm with its `url`, plus `as_of` when the dispute is governed by an earlier version.",
+      "description": "Find legal articles from their subject, their wording, or an article number with no code named; returns a shortlist with highlighted snippets and the exact `total`. Query in the texts' language, descriptive terms (« délai de recours contentieux refus implicite »); put the code in the `code` filter (slug or exact name), keep the query for the subject. With no `query`, hits are whole texts, the most recently changed first. The response carries a `facets` block (`code`, `jurisdiction`, `scope`): per filter name, a map of filter value to article count, reuse those keys verbatim to refine. Chain a hit into get_norm with its `url`, plus `as_of` when the dispute is governed by an earlier version.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1329,7 +1363,7 @@
               }
             ],
             "default": null,
-            "description": "Filter by country/legal order, as an ISO 3166 alpha-2 country code: \"FR\" (France, the bulk of the corpus) or a foreign code (\"SN\", \"DZ\", \"MA\", \"VN\", \"PE\", …); plus \"EU\" for EU law and \"INTL\" for treaties/international law. A dotted path narrows to a type of text: \"FR.LOI\", \"FR.DECRET\", \"EU.DIRECTIVE\", \"INTL.TREATY\", as in facets.jurisdiction."
+            "description": "Filter by country/legal order, as an ISO 3166 alpha-2 country code: \"FR\" (France, the bulk of the corpus) or another (\"CH\", \"BE\", \"LU\", \"CA\", \"SN\", \"MA\", …); plus \"EU\" for EU law and \"INTL\" for treaties/international law. A dotted path narrows to a type of text: \"FR.LOI\", \"FR.DECRET\", \"EU.DIRECTIVE\", \"INTL.TREATY\", as in facets.jurisdiction."
           },
           "limit": {
             "default": 10,
@@ -1339,7 +1373,7 @@
             "type": "integer"
           },
           "query": {
-            "description": "French query over legal articles. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
+            "description": "Query over legal articles, in their language. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -1495,7 +1529,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Search the official journals: the Journal officiel (JORF), ministry bulletins and foreign journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and association notices (JOAFE). Open a hit's `url` with get_notice.",
+      "description": "Search the official journals: the Journal officiel (JORF), ministry bulletins and other countries' journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and deeds (RNE), association notices (JOAFE) and the acts of prefectures' recueils (RAA). Open a hit's `url` with get_notice.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1520,14 +1554,43 @@
             },
             "type": "array"
           },
-          "fund": {
-            "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; joafe: associations. All when absent.",
-            "items": [
-              "marche",
-              "bodacc",
-              "joafe",
-              "jo"
+          "date_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
+            "default": null,
+            "description": "Earliest publication date, inclusive (YYYY-MM-DD)."
+          },
+          "date_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Latest publication date, inclusive (YYYY-MM-DD)."
+          },
+          "fund": {
+            "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils. All when absent.",
+            "items": {
+              "enum": [
+                "marche",
+                "bodacc",
+                "joafe",
+                "jo",
+                "raa",
+                "rne"
+              ],
+              "type": "string"
+            },
             "type": "array"
           },
           "jurisdiction": {
@@ -1551,12 +1614,15 @@
           },
           "nature": {
             "description": "Kind of contract, procurement only: TRAVAUX (works), SERVICES, FOURNITURES (supplies), AUTRES.",
-            "items": [
-              "TRAVAUX",
-              "SERVICES",
-              "FOURNITURES",
-              "AUTRES"
-            ],
+            "items": {
+              "enum": [
+                "TRAVAUX",
+                "SERVICES",
+                "FOURNITURES",
+                "AUTRES"
+              ],
+              "type": "string"
+            },
             "type": "array"
           },
           "query": {
@@ -1570,7 +1636,7 @@
               }
             ],
             "default": null,
-            "description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices, an RNA an association's JOAFE notices. Without it, `jo` answers only when `fund` names it."
+            "description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo` and `raa` answer only when `fund` names them."
           },
           "zone": {
             "description": "Département code (\"75\", \"2A\", \"973\"); \"fr\" and \"eu\" for nationwide and Europe-wide tenders. Not `jo`.",
@@ -1733,12 +1799,12 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Read one notice as its journal printed it: an official journal's text with its visas, articles and signatures, a tender with its lots and deadline, a BODACC or JOAFE notice with the company or association it names.",
+      "description": "Read one notice as its journal printed it: an official journal's text with its visas, articles and signatures, a tender with its lots and deadline, a BODACC or JOAFE notice with the company or association it names, a company's deed.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "url": {
-            "description": "A librejustice.fr /notice/ URL.",
+            "description": "A LibreJustice /notice/ URL.",
             "minLength": 1,
             "type": "string"
           }
@@ -2060,6 +2126,28 @@
             ],
             "default": null
           },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "platform_url": {
             "anyOf": [
               {
@@ -2170,6 +2258,579 @@
         "type": "object"
       },
       "title": "Get Notice"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Find a French company, public body, association, law firm or lawyer; those named in decisions come first. Open a hit's `url` with get_entity.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "company",
+                  "public_body",
+                  "association",
+                  "law_firm",
+                  "lawyer"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "default": 10,
+            "description": "Maximum number of results (default 10).",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Its name from the start (« Société générale »), a former name whole, or its SIREN, SIRET, VAT number or RNA.",
+            "maxLength": 200,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "search_entities",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "hits": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "active": {
+                  "type": "boolean"
+                },
+                "decision_count": {
+                  "type": "integer"
+                },
+                "legal_form": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "name": {
+                  "type": "string"
+                },
+                "rna": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "siren": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "url",
+                "active",
+                "decision_count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "hits"
+        ],
+        "type": "object"
+      },
+      "title": "Search Entities"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Read an entity's page: registry identity, name history, officers and published accounts, litigation counts, the decisions naming it, newest first with its role, and its latest notices.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "A LibreJustice /entity/ URL.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "name": "get_entity",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "net_income": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "turnover": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "year": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "year"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "acronym": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "activity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "as_applicant": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "as_defendant": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "by_court": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "type": "integer"
+                },
+                "court": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "court",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "by_year": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "created": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "decision_count": {
+            "type": "integer"
+          },
+          "decisions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "role": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "applicant",
+                        "defendant",
+                        "counsel"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "ruling": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "url"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "establishments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "legal_form": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "name": {
+            "type": "string"
+          },
+          "name_history": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                },
+                "name": {
+                  "type": "string"
+                },
+                "to": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "notices": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "hits": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "deadline": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      },
+                      "published": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "published",
+                      "url"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "label",
+                "total",
+                "hits"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "officers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "official_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "open_establishments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "rna": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "siren": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "siret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "url": {
+            "type": "string"
+          },
+          "vat_numbers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "workforce": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "decision_count",
+          "decisions"
+        ],
+        "type": "object"
+      },
+      "title": "Get Entity"
     }
   ]
 }

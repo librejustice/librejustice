@@ -1,7 +1,6 @@
 //! Bloc « Source » : provenance/audit en pied de fiche, décision comme article.
 //! Les lignes viennent d'un builder pur propre à chaque tranche ; le rendu est
 //! partagé, et il épèle les URL : une page imprimée se vérifie sans le site.
-use crate::seo::CANONICAL_BASE;
 use leptos::prelude::*;
 
 /// How a value of the block reads, a URL being a link whatever its look.
@@ -60,7 +59,7 @@ fn ProvenanceField(
         .into_any()
     } else if value.starts_with("http") {
         let href = value.clone();
-        let external = !value.starts_with(CANONICAL_BASE);
+        let external = !value.starts_with(crate::site::web());
         view! {
             <a
                 href=href

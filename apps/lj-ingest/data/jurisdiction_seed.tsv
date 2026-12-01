@@ -1,6 +1,7 @@
 # code	jurisdiction_type	city	label	closed_on	successor_code
 adlc	ADLC	Paris	Autorité de la concurrence		
 amf	AMF	Paris	Autorité des marchés financiers		
+cada	CADA	Paris	Commission d'accès aux documents administratifs		
 ccas	CAA	Paris	Commission centrale d'aide sociale	2019-01-01	caa_paris
 cnds	DDD	Paris	Commission nationale de déontologie de la sécurité	2011-05-01	ddd
 conseil_concurrence	ADLC	Paris	Conseil de la concurrence	2009-03-02	adlc

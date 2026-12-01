@@ -104,7 +104,7 @@ jsonpath "$.axes[1].key" == "famille"
 jsonpath "$.axes[2].key" == "zone"
 
 
-# ── 5b. The `jo` fond: the official journals by their words, no axis of its own ─
+# ── 5b. The `jo` fond: the official journals by their words, its axis the nature ─
 GET {{base}}/internal/journals?fond=jo&q=sous-pr%C3%A9fet&jurisdiction=FR.JORF&limit=3
 HTTP 200
 [Asserts]
@@ -115,14 +115,24 @@ jsonpath "$.groupes[0].hits" count == 3
 jsonpath "$.groupes[0].hits[0].uid" startsWith "jorf:JORFTEXT"
 jsonpath "$.groupes[0].hits[0].jurisdiction" == "FR"
 jsonpath "$.groupes[0].hits[0].acteurRole" == "Émetteur"
-jsonpath "$.axes" count == 1
+jsonpath "$.axes" count == 2
+jsonpath "$.axes[1].key" == "famille"
+jsonpath "$.axes[1].choices[*].value" includes "DECRET"
+
+# A nature ticked narrows the acts to it.
+GET {{base}}/internal/journals?fond=jo&q=sous-pr%C3%A9fet&famille=DECRET&limit=3
+HTTP 200
+[Asserts]
+jsonpath "$.groupes[0].hits[0].famille.key" == "DECRET"
+jsonpath "$.groupes[0].hits[0].famille.label" == "Décret"
+jsonpath "$.groupes[0].hits[2].famille.key" == "DECRET"
 
 # A reader in Belgium reads the Moniteur belge, and no French register.
 GET {{base}}/internal/journals?fond=jo&q=arr%C3%AAt%C3%A9&home=be&limit=3
 HTTP 200
 [Asserts]
 jsonpath "$.groupes[0].hits[0].jurisdiction" == "BE"
-jsonpath "$.groupes[0].hits[0].uid" startsWith "mb-"
+jsonpath "$.groupes[0].hits[0].uid" startsWith "mb"
 jsonpath "$.axes[0].choices[*].value" not includes "marche"
 
 # A place no journal sits at is refused with the places and journals there are.

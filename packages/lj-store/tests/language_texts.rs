@@ -1,15 +1,37 @@
-//! A text's versions in another language, replaced per text and language.
+//! A text's versions and titles in another language, replaced per text and language.
 //! Against an empty Postgres with ParadeDB and VectorChord, `LIBREJUSTICE_TEST_DB_URL`.
 
 use chrono::NaiveDate;
-use lj_pg::db::build_pool;
+use lj_norm::text_aliases::TextAlias;
+use lj_pg::db::{build_pool, Connection};
 use lj_store::migrator::{apply_migrations, MigrationIntent};
 use lj_store::repository::{
     ArticleLanguageWrite, DecisionRepository, Fraicheur, LegalArticleRow, LegalTextRow,
 };
+use tokio::sync::OnceCell;
 
 fn url() -> String {
     std::env::var("LIBREJUSTICE_TEST_DB_URL").expect("LIBREJUSTICE_TEST_DB_URL")
+}
+
+static MIGRATED: OnceCell<()> = OnceCell::const_new();
+
+async fn base() -> (deadpool_postgres::Pool, Connection) {
+    MIGRATED
+        .get_or_init(|| async {
+            let pool = build_pool(&url(), 1).unwrap();
+            let conn = pool.get().await.unwrap();
+            conn.batch_execute("SET statement_timeout = 0")
+                .await
+                .unwrap();
+            apply_migrations(&conn, MigrationIntent::Apply)
+                .await
+                .unwrap();
+        })
+        .await;
+    let pool = build_pool(&url(), 1).unwrap();
+    let conn = pool.get().await.unwrap();
+    (pool, conn)
 }
 
 fn day() -> NaiveDate {
@@ -70,14 +92,7 @@ fn german(article_id: i64, texte: &str) -> ArticleLanguageWrite {
 #[tokio::test]
 #[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
 async fn a_text_in_another_language_is_replaced_per_text_and_language() {
-    let pool = build_pool(&url(), 1).unwrap();
-    let conn = pool.get().await.unwrap();
-    conn.batch_execute("SET statement_timeout = 0")
-        .await
-        .unwrap();
-    apply_migrations(&conn, MigrationIntent::Apply)
-        .await
-        .unwrap();
+    let (_pool, conn) = base().await;
     let repo = DecisionRepository::new(&conn);
     for uid in ["CHLANG1", "CHLANG2"] {
         repo.upsert_legal_text(&text(uid)).await.unwrap();
@@ -145,5 +160,201 @@ async fn a_text_in_another_language_is_replaced_per_text_and_language() {
             .await
             .is_err(),
         "the language of texte"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+async fn a_version_is_found_through_the_text_held_beside_it_in_that_language() {
+    let (_pool, conn) = base().await;
+    let repo = DecisionRepository::new(&conn);
+    repo.upsert_legal_text(&text("CHSEARCH")).await.unwrap();
+    conn.execute(
+        "UPDATE legal_text SET slug = 'loi-chsearch' WHERE text_uid = 'CHSEARCH'",
+        &[],
+    )
+    .await
+    .unwrap();
+    repo.upsert_legal_article(&article("CHSEARCH", "1"), Fraicheur::Autoritaire)
+        .await
+        .unwrap();
+    let id: i64 = conn
+        .query_one(
+            "SELECT id FROM legal_article WHERE text_uid = 'CHSEARCH'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    repo.replace_language_texts("CHSEARCH", "de", &[german(id, "Die Ehe wird geschieden.")])
+        .await
+        .unwrap();
+    repo.refresh_article_denorm(Some(&["CHSEARCH".to_string()]))
+        .await
+        .unwrap();
+
+    let search = |query: &'static str, home: &'static [&'static str]| {
+        let repo = &repo;
+        async move {
+            repo.search_articles(
+                query,
+                &[],
+                home,
+                &lj_store::repository::PlaceFilter::default(),
+                None,
+                &[],
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                None,
+                None,
+                10,
+                0,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| (h.num_key, h.language, h.texte))
+            .collect::<Vec<_>>()
+        }
+    };
+    let text = |s: &str| Some(s.to_string());
+    assert_eq!(
+        search("Ehe", &["CH"]).await,
+        [(
+            "1".to_string(),
+            text("de"),
+            text("Die Ehe wird geschieden.")
+        )]
+    );
+    assert_eq!(
+        search("français", &["CH"]).await,
+        [("1".to_string(), text("fr"), text("Article 1 en français."))]
+    );
+    assert!(
+        search("Ehe", &["FR"]).await.is_empty(),
+        "outside the corpora searched"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+async fn a_text_is_found_by_its_title_in_another_language() {
+    let (_pool, conn) = base().await;
+    let repo = DecisionRepository::new(&conn);
+    repo.upsert_legal_text(&text("CHTITLE")).await.unwrap();
+    conn.execute(
+        "UPDATE legal_text SET slug = 'loi-chtitle' WHERE text_uid = 'CHTITLE'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let numbered = LegalArticleRow {
+        texte: Some("Erster Artikel.".to_string()),
+        ..article("CHTITLE", "1")
+    };
+    repo.upsert_legal_article(&numbered, Fraicheur::Autoritaire)
+        .await
+        .unwrap();
+    repo.refresh_article_denorm(Some(&["CHTITLE".to_string()]))
+        .await
+        .unwrap();
+    repo.replace_text_aliases("CHTITLE", &[TextAlias::number("210")])
+        .await
+        .unwrap();
+    repo.put_language_titles("de", &[("CHTITLE", "Schweizerisches Zivilgesetzbuch")])
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.put_language_titles("de", &[("CHTITLE", "Zivilgesetzbuch")])
+            .await
+            .unwrap(),
+        1
+    );
+    let aliases: Vec<(String, String, String)> = conn
+        .query(
+            "SELECT kind, lang, value FROM legal_text_alias WHERE text_uid = 'CHTITLE' ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.get(0), r.get(1), r.get(2)))
+        .collect();
+    let alias = |k: &str, l: &str, v: &str| (k.to_string(), l.to_string(), v.to_string());
+    assert_eq!(
+        aliases,
+        [
+            alias("number", "", "210"),
+            alias("title", "de", "Zivilgesetzbuch")
+        ],
+        "the title in that language replaced, the other names kept"
+    );
+
+    let intro = LegalTextRow {
+        title: "Einführungsgesetz zum Zivilgesetzbuch".to_string(),
+        ..text("CHINTRO")
+    };
+    repo.upsert_legal_text(&intro).await.unwrap();
+    conn.execute(
+        "UPDATE legal_text SET slug = 'loi-chintro' WHERE text_uid = 'CHINTRO'",
+        &[],
+    )
+    .await
+    .unwrap();
+    let intro_article = LegalArticleRow {
+        texte: Some("Das Zivilgesetzbuch gilt.".to_string()),
+        ..article("CHINTRO", "1")
+    };
+    repo.upsert_legal_article(&intro_article, Fraicheur::Autoritaire)
+        .await
+        .unwrap();
+    repo.refresh_article_denorm(Some(&["CHINTRO".to_string()]))
+        .await
+        .unwrap();
+    repo.put_language_titles("de", &[("CHINTRO", "Zivilgesetzbuch Einführung")])
+        .await
+        .unwrap();
+
+    let search = |query: &'static str| {
+        let repo = &repo;
+        async move {
+            repo.search_articles(
+                query,
+                &[],
+                &["CH"],
+                &lj_store::repository::PlaceFilter::default(),
+                None,
+                &[],
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                None,
+                None,
+                10,
+                0,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| (h.text_uid, h.num_key))
+            .collect::<Vec<_>>()
+        }
+    };
+    let hits = search("Zivilgesetzbuch").await;
+    let container = |uid: &str| (uid.to_string(), String::new());
+    assert_eq!(
+        hits[0],
+        container("CHTITLE"),
+        "the text one of whose titles is the query, ahead of one its title and an article match: {hits:?}"
+    );
+    assert!(hits.contains(&container("CHINTRO")), "{hits:?}");
+    assert!(
+        search("Schweizerisches").await.is_empty(),
+        "a title replaced"
     );
 }

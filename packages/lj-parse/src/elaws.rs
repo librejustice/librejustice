@@ -212,10 +212,12 @@ fn is_schedule(heading: &str) -> bool {
 }
 
 /// The articles of one version's page, in page order, a schedule's sections under its heading.
+/// The body opens on `WordSection1`, or after the lead paragraph on a page printed without it.
 pub fn elaws_articles(html: &str) -> Result<Vec<ConsolidatedArticle>, String> {
     let start = BODY
         .find(html)
-        .ok_or("a page without its WordSection1 body")?
+        .or_else(|| LEAD.find(html))
+        .ok_or("a page without its body")?
         .end();
     let body = TABLE.replace_all(&html[start..], |c: &regex::Captures| rows(&c[0]));
     let mut headings: Vec<(usize, String)> = Vec::new();
@@ -370,9 +372,9 @@ fn sentence(title: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A page's title and citation in its language: a statute's short title, a regulation's title
-/// and number, `(Ontario)` added when the name does not say it.
-pub fn elaws_title(html: &str) -> Option<String> {
+/// A page's name and citation in its language: a statute's short title, a regulation's title
+/// and number, `(Ontario)` added to the name when it does not say it.
+pub fn elaws_title(html: &str) -> Option<(String, Option<String>)> {
     let text = |re: &Regex| {
         re.captures(html)
             .map(|c| plain(&c[1]))
@@ -393,10 +395,7 @@ pub fn elaws_title(html: &str) -> Option<String> {
         true => "",
         false => " (Ontario)",
     };
-    Some(match citation {
-        Some(c) => format!("{name}{place}, {c}"),
-        None => format!("{name}{place}"),
-    })
+    Some((format!("{name}{place}"), citation))
 }
 
 #[cfg(test)]
@@ -425,6 +424,27 @@ mod tests {
 <p class="ontarioFooter">Back to top</p>
 <p class="section"><strong>99</strong> After the footer.</p>
 </div></body></html>"##;
+
+    #[test]
+    fn a_page_printed_without_its_word_section_reads_from_its_lead_paragraph() {
+        let page = r##"<html><body><p class="ontario-lead-statement">Laws</p>
+<p class="leadText"> protection des contribuables (Loi de 1999 sur la), L.O. 1999, chap. 7, Annexe A
+</p>
+<!-- TRANSIT - INFOBEFORE -->
+<p class="shorttitle-f"><strong>Loi de 1999 sur la protection des contribuables</strong></p>
+<p class="chapter-f">L.O. 1999, CHAPITRE 7 <br>  Annexe A</p>
+<p class="headnote-f">Définitions</p>
+<p class="section-f"><strong>1.</strong> Les définitions qui suivent s'appliquent à la présente loi.</p>
+<p class="ontario-footer">Haut de page</p>
+</body></html>"##;
+        let articles = elaws_articles(page).unwrap();
+        assert_eq!(articles.len(), 1);
+        assert_eq!(articles[0].num, "1");
+        assert_eq!(
+            articles[0].texte,
+            "Définitions\nLes définitions qui suivent s'appliquent à la présente loi."
+        );
+    }
 
     #[test]
     fn a_page_reads_as_its_sections_under_their_headings_a_schedule_s_numbered_under_it() {
@@ -456,8 +476,11 @@ mod tests {
         );
         assert_eq!(articles[2].texte, "The Minister may act.");
         assert_eq!(
-            elaws_title(PAGE).as_deref(),
-            Some("Class Proceedings Act, 1992 (Ontario), S.O. 1992, c. 6")
+            elaws_title(PAGE),
+            Some((
+                "Class Proceedings Act, 1992 (Ontario)".to_string(),
+                Some("S.O. 1992, c. 6".to_string())
+            ))
         );
     }
 }

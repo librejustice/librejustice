@@ -2,7 +2,7 @@
 //! and issue, its numbered articles, and the act its title says it amends or repeals.
 
 use std::cmp::{Ordering, Reverse};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -73,12 +73,14 @@ static BREAK: LazyLock<Regex> =
 static CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</t[dh]>").unwrap());
 /// `Article 1er :`, `ARTICLE 2 :`, `Article 1-1-1 :`, `Article 448.1`, `Article 467- 2` or with any dash, `Art. 18.`, `Art, 7.` and `Article unique.` before a dash,
 /// and as a scan misreads them, `ARTlCLE2 :`, `Article 1 0 :`, `Arti c le 4 :`, `. Arlic le 19 :`,
-/// `Article 1O :`; and with a footnote call glued to a suffix, `Article 162 bis77`.
+/// `Article 1O :`, `Article ler.-`, `A rticle prem ier :`, after a stray comma or quote; and with a
+/// footnote call glued to a suffix, `Article 162 bis77`.
 static HEAD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[.·•]\s*){0,3}(?:A ?r ?t(?: ?i ?c ?l ?e)?|A ?R ?T ?[Il1] ?C ?L ?E|A[ .]?(?:[^\s\d:.][ .]?){1,3}i ?c ?l ?e)\s*[.,]?\s*(1\s?er|[Pp]remier|PREMIER|[Uu]nique|UNIQUE|[IVX]{1,4}|\d[\dO]*(?:\s\d)?(?:[\-\x{2010}-\x{2015}]\s?\d+|\.\d+)*(?:\s?-?\s?(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies))?)(?:\d{1,3})?\b[\s.,:;\-_\x{2010}-\x{2015}]*(.*)$").unwrap()
+    Regex::new(r"^(?:[.·•,'\x{2018}\x{2019}]\s*){0,3}(?:A ?r ?t(?: ?i ?c ?l ?e)?|A ?R ?T ?[Il1] ?C ?L ?E|A[ .]?(?:[^\s\d:.][ .]?){1,3}i ?c ?l ?e)\s*[.,]?\s*((?:LO|L|R|D)\s+[Pp]remier|(?:(?:LO|L|R|D)\s?\.\s?)?(?:[1lI]\s?[ec]r|[Pp] ?r ?e ?m ?i ?e ?r|P ?R ?E ?M ?I ?E ?R|[Uu]nique|UNIQUE|[IVX]{1,4}|\d[\dO]*(?:\s\d)?(?:[\-\x{2010}-\x{2015}]\s?\d+|\.\d+)*(?:\s?-?\s?(?:bis|ter|quater|quinquies|sexies|septies|octies|nonies|decies))?))(?:\d{1,3})?\b([\s.,:;\-_\x{2010}-\x{2015}]*)(.*)$").unwrap()
 });
 /// What follows a number in running text rather than in a heading, `Article 5 du décret …`, and
-/// after the head of an article an amendment quotes, `Article 14 nouveau :`.
+/// after the head of an article an amendment quotes, `Article 14 nouveau :`; a stop, colon or dash
+/// after the number makes it a heading, `Article premier.- sont abrogées`.
 static RUNNING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:du|de|des|d'|d\x{2019}|et|à|au|aux|alinéa|al\.|ainsi|précité|susvisé|ci-dessus|ci-après|est|sont|nouveau|nouveaux|nouvelle|ancien)\b").unwrap()
 });
@@ -102,6 +104,9 @@ static TARGET: LazyLock<Regex> = LazyLock::new(|| {
 /// The legislature after a law's number, `9ème L`, however it is spaced.
 static LEGISLATURE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\d+)\s*(?:EME|E)?\s*L\b").unwrap());
+/// `n°`, `nº`, `No`, `n‘` and `n’°` before a number, once keyed.
+static NUMBER_SIGN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:N|NE|NO)(?:-E)?-(\d)").unwrap());
 static INDIVIDUAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:\b(?:nomination|nommant|nomm[ée]|remaniement|composition du gouvernement|naturalisation|nationalit[ée]|r[ée]int[ée]gration|int[ée]gration|titularisation|promotion|avancement|reclassement|d[ée]tachement|disponibilit[ée]|retraite|r[ée]vocation|radiation|licenciement|d[ée]mission|mutation|affectation|int[ée]rim|fin de fonctions|cessation de fonctions|d[ée]l[ée]gation de signature|d[ée]coration|m[ée]daille|ordre national|distinction|concession|agr[ée]ment|accordant|octroi|bourse|stage|concours|examen|recrutement|candidats?|admission|admis|liste d.aptitude|gr[âa]ce|remise de peine|commutation|expulsion|[ée]l[èe]ves|jury|honorariat|cong[ée]|Mme|Mlle|Monsieur|Madame|Sieur|Dame)\b|\bM\.\s)").unwrap()
 });
@@ -334,11 +339,12 @@ pub fn ejo_general(title: &str) -> bool {
 }
 
 /// A reference as a key: folded, the legislature after a law's number written `9L`, the leading
-/// zeros of a number dropped. `106/AN/24/9ème L` and `106/AN/24/9èmeL` are `106-AN-24-9L`.
+/// zeros of a number dropped, and the `n°` the site sometimes types before it.
+/// `106/AN/24/9ème L` and `106/AN/24/9èmeL` are `106-AN-24-9L`, `n° 195` is `195`.
 pub fn ejo_reference_key(reference: &str) -> String {
     let upper = lj_fold::fold(&reference.replace(['°', 'º'], "e")).to_uppercase();
     let upper = LEGISLATURE.replace_all(&upper, "${1}L");
-    upper
+    let key = upper
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
         .map(|t| match t.trim_start_matches('0') {
@@ -347,7 +353,8 @@ pub fn ejo_reference_key(reference: &str) -> String {
             _ => t,
         })
         .collect::<Vec<_>>()
-        .join("-")
+        .join("-");
+    NUMBER_SIGN.replace(&key, "${1}").into_owned()
 }
 
 /// A national number as a key: folded, its separators written as dashes, its zeros kept, since two
@@ -458,8 +465,26 @@ pub fn journal_text_body(text: &str) -> String {
 }
 
 /// The rank of a number in its text's sequence: `1er`, `premier`, `unique` and `I` are 1, `12bis` 12.
+/// The part of a code's number before its figures, `L.`, `LO.`, `R.`, `D.`.
+static PART: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(LO|L|R|D)(?:\s?\.\s?|\s+)").unwrap());
+
+/// A number's part of its code, `L.` of `L.233`, and its figures. A text numbered by parts is a
+/// code whose every head carries one, [`PARTED`] of them at least; in a text whose heads also count
+/// plainly, a head with a part quotes the code article it inserts or rewrites, and opens none.
+fn part(num: &str) -> (String, &str) {
+    match PART.captures(num) {
+        Some(c) => (format!("{}.", &c[1]), &num[c[0].len()..]),
+        None => (String::new(), num),
+    }
+}
+
+/// The heads with a part a text numbered by parts carries at least: fewer is a code article a text
+/// names once, among articles of its own that print no « Article », `D4.1.1-1`.
+const PARTED: usize = 3;
+
 fn rank(num: &str) -> Option<u32> {
-    let lower = num.to_lowercase();
+    let lower = part(num).1.to_lowercase();
     if lower.starts_with("premier") || lower.starts_with("unique") {
         return Some(1);
     }
@@ -538,14 +563,17 @@ fn heads(lines: &[String]) -> Vec<Head> {
         let Some(c) = HEAD.captures(text) else {
             continue;
         };
-        let rest = c.get(2).map_or("", |m| m.as_str());
-        if RUNNING.is_match(rest) {
+        let marked = c[2]
+            .contains(|c: char| matches!(c, '.' | ':' | ';' | '-' | '_' | '\u{2010}'..='\u{2015}'));
+        let rest = c.get(3).map_or("", |m| m.as_str());
+        if !marked && RUNNING.is_match(rest) {
             continue;
         }
         let number = c.get(1).expect("a head's number");
-        let (figures, suffix) = match SUFFIX.find(number.as_str()) {
-            Some(m) => (&number.as_str()[..m.start()], Some(m.as_str())),
-            None => (number.as_str(), None),
+        let (code_part, read) = part(number.as_str());
+        let (figures, suffix) = match SUFFIX.find(read) {
+            Some(m) => (&read[..m.start()], Some(m.as_str())),
+            None => (read, None),
         };
         let figures = figures
             .split_whitespace()
@@ -555,9 +583,17 @@ fn heads(lines: &[String]) -> Vec<Head> {
                 |c: char| c == '.' || ('\u{2010}'..='\u{2015}').contains(&c),
                 "-",
             );
+        let figures = match figures.as_bytes() {
+            [b'1' | b'l' | b'I', b'e' | b'c', b'r'] => "1er".to_string(),
+            _ => figures,
+        };
         let num = match suffix {
             Some(suffix) => format!("{figures} {}", suffix.trim_start_matches([' ', '-'])),
             None => figures,
+        };
+        let num = match (code_part.is_empty(), rank(&num)) {
+            (false, Some(1)) if !digits(&num) => format!("{code_part}1"),
+            _ => format!("{code_part}{num}"),
         };
         let mut push = |num: &str, rest: &str, trimmed: bool| {
             if let Some(rank) = rank(num) {
@@ -590,6 +626,14 @@ fn heads(lines: &[String]) -> Vec<Head> {
             ),
             None => (1..num.len()).for_each(|k| push(&num[..k], rest, true)),
         }
+    }
+    let parted: HashSet<usize> = heads
+        .iter()
+        .filter(|h| !part(&h.num).0.is_empty())
+        .map(|h| h.line)
+        .collect();
+    if parted.len() < PARTED || heads.iter().any(|h| part(&h.num).0.is_empty()) {
+        heads.retain(|h| part(&h.num).0.is_empty());
     }
     heads
 }
@@ -683,8 +727,107 @@ fn sequence(heads: &[Head]) -> Vec<usize> {
 /// out of its text's sequence is the text of the article before it: an article it quotes or
 /// amends, or a head a scan misread.
 fn articles(lines: Vec<String>) -> Vec<ConsolidatedArticle> {
-    let heads = heads(&lines);
+    let mut heads = heads(&lines);
+    if let Some(first) = first_article(&lines, &heads) {
+        let at = heads.partition_point(|h| h.line < first.line);
+        heads.insert(at, first);
+    }
     articles_at(&lines, &heads, heading_level)
+}
+
+/// The formula a text's articles follow, `DECRETE :`, `la loi dont la teneur suit :`.
+static ENACTING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)d[ée]lib[ée]r[ée]\s+et\s+adopt|teneur\s+suit|promulgue\s+la\s+loi|^\W*(?:D\s?[ÉE]\s?C\s?R\s?[ÈE]\s?T\s?E|A\s?R\s?R\s?[ÊE]\s?T\s?E(?:\s?N\s?T)?|O\s?R\s?D\s?O\s?N\s?N\s?E|D\s?[ÉE]\s?C\s?I\s?D\s?E)\s*(?::|$)").unwrap()
+});
+
+/// What a formula line carries past its colon, the first article glued to it: `ARRETE : Article premier ;`.
+static PAST_FORMULA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\W*\p{Lu}[\p{Lu}\s]{4,12}\s*:\s*(.*\p{Ll}.*)$").unwrap());
+
+/// A first article's head read past what the scan glued before it, `ARRETE : Article premier ;`.
+static FIRST_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\bArticle\s+(?:premi[eé]r?t?|1\s?er|1)\b\s*[.,:;\-\x{2013}\x{2014}'\x{2019}]*\s*",
+    )
+    .unwrap()
+});
+
+/// A word that ends a head a scan garbled, on a stop, a colon or a dash: `Ier.-`, `1u':`, `:`.
+static GARBLED_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.:\-\x{2013}\x{2014}][.,:;\-\x{2013}\x{2014}_]*$").unwrap());
+
+/// Where the text of a first article opens past a head a scan garbled, `ARTtCLil Ier.- .,`,
+/// `ftïrïeis Ram ier :`, `1er,-`: four words at most, the last ending on a stop, colon or dash,
+/// the first opening on an A or a 1, or one of them reading « ier ».
+fn garbled_head(line: &str) -> Option<usize> {
+    let words: Vec<(usize, &str)> = line
+        .split_whitespace()
+        .take(4)
+        .map(|w| (w.as_ptr() as usize - line.as_ptr() as usize + w.len(), w))
+        .collect();
+    let (last, _) = words
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, (_, w))| GARBLED_END.is_match(w))?;
+    let first = words[0].1;
+    let lead = first.starts_with(['A', 'a', '1', 'l', 'I'])
+        || words[..=last]
+            .iter()
+            .any(|(_, w)| w.to_lowercase().contains("ier"));
+    lead.then(|| {
+        words[last].0 + line[words[last].0..].len() - line[words[last].0..].trim_start().len()
+    })
+}
+
+/// The article 1 of a text whose numbering opens on article 2 because a scan garbled its head:
+/// the first line of text after the formula the articles follow, past what is left of its head.
+fn first_article(lines: &[String], heads: &[Head]) -> Option<Head> {
+    let opening = &heads[*sequence(heads).first()?];
+    if opening.rank != 2 {
+        return None;
+    }
+    let formula = (0..opening.line)
+        .rev()
+        .find(|&i| ENACTING.is_match(&lines[i]))?;
+    let (line, text) = match PAST_FORMULA.captures(&lines[formula]) {
+        Some(c) => (formula, c.get(1).expect("the rest").as_str()),
+        None => {
+            let line = (formula + 1..opening.line).find(|&i| {
+                let l = &lines[i];
+                heading_level(l).is_none()
+                    && l.chars().any(char::is_lowercase)
+                    && l.chars().filter(|c| c.is_alphabetic()).count() >= 3
+            })?;
+            (line, lines[line].as_str())
+        }
+    };
+    let mut joined = text.to_string();
+    let mut starts = vec![(0, line)];
+    for (i, next) in lines
+        .iter()
+        .enumerate()
+        .take(opening.line.min(line + 3))
+        .skip(line + 1)
+    {
+        joined.push(' ');
+        starts.push((joined.len(), i));
+        joined.push_str(next);
+    }
+    let Some(m) = FIRST_HEAD.find(&joined).filter(|m| m.start() < 60) else {
+        let rest = garbled_head(text).map_or(text, |at| &text[at..]);
+        return Head::new(line, "1er".to_string(), rest.to_string(), false);
+    };
+    let (start, at) = *starts
+        .iter()
+        .rev()
+        .find(|(start, _)| *start <= m.end())
+        .expect("the first line starts at 0");
+    let rest = match at == line {
+        true => &joined[m.end()..starts.get(1).map_or(joined.len(), |s| s.0 - 1)],
+        false => &lines[at][(m.end() - start).min(lines[at].len())..],
+    };
+    Head::new(at, "1er".to_string(), rest.to_string(), false)
 }
 
 /// A French heading's level: partie, livre, titre, chapitre, section, then the rest.
@@ -750,6 +893,69 @@ pub(crate) fn articles_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_article_whose_head_a_scan_garbled_is_the_first_line_after_the_formula() {
+        let read = |text: &str| -> Vec<(String, String)> {
+            journal_text_articles(text)
+                .into_iter()
+                .map(|a| (a.num, a.texte))
+                .collect()
+        };
+        let decree = "Vu la Constitution ;\nD E C R E T E :\nftïrïeis Ram ier : Son: et demeurent abrogées certaines dispositions.\n- Monsieur RANDRIA\nArticle 2 : Le Ministre est chargé de l'exécution.";
+        assert_eq!(
+            read(decree),
+            [
+                (
+                    "1er".to_string(),
+                    "Son: et demeurent abrogées certaines dispositions.\n- Monsieur RANDRIA"
+                        .to_string()
+                ),
+                (
+                    "2".to_string(),
+                    "Le Ministre est chargé de l'exécution.".to_string()
+                ),
+            ]
+        );
+        let law = "teneur suit :\nL'Assemblée Nationale a délibéré et adopté;\nLe Président de la République promulgue la loi dont la\nTITRE PREMIER\nDISPOSITIONS GENERALES\nARTtCLil Ier.- ., Les articles 21 et 49 sont modifiés.\nArticle 2 .- La présente loi sera exécutée.";
+        assert_eq!(
+            read(law)[0],
+            (
+                "1er".to_string(),
+                "Les articles 21 et 49 sont modifiés.".to_string()
+            )
+        );
+        let glued = "Vu la loi ;\nSur proposition du Ministre,\nEn Conseil des Ministres,\nARRETE : Article premier ; Est autorisée la création.\nArticle 2 : Le Ministre est chargé.";
+        assert_eq!(
+            read(glued)[0],
+            ("1er".to_string(), "Est autorisée la création.".to_string())
+        );
+        let split = "Vu les pièces du dossier,\nARRETE :\nArticle\npremier :\nEst\nautorisée la création.\nArticle 2 : Le Ministre est chargé.";
+        assert_eq!(
+            read(split)[0],
+            ("1er".to_string(), "Est\nautorisée la création.".to_string())
+        );
+        let unheaded = "Vu la loi ;\nDECRETE :\nArticle 2 : Le Ministre est chargé.";
+        assert_eq!(read(unheaded).len(), 1);
+    }
+
+    #[test]
+    fn a_code_numbered_by_its_parts_gives_its_articles() {
+        let text = "Loi n° 2021-35 portant Code électoral\nArticle L premier. - Le droit de vote.\nArticle L.2. - Sont électeurs.\nArticle LO.3. - Le Conseil constitutionnel.\nArt. L.4 - Nul ne peut.\nArticle L. 5 : Les listes.";
+        let read: Vec<String> = journal_text_articles(text)
+            .into_iter()
+            .map(|a| a.num)
+            .collect();
+        assert_eq!(read, ["L.1", "L.2", "LO.3", "L.4", "L.5"]);
+        let decree = "Article premier. - Il est inséré un article ainsi rédigé :\nArticle D. 424-3. - Le préfet.\nArticle 2. - Le ministre est chargé de l'exécution.";
+        let read: Vec<String> = journal_text_articles(decree)
+            .into_iter()
+            .map(|a| a.num)
+            .collect();
+        assert_eq!(read, ["premier", "2"]);
+        let decree = "DECRET N° 2008-190\nD4.1.1-1 Définitions\n1. Au sens du présent décret.\nArticle D.4.8.5-1 Procédure de recours\n1. Toute partie.";
+        assert_eq!(journal_text_articles(decree).len(), 0);
+    }
 
     #[test]
     fn the_council_s_rulings_are_its_decisions_proclamations_and_resolutions_since_1992() {
@@ -862,6 +1068,41 @@ mod tests {
     }
 
     #[test]
+    fn a_first_article_a_scan_misreads_or_spaces_opens_its_text() {
+        let texts = [
+            (
+                "Article ler.- Est autorisée la ratification.\nArticle 2.- Exécutée.",
+                "1er",
+            ),
+            (",Arlicle ler: Création.\nArticle 2 : Siège.", "1er"),
+            ("Article 1cr : Est autorisée.\nArticle 2 : Exécutée.", "1er"),
+            (
+                "A rticle prem ier. - Est nommé.\nArticle 2 : Chargé.",
+                "premier",
+            ),
+            (
+                "' Article premier : Sont abrogées.\nArticle 2: Est nommé.",
+                "premier",
+            ),
+            (
+                "Article premier.- sont et demeurent abrogées.\nArticle 2.- Toutes.",
+                "premier",
+            ),
+            (
+                "Article Premier,: est nommé Directeur.\nArticle 2 : Chargé.",
+                "Premier",
+            ),
+        ];
+        for (text, first) in texts {
+            let nums: Vec<String> = journal_text_articles(text)
+                .into_iter()
+                .map(|a| a.num)
+                .collect();
+            assert_eq!(nums, [first, "2"], "{text}");
+        }
+    }
+
+    #[test]
     fn a_heading_numbered_in_words_opens_its_level_and_running_text_none() {
         let text =
             "LIVRE DEUXIÉME : DES CONTRATS\nTITRE PREMIER : DE LA VENTE\nArticle 478 : La vente.\n\
@@ -903,6 +1144,12 @@ mod tests {
         assert_eq!(ejo_reference_key("516/6eL"), "516-6L");
         assert_eq!(ejo_reference_key("452/6° L"), "452-6L");
         assert_eq!(ejo_reference_key("401/6 L"), "401-6L");
+        assert_eq!(ejo_reference_key("n° 195"), "195");
+        assert_eq!(ejo_reference_key("No 276-08-1913"), "276-8-1913");
+        assert_eq!(ejo_reference_key("n‘ 1069"), "1069");
+        assert_eq!(ejo_reference_key("n’° 1048"), "1048");
+        assert_eq!(ejo_reference_key("n° 79-039/PR/DEF"), "79-39-PR-DEF");
+        assert_eq!(ejo_reference_key("NE/PR"), "NE-PR");
         assert_eq!(
             ejo_title_reference("modifiant le décret n° 2002- 0136/PR/MEF portant").as_deref(),
             Some("2002-0136/PR/MEF")

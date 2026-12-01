@@ -16,6 +16,10 @@
 //! `snapshots` list says which are already read, and only the new one is
 //! fetched. Lost (fresh machine), the history rebuilds from CELLAR.
 //!
+//! The preamble is read once from the act as adopted, a consolidation carrying
+//! none: its units lead the dataset, open from the act's first day, outside the
+//! series. `fill-eu-law-preambles` reads it for the acts loaded before it.
+//!
 //! No watermark: comparing available against ingested is self-repairing. The
 //! skip has two stages, dataset at target and DB carrying its last version (a
 //! run interrupted between write and load).
@@ -25,7 +29,7 @@
 //! failures are counted per act; past 5 % the pass exits in error after loading
 //! what succeeded.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,7 +38,7 @@ use chrono::{Datelike, NaiveDate};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 
-use lj_parse::formex::{parse_formex_articles, FormexArticle};
+use lj_parse::formex::{parse_formex_articles, parse_formex_preamble, FormexArticle};
 use lj_sources::cjue::CjueClient;
 use lj_store::repository::DecisionRepository;
 
@@ -65,6 +69,9 @@ struct SeedDoc {
     /// seeded from the DB, or dataset predating the series) rebuilds the history.
     #[serde(default)]
     snapshots: Vec<SnapshotRef>,
+    /// CELEX the preamble was read from, absent while it never was.
+    #[serde(default)]
+    preamble_celex: Option<String>,
     #[serde(default)]
     articles: Vec<SeedArticle>,
 }
@@ -74,6 +81,9 @@ struct SeedArticle {
     num: String,
     #[serde(default)]
     title_path: Option<String>,
+    /// A unit of the preamble rather than of the consolidated series.
+    #[serde(default)]
+    preamble: bool,
     #[serde(default)]
     versions: Vec<SeedVersion>,
 }
@@ -131,6 +141,25 @@ fn celex_base_from_url(url: &str) -> Option<String> {
         }
     }
     Some(celex.to_string())
+}
+
+/// The years whose Formex listing settles `acts`: each one's document year and CELEX year, every
+/// year since the first when one has neither.
+fn formex_years(acts: &[SeedAct], this_year: i32) -> BTreeSet<i32> {
+    let mut years = BTreeSet::new();
+    for act in acts {
+        let dated: Option<i32> = act
+            .doc
+            .date_texte
+            .as_deref()
+            .and_then(|d| d.get(..4)?.parse().ok());
+        let numbered: Option<i32> = act.celex_base.get(1..5).and_then(|y| y.parse().ok());
+        if dated.is_none() && numbered.is_none() {
+            return (super::eu_catalog::PREMIERE_ANNEE..=this_year).collect();
+        }
+        years.extend(dated.into_iter().chain(numbered));
+    }
+    years
 }
 
 /// `20070101` to `2007-01-01`.
@@ -199,12 +228,12 @@ impl History {
     /// `None` when the file predates it, or lost the CELEX a version came from:
     /// the history is then refetched whole rather than extended on a guess.
     fn from_seed(doc: &SeedDoc) -> Option<Self> {
-        if doc.snapshots.is_empty() || doc.articles.is_empty() {
+        if doc.snapshots.is_empty() || doc.articles.iter().all(|a| a.preamble) {
             return None;
         }
         let mut articles = HashMap::with_capacity(doc.articles.len());
         let mut order = Vec::with_capacity(doc.articles.len());
-        for a in &doc.articles {
+        for a in doc.articles.iter().filter(|a| !a.preamble) {
             let mut versions = Vec::with_capacity(a.versions.len());
             for v in &a.versions {
                 let celex = celex_from_url(v.source_url.as_deref()?)?;
@@ -349,6 +378,87 @@ impl History {
     }
 }
 
+/// The visas and recitals of an act, read once from the act as adopted: a
+/// consolidation carries none, and no amendment rewrites them.
+struct Preamble {
+    celex: String,
+    units: Vec<FormexArticle>,
+}
+
+impl Preamble {
+    /// The preamble the dataset holds, `None` when it was never read.
+    fn from_seed(doc: &SeedDoc) -> Option<Self> {
+        let units = doc
+            .articles
+            .iter()
+            .filter(|a| a.preamble)
+            .filter_map(|a| {
+                Some(FormexArticle {
+                    num: a.num.clone(),
+                    subtitle: None,
+                    title_path: a.title_path.clone(),
+                    texte: a.versions.first()?.texte.clone(),
+                })
+            })
+            .collect();
+        Some(Preamble {
+            celex: doc.preamble_celex.clone()?,
+            units,
+        })
+    }
+
+    fn read(documents: &[String], celex: &str, text_uid: &str) -> Self {
+        let mut units = documents
+            .first()
+            .map(|xml| parse_formex_preamble(xml))
+            .unwrap_or_default();
+        first_per_key(&mut units, celex, text_uid);
+        Preamble {
+            celex: celex.to_string(),
+            units,
+        }
+    }
+
+    /// Dataset entries, one open version each from the act's first day.
+    fn into_json(self, first_day: Option<&str>) -> Vec<serde_json::Value> {
+        let source_url = format!("{CELEX_BASE_URL}/{}", self.celex);
+        self.units
+            .into_iter()
+            .map(|u| {
+                serde_json::json!({
+                    "num": u.num,
+                    "title_path": u.title_path,
+                    "preamble": true,
+                    "versions": [{
+                        "date_debut": first_day,
+                        "date_fin": null,
+                        "status": "VIGUEUR",
+                        "texte": u.texte,
+                        "source_url": source_url,
+                    }],
+                })
+            })
+            .collect()
+    }
+}
+
+/// Keeps the first unit of each identity key, the loader's primary key, and
+/// names the others.
+fn first_per_key(units: &mut Vec<FormexArticle>, celex: &str, text_uid: &str) {
+    let mut seen = HashSet::new();
+    let mut collisions: Vec<String> = Vec::new();
+    units.retain(|a| {
+        let kept = seen.insert(lj_norm::article_key::identity_key(&a.num));
+        if !kept {
+            collisions.push(a.num.clone());
+        }
+        kept
+    });
+    if !collisions.is_empty() {
+        tracing::warn!(celex = %celex, text_uid = %text_uid, numeros = ?collisions, "duplicate article key, content dropped");
+    }
+}
+
 /// CELEX carried by a dataset URL (`…/resource/celex/{celex}`).
 fn celex_from_url(url: &str) -> Option<String> {
     url.rsplit("/celex/")
@@ -373,18 +483,7 @@ fn snapshot_articles(documents: &[String], celex: &str, text_uid: &str) -> Vec<F
                 .flat_map(|xml| parse_formex_articles(xml)),
         );
     }
-    let mut seen = HashSet::new();
-    let mut collisions: Vec<String> = Vec::new();
-    articles.retain(|a| {
-        let kept = seen.insert(lj_norm::article_key::identity_key(&a.num));
-        if !kept {
-            collisions.push(a.num.clone());
-        }
-        kept
-    });
-    if !collisions.is_empty() {
-        tracing::warn!(celex = %celex, text_uid = %text_uid, numeros = ?collisions, "duplicate article key, content dropped");
-    }
+    first_per_key(&mut articles, celex, text_uid);
     articles
 }
 
@@ -420,6 +519,7 @@ async fn refresh_act(
         &applicable,
     );
 
+    let held = Preamble::from_seed(&seed.doc);
     // An intermediate consolidation published after the fact breaks the prefix:
     // the series is then rebuilt whole rather than grafted onto the wrong past.
     let repris = match History::from_seed(&seed.doc) {
@@ -429,8 +529,8 @@ async fn refresh_act(
     let (mut history, lus) = match repris {
         Some(h) => {
             if seed.doc.snapshots.len() == targets.len() {
-                let charge =
-                    db.celex == h.last_celex() && db.versions == Some(h.total_versions() as i64);
+                let rows = h.total_versions() + held.as_ref().map_or(0, |p| p.units.len());
+                let charge = db.celex == h.last_celex() && db.versions == Some(rows as i64);
                 let outcome = if charge {
                     Outcome::Unchanged
                 } else {
@@ -444,11 +544,19 @@ async fn refresh_act(
         None => (History::default(), 0),
     };
 
+    let mut preamble = held.filter(|_| !force);
     for target in &targets[lus..] {
         let documents = client
             .formex_act_fr(&target.celex)
             .await
             .map_err(|e| anyhow!("formex {}: {e}", target.celex))?;
+        if preamble.is_none() && target.celex == seed.celex_base {
+            preamble = Some(Preamble::read(
+                &documents,
+                &target.celex,
+                &seed.doc.text_uid,
+            ));
+        }
         let articles = snapshot_articles(&documents, &target.celex, &seed.doc.text_uid);
         if articles.is_empty() {
             tracing::warn!(celex = %target.celex, text_uid = %seed.doc.text_uid, "Formex without an article, snapshot skipped");
@@ -462,12 +570,24 @@ async fn refresh_act(
         // bootstrap, act older than Formex).
         return Ok(Outcome::NoFormex);
     }
+    let preamble = match preamble {
+        Some(p) => p,
+        None => {
+            let documents = client
+                .formex_act_fr(&seed.celex_base)
+                .await
+                .map_err(|e| anyhow!("formex {}: {e}", seed.celex_base))?;
+            Preamble::read(&documents, &seed.celex_base, &seed.doc.text_uid)
+        }
+    };
 
     let today_iso = iso_date(today_compact);
     let derniere = targets
         .last()
         .ok_or_else(|| anyhow!("acte sans instantané: {}", seed.celex_base))?;
-    let articles = history.into_json();
+    let preamble_celex = preamble.celex.clone();
+    let mut articles = preamble.into_json(targets.first().and_then(|t| t.date.as_deref()));
+    articles.extend(history.into_json());
     let versions_ecrites: usize = articles
         .iter()
         .filter_map(|a| a["versions"].as_array().map(Vec::len))
@@ -484,6 +604,7 @@ async fn refresh_act(
         "source_asof": today_iso,
         "date_texte": seed.doc.date_texte,
         "snapshots": targets,
+        "preamble_celex": preamble_celex,
         "articles": articles,
     });
     std::fs::write(&seed.path, serde_json::to_vec_pretty(&doc)?)
@@ -687,6 +808,7 @@ pub async fn sync_eu_law(
                 source_url: Some(url),
                 snapshots: Vec::new(),
                 articles: Vec::new(),
+                preamble_celex: None,
             },
             celex_base,
         });
@@ -736,12 +858,12 @@ pub async fn sync_eu_law(
             })
             .partition(|s| bodied.contains(s.celex_base.as_str()));
         // Most acts have no Formex to find, nearly every one before 2000: one
-        // listing marks them visited without a request.
+        // listing a year marks them visited without a request.
         let mut sans_formex = 0usize;
         if !unvisited.is_empty() {
             let today = chrono::Utc::now().date_naive();
             let with_formex = client
-                .acts_with_formex(super::eu_catalog::PREMIERE_ANNEE..=today.year())
+                .acts_with_formex(formex_years(&unvisited, today.year()))
                 .await
                 .map_err(|e| anyhow!("actes avec Formex: {e}"))?;
             unvisited.retain(|s| {
@@ -890,9 +1012,126 @@ pub async fn sync_eu_law(
     Ok(())
 }
 
+/// CELLAR failures in a row that stop the fill, each followed by [`FILL_PAUSE`].
+const FILL_FAILURES: usize = 10;
+const FILL_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `fill-eu-law-preambles`: reads the preamble of each act whose dataset carries
+/// its series but never read one, and writes its units in front of the act's
+/// rows, which keep their ids and so their passages. One CELLAR request at a
+/// time, through the egress gateway. `limit`/`only` bound the run.
+pub async fn fill_eu_law_preambles(limit: Option<usize>, only: Option<&str>) -> Result<()> {
+    let settings = Settings::from_env()?;
+    let client =
+        CjueClient::through(&settings.egress_proxy).map_err(|e| anyhow!("cellar client: {e}"))?;
+    let pool =
+        lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
+    let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    lj_store::migrator::apply_migrations(&conn, lj_store::migrator::MigrationIntent::Verify)
+        .await
+        .map_err(|e| anyhow!("migrations: {e}"))?;
+    let repo = DecisionRepository::new(&conn);
+    let bodied: HashSet<String> = repo
+        .eu_law_registry()
+        .await
+        .map_err(|e| anyhow!("eu_law_registry: {e}"))?
+        .into_iter()
+        .map(|(uid, ..)| uid)
+        .collect();
+    let mut todo: Vec<SeedAct> = seed_acts(&settings.legal_corpus_dir(), only)?
+        .into_iter()
+        .filter(|s| {
+            s.doc.preamble_celex.is_none()
+                && bodied.contains(&s.doc.text_uid)
+                && History::from_seed(&s.doc).is_some()
+        })
+        .collect();
+    if let Some(n) = limit {
+        todo.truncate(n);
+    }
+    tracing::info!(acts = todo.len(), "fill-eu-law-preambles: acts to read");
+
+    let today = chrono::Utc::now().date_naive();
+    let (mut read, mut units, mut failed, mut in_a_row) = (0usize, 0usize, 0usize, 0usize);
+    for (i, seed) in todo.iter().enumerate() {
+        let documents = match client.formex_act_fr(&seed.celex_base).await {
+            Ok(documents) => documents,
+            Err(e) => {
+                failed += 1;
+                in_a_row += 1;
+                tracing::warn!(text_uid = %seed.doc.text_uid, celex = %seed.celex_base, error = %e, in_a_row, "fill-eu-law-preambles: act failed, paused");
+                if in_a_row >= FILL_FAILURES {
+                    bail!("fill-eu-law-preambles: {in_a_row} CELLAR failures in a row");
+                }
+                tokio::time::sleep(FILL_PAUSE).await;
+                continue;
+            }
+        };
+        in_a_row = 0;
+        let preamble = Preamble::read(&documents, &seed.celex_base, &seed.doc.text_uid);
+        let n = preamble.units.len();
+        let raw = std::fs::read_to_string(&seed.path)
+            .map_err(|e| anyhow!("read {}: {e}", seed.path.display()))?;
+        let mut doc: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|e| anyhow!("invalid dataset {}: {e}", seed.path.display()))?;
+        // `sync-eu-law` may have rewritten the act, preamble included, since the listing.
+        if !doc["preamble_celex"].is_null() {
+            continue;
+        }
+        doc["preamble_celex"] = serde_json::Value::String(preamble.celex.clone());
+        let first_day = seed.doc.snapshots.first().and_then(|s| s.date.as_deref());
+        let mut articles = preamble.into_json(first_day);
+        if let Some(serde_json::Value::Array(series)) =
+            doc.get_mut("articles").map(serde_json::Value::take)
+        {
+            articles.extend(series);
+        }
+        doc["articles"] = serde_json::Value::Array(articles);
+        std::fs::write(&seed.path, serde_json::to_vec_pretty(&doc)?)
+            .map_err(|e| anyhow!("write {}: {e}", seed.path.display()))?;
+        if n > 0 {
+            let corpus: super::legal_corpus::CorpusDoc = serde_json::from_value(doc)
+                .map_err(|e| anyhow!("invalid dataset {}: {e}", seed.path.display()))?;
+            super::legal_corpus::load_leading_articles(&repo, &corpus, n, today).await?;
+        }
+        read += 1;
+        units += n;
+        if (i + 1) % 1_000 == 0 {
+            let (texts, rows) = repo
+                .refresh_reading_ranks()
+                .await
+                .map_err(|e| anyhow!("refresh_reading_ranks: {e}"))?;
+            tracing::info!(
+                done = i + 1,
+                of = todo.len(),
+                units,
+                failed,
+                texts,
+                rows,
+                "fill-eu-law-preambles: progress"
+            );
+        }
+    }
+    repo.refresh_reading_ranks()
+        .await
+        .map_err(|e| anyhow!("refresh_reading_ranks: {e}"))?;
+    tracing::info!(
+        acts = todo.len(),
+        read,
+        units,
+        failed,
+        "fill-eu-law-preambles done"
+    );
+    println!(
+        "fill-eu-law-preambles: {read} acts read, {units} units written, {failed} failures (of {}).",
+        todo.len()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{celex_base_from_url, snapshot_targets, History};
+    use super::{celex_base_from_url, snapshot_targets, History, Preamble, SeedDoc};
     use lj_parse::formex::FormexArticle;
 
     fn art(num: &str, texte: &str) -> FormexArticle {
@@ -1000,6 +1239,43 @@ mod tests {
         assert_eq!(deux["versions"][0]["date_fin"], "2006-12-31");
         assert_eq!(deux["versions"][1]["status"], "ABROGE");
         assert_eq!(deux["versions"][1]["date_fin"], "2010-04-14");
+    }
+
+    /// Spec: the preamble stays outside the series, so a consolidation, which
+    /// carries none, never closes a recital.
+    #[test]
+    fn preamble_stays_outside_the_series() {
+        let url = "http://publications.europa.eu/resource/celex/32019L0790";
+        let doc: SeedDoc = serde_json::from_value(serde_json::json!({
+            "text_uid": "EU/DIR/790-2019",
+            "title": "Directive (UE) 2019/790",
+            "nature": "DIRECTIVE_EURO",
+            "jurisdiction": "EU",
+            "snapshots": [{"celex": "32019L0790", "date": "2019-04-17"}],
+            "preamble_celex": "32019L0790",
+            "articles": [
+                {"num": "Considérant 18", "title_path": "Considérants", "preamble": true,
+                 "versions": [{"date_debut": "2019-04-17", "status": "VIGUEUR",
+                               "texte": "Recital.", "source_url": url}]},
+                {"num": "1er",
+                 "versions": [{"date_debut": "2019-04-17", "status": "VIGUEUR",
+                               "texte": "Subject.", "source_url": url}]},
+            ],
+        }))
+        .expect("seed dataset");
+        let mut h = History::from_seed(&doc).expect("series held");
+        h.apply(
+            "02019L0790-20200101",
+            Some(jour("2020-01-01")),
+            &[art("1er", "Subject amended.")],
+        );
+        assert_eq!(h.total_versions(), 2);
+        let json = Preamble::from_seed(&doc)
+            .expect("preamble read")
+            .into_json(Some("2019-04-17"));
+        assert_eq!(json.len(), 1);
+        assert_eq!(json[0]["num"], "Considérant 18");
+        assert!(json[0]["versions"][0]["date_fin"].is_null());
     }
 
     #[test]

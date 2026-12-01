@@ -6,7 +6,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     eyebrow: "MCP-connector",
     heading: "Uw AI, ",
     heading_em: "verbonden met het recht.",
-    intro: "Verbind Claude, ChatGPT of uw eigen agent via het MCP-protocol met de rechtspraak en de regelgeving van België, Frankrijk en de Europese Unie. Zoeken op trefwoorden en op betekenis, met de resultaten rechtstreeks in de context van uw AI.",
+    intro: "Verbind Claude, ChatGPT of uw eigen agent via het MCP-protocol met rechtspraak en regelgeving. Zoeken op trefwoorden en op betekenis, met de resultaten rechtstreeks in de context van uw AI.",
     add_to_claude: "Toevoegen aan Claude",
     add_to_chatgpt: "Toevoegen aan ChatGPT",
     demo: "Demo",
@@ -84,19 +84,15 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     ],
     skills_heading: "Skills",
     skills_intro: &[
-        Text("Bij de connector horen twee skills: "),
-        Strong("recherche-jurisprudence"),
-        Text(" en "),
-        Strong("recherche-normes"),
-        Text(". Een skill is een handleiding die uw agent leest voor hij zoekt: een beslissing volledig lezen voor hij ze aanhaalt, de versie van een tekst nemen die gold op de datum van het geschil, de valkuilen van het corpus vermijden. De connector werkt ook zonder, maar met de skills zijn de antwoorden duidelijk betrouwbaarder."),
+        Text("Bij de connector hoort één skill: "),
+        Strong("legal-research"),
+        Text(". Een skill is een handleiding die uw agent leest voor hij zoekt: een beslissing volledig lezen voor hij ze aanhaalt, de versie van een tekst nemen die gold op de datum van het geschil, de valkuilen van het corpus vermijden. De connector werkt ook zonder, maar met de skill zijn de antwoorden duidelijk betrouwbaarder."),
     ],
     claude_web: "Claude Web",
     claude_web_steps: &[
         &[
             Text("Download de skill: "),
-            Download("/skills/recherche-jurisprudence.zip", "recherche-jurisprudence.zip"),
-            Text(" of "),
-            Download("/skills/recherche-normes.zip", "recherche-normes.zip"),
+            Download("/skills/legal-research.zip", "legal-research.zip"),
             Text("."),
         ],
         &[
@@ -110,7 +106,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
         ],
     ],
     chatgpt: "ChatGPT",
-    chatgpt_skills: "De app uit de catalogus installeert de twee skills samen met de connector.",
+    chatgpt_skills: "De app uit de catalogus installeert haar skills samen met de connector.",
     prompts_heading: "Voorbeeldvragen",
     prompts_intro: "Plak deze vragen in uw AI-client om de koppeling te testen.",
     prompts: &[

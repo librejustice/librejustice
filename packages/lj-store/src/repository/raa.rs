@@ -1,6 +1,7 @@
 //! `raa_document`, the prefectures' recueils, from their listing to their text.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
+use tokio_postgres::types::ToSql;
 
 use super::DecisionRepository;
 use crate::error::Result;
@@ -33,12 +34,25 @@ pub struct RaaScanned {
     pub ocr_pages: Vec<i32>,
 }
 
+/// A recueil read or awaiting its OCR, as of its last write.
+pub struct RaaStored {
+    pub id: i64,
+    pub url: String,
+    pub pdf_checksum: i64,
+    pub pages: Vec<Option<String>>,
+    pub ocr_pages: Vec<i32>,
+    /// `ocr` without a body: fetched before the fetch kept the text layer as the body.
+    pub bodiless: bool,
+    pub visited_at: DateTime<Utc>,
+}
+
 pub struct RaaRead<'a> {
     pub id: i64,
     pub pdf_checksum: i64,
     pub pages: &'a [Option<String>],
     pub ocr_pages: &'a [i32],
-    /// Set once every page is read, which makes the recueil `read`.
+    /// The recueil's text, its pages once every one is read, which makes it `read`; `None`
+    /// keeps the one the row has.
     pub body: Option<&'a str>,
 }
 
@@ -63,56 +77,85 @@ pub struct RaaHitRow {
     pub title: String,
     /// The passage of the body the question matched.
     pub excerpt: Option<String>,
+    /// The body's first 300 characters, where a recueil names itself.
+    pub head: Option<String>,
 }
 
-/// The recueils a journal search reads: none taken down, those of the départements `$1`
-/// (all when empty), and every word of the question `$n` in the title or the body.
-fn raa_predicate(text: Option<usize>) -> String {
-    let mut predicate =
-        "r.status <> 'gone' AND (cardinality($1::text[]) = 0 OR r.dept = ANY($1))".to_string();
-    if let Some(n) = text {
-        predicate.push_str(&format!(
-            " AND r.id @@@ paradedb.boolean(should => ARRAY[
-                 paradedb.match('title', ${n}, conjunction_mode => true),
-                 paradedb.match('body', ${n}, conjunction_mode => true)])"
-        ));
+/// The recueils a journal search reads.
+pub struct RaaFilter<'a> {
+    /// Every word in the title or the body.
+    pub text: Option<&'a str>,
+    /// The départements read, every one when empty.
+    pub depts: &'a [String],
+    /// The earliest publication date kept, inclusive.
+    pub date_from: Option<NaiveDate>,
+    /// The latest publication date kept, inclusive.
+    pub date_to: Option<NaiveDate>,
+}
+
+impl RaaFilter<'_> {
+    /// The predicate over `r`, none taken down, its parameters numbered from `$n` on, as
+    /// [`RaaFilter::params`] gives them.
+    fn predicate(&self, n: usize) -> String {
+        let (from, to) = (n + 1, n + 2);
+        let mut predicate = format!(
+            "r.status <> 'gone' AND (cardinality(${n}::text[]) = 0 OR r.dept = ANY(${n}))
+             AND (${from}::date IS NULL OR r.published >= ${from})
+             AND (${to}::date IS NULL OR r.published <= ${to})"
+        );
+        if self.text.is_some() {
+            let q = n + 3;
+            predicate.push_str(&format!(
+                " AND r.id @@@ paradedb.boolean(should => ARRAY[
+                     paradedb.match('title', ${q}, conjunction_mode => true),
+                     paradedb.match('body', ${q}, conjunction_mode => true)])"
+            ));
+        }
+        predicate
     }
-    predicate
+
+    fn params(&self) -> Vec<&(dyn ToSql + Sync)> {
+        let mut params: Vec<&(dyn ToSql + Sync)> =
+            vec![&self.depts, &self.date_from, &self.date_to];
+        if let Some(q) = &self.text {
+            params.push(q);
+        }
+        params
+    }
 }
 
 impl DecisionRepository<'_> {
     /// A page of the recueils a journal search reads, newest first.
-    #[tracing::instrument(name = "db.raa_search", skip(self, depts), fields(db.system = "postgresql"))]
+    #[tracing::instrument(name = "db.raa_search", skip(self, f), fields(db.system = "postgresql"))]
     pub async fn raa_search(
         &self,
-        text: Option<&str>,
-        depts: &[String],
+        f: &RaaFilter<'_>,
         limit: i64,
         offset: i64,
     ) -> Result<Vec<RaaHitRow>> {
-        let excerpt = match text {
+        let excerpt = match f.text {
             Some(_) => {
                 "paradedb.snippet(r.body, start_tag => '', end_tag => '', max_num_chars => 300)"
             }
             None => "NULL::text",
         };
         let sql = format!(
-            "SELECT r.id, r.url, r.publisher, r.dept, r.published, r.title, {excerpt}
-             FROM raa_document r
-             WHERE {}
-             ORDER BY r.published DESC NULLS LAST, r.id DESC
-             LIMIT $2 OFFSET $3",
-            raa_predicate(text.map(|_| 4))
+            "SELECT h.*, left(d.body, 300) FROM (
+                 SELECT r.id, r.url, r.publisher, r.dept, r.published, r.title, {excerpt}
+                 FROM raa_document r
+                 WHERE {}
+                 ORDER BY r.published DESC NULLS LAST, r.id DESC
+                 LIMIT $1 OFFSET $2
+             ) h JOIN raa_document d ON d.id = h.id
+             ORDER BY h.published DESC NULLS LAST, h.id DESC",
+            f.predicate(3)
         );
-        let rows = match text {
-            Some(q) => {
-                self.conn
-                    .query(&sql, &[&depts, &limit, &offset, &q])
-                    .await?
-            }
-            None => self.conn.query(&sql, &[&depts, &limit, &offset]).await?,
-        };
-        Ok(rows
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&limit, &offset];
+        params.extend(f.params());
+        Ok(self
+            .conn
+            .query(&sql, &params)
+            .await?
             .iter()
             .map(|r| RaaHitRow {
                 id: r.get(0),
@@ -122,39 +165,48 @@ impl DecisionRepository<'_> {
                 published: r.get(4),
                 title: r.get(5),
                 excerpt: r.get(6),
+                head: r.get(7),
             })
             .collect())
     }
 
     /// How many recueils the search reads.
-    #[tracing::instrument(name = "db.raa_total", skip(self, depts), fields(db.system = "postgresql"))]
-    pub async fn raa_total(&self, text: Option<&str>, depts: &[String]) -> Result<i64> {
+    #[tracing::instrument(name = "db.raa_total", skip(self, f), fields(db.system = "postgresql"))]
+    pub async fn raa_total(&self, f: &RaaFilter<'_>) -> Result<i64> {
         let sql = format!(
             "SELECT count(*) FROM raa_document r WHERE {}",
-            raa_predicate(text.map(|_| 2))
+            f.predicate(1)
         );
-        let row = match text {
-            Some(q) => self.conn.query_one(&sql, &[&depts, &q]).await?,
-            None => self.conn.query_one(&sql, &[&depts]).await?,
-        };
-        Ok(row.get(0))
+        Ok(self.conn.query_one(&sql, &f.params()).await?.get(0))
     }
 
     /// The recueils the search reads per département, whatever départements it chose.
-    #[tracing::instrument(name = "db.raa_depts", skip(self), fields(db.system = "postgresql"))]
-    pub async fn raa_depts(&self, text: Option<&str>) -> Result<Vec<(String, i64)>> {
+    #[tracing::instrument(name = "db.raa_depts", skip(self, f), fields(db.system = "postgresql"))]
+    pub async fn raa_depts(&self, f: &RaaFilter<'_>) -> Result<Vec<(String, i64)>> {
+        let every = RaaFilter { depts: &[], ..*f };
         let sql = format!(
             "SELECT r.dept, count(*) FROM raa_document r
              WHERE r.dept IS NOT NULL AND {}
              GROUP BY r.dept",
-            raa_predicate(text.map(|_| 2))
+            every.predicate(1)
         );
-        let all: &[String] = &[];
-        let rows = match text {
-            Some(q) => self.conn.query(&sql, &[&all, &q]).await?,
-            None => self.conn.query(&sql, &[&all]).await?,
-        };
+        let rows = self.conn.query(&sql, &every.params()).await?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The pages of the recueils `ids`, each `None` while it awaits its OCR.
+    #[tracing::instrument(name = "db.raa_pages", skip(self, ids), fields(db.system = "postgresql", ids = ids.len()))]
+    pub async fn raa_pages(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<Option<String>>)>> {
+        Ok(self
+            .conn
+            .query(
+                "SELECT id, coalesce(pages, '{}') FROM raa_document WHERE id = ANY($1)",
+                &[&ids],
+            )
+            .await?
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect())
     }
 
     /// Session lock held by the one run that fetches, released with its connection.
@@ -188,18 +240,20 @@ impl DecisionRepository<'_> {
             .await?)
     }
 
-    /// Next recueils to fetch, newest first; one visited in the last six hours waits.
+    /// Next recueils to fetch, newest first, none on `hosts`; one visited in the last six
+    /// hours waits.
     #[tracing::instrument(name = "db.raa_queue", skip(self), fields(db.system = "postgresql"))]
-    pub async fn raa_queue(&self, limit: i64) -> Result<Vec<RaaQueued>> {
+    pub async fn raa_queue(&self, limit: i64, hosts: &[String]) -> Result<Vec<RaaQueued>> {
         let rows = self
             .conn
             .query(
                 "SELECT id, url FROM raa_document \
                  WHERE status = 'listed' AND failures < $1 \
                    AND (visited_at IS NULL OR visited_at < now() - interval '6 hours') \
+                   AND split_part(url, '/', 3) <> ALL($3) \
                  ORDER BY published DESC NULLS LAST, id \
                  LIMIT $2",
-                &[&MAX_FAILURES, &limit],
+                &[&MAX_FAILURES, &limit, &hosts],
             )
             .await?;
         Ok(rows
@@ -211,17 +265,19 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
-    /// Recueils awaiting their OCR, the least recently visited first.
+    /// Recueils awaiting their OCR: those without a body, then the `ocr` ones newest first, a
+    /// failure putting a recueil behind the others, then with `backlog` the `backlog` ones.
     #[tracing::instrument(name = "db.raa_ocr_queue", skip(self), fields(db.system = "postgresql"))]
-    pub async fn raa_ocr_queue(&self, limit: i64) -> Result<Vec<RaaScanned>> {
+    pub async fn raa_ocr_queue(&self, limit: i64, backlog: bool) -> Result<Vec<RaaScanned>> {
         let rows = self
             .conn
             .query(
                 "SELECT id, url, pdf_checksum, pages, ocr_pages FROM raa_document \
-                 WHERE status = 'ocr' AND failures < $1 \
-                 ORDER BY visited_at, id \
+                 WHERE (status = 'ocr' OR ($3 AND status = 'backlog')) AND failures < $1 \
+                 ORDER BY body IS NOT NULL, status = 'backlog', failures, \
+                   published DESC NULLS LAST, id \
                  LIMIT $2",
-                &[&MAX_FAILURES, &limit],
+                &[&MAX_FAILURES, &limit, &backlog],
             )
             .await?;
         rows.into_iter()
@@ -263,21 +319,71 @@ impl DecisionRepository<'_> {
             .collect()
     }
 
+    /// Recueils read or awaiting their OCR, by id from `after` on.
+    #[tracing::instrument(name = "db.raa_stored", skip(self), fields(db.system = "postgresql"))]
+    pub async fn raa_stored(&self, after: i64, limit: i64) -> Result<Vec<RaaStored>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT id, url, pdf_checksum, pages, ocr_pages, \
+                   status = 'ocr' AND body IS NULL, visited_at FROM raa_document \
+                 WHERE id > $1 AND status IN ('read', 'ocr') \
+                 ORDER BY id \
+                 LIMIT $2",
+                &[&after, &limit],
+            )
+            .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(RaaStored {
+                    id: r.try_get(0)?,
+                    url: r.try_get(1)?,
+                    pdf_checksum: r.try_get(2)?,
+                    pages: r.try_get(3)?,
+                    ocr_pages: r.try_get(4)?,
+                    bodiless: r.try_get(5)?,
+                    visited_at: r.try_get(6)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Back in the OCR queue with `pages`, a `read` recueil as `backlog`, its body kept, and one
+    /// without a body given `body`; false when a write came since the row was read.
+    #[tracing::instrument(name = "db.raa_requeue", skip(self, r, body), fields(db.system = "postgresql", id = r.id))]
+    pub async fn raa_requeue(&self, r: &RaaStored, body: &str) -> Result<bool> {
+        let n = self
+            .conn
+            .execute(
+                "UPDATE raa_document \
+                 SET status = CASE status WHEN 'read' THEN 'backlog' ELSE status END, \
+                   pages = $2, body = COALESCE(body, $4) \
+                 WHERE id = $1 AND visited_at = $3",
+                &[&r.id, &r.pages, &r.visited_at, &body],
+            )
+            .await?;
+        Ok(n == 1)
+    }
+
+    /// `read` once every page is read, else `ocr`, a `backlog` row staying one.
     #[tracing::instrument(name = "db.raa_write", skip(self, r), fields(db.system = "postgresql", id = r.id))]
     pub async fn raa_write(&self, r: &RaaRead<'_>) -> Result<()> {
-        let status = if r.body.is_some() { "read" } else { "ocr" };
+        let read = r.pages.iter().all(Option::is_some);
         self.conn
             .execute(
-                "UPDATE raa_document SET status = $2, pdf_checksum = $3, pages = $4, \
-                   ocr_pages = $5, body = $6, visited_at = now(), failures = 0 \
+                "UPDATE raa_document \
+                 SET status = CASE WHEN $6 THEN 'read' WHEN status = 'backlog' THEN 'backlog' \
+                   ELSE 'ocr' END, \
+                   pdf_checksum = $2, pages = $3, ocr_pages = $4, body = COALESCE($5, body), \
+                   visited_at = now(), failures = 0 \
                  WHERE id = $1",
                 &[
                     &r.id,
-                    &status,
                     &r.pdf_checksum,
                     &r.pages,
                     &r.ocr_pages,
                     &r.body,
+                    &read,
                 ],
             )
             .await?;

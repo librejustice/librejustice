@@ -1,22 +1,50 @@
-//! The Netherlands' regelingen from the BWB: each consolidated state its manifest names is a
-//! state of the text, the regelingen in force read before those that ended.
+//! The Netherlands' regelingen and treaties from the BWB: each consolidated state its manifest
+//! names is a state of the text, the regelingen in force read before those that ended.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
+use lj_norm::text_aliases;
 use lj_norm::text_aliases::TextAlias;
-use lj_parse::{BwbListed, BwbState, ConsolidatedArticle};
+use lj_parse::{BwbListed, BwbState, BwbTreatyText, ConsolidatedArticle};
 use lj_sources::bwb::BwbClient;
-use lj_store::repository::{DecisionRepository, StoredArticleVersion};
+use lj_sources::eu_agreements::Agreement;
+use lj_store::repository::{
+    ArticleLanguageWrite, DecisionRepository, StoredArticleVersion, TreatyRecord,
+};
 
-use super::super::legal_corpus::{load_doc, CorpusArticle, CorpusDoc};
-use super::{aliases, article_versions, refused, stored_state, Run, Tally, Target};
+use super::super::legal_corpus::{load_articles, load_doc, CorpusArticle, CorpusDoc};
+use super::treaties::{self, BwbRecords};
+use super::{article_versions, refused, stored_state, Run, Tally, Target};
 
 pub(super) const SOURCE: &str = "bwb";
 /// A run reads at most this much of one regeling's XML, newest state first: the Algemene wet
 /// bestuursrecht's 187 states weigh about 0.8 GB.
 const BUDGET_BYTES: usize = 1 << 30;
+
+/// A file a dry run kept stands for KOOP's this long.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+
+/// Where a file a dry run fetched waits for the run that writes: the manifest and the WTI's head
+/// under the regeling's id, a state under its own file name.
+fn kept(cache: &Path, name: &str) -> PathBuf {
+    cache.join(SOURCE).join(format!("{name}.zst"))
+}
+
+fn manifest_name(id: &str) -> String {
+    format!("{id}.manifest.xml")
+}
+
+fn wti_name(id: &str) -> String {
+    format!("{id}.wti")
+}
+
+fn state_name(state: &BwbState) -> &str {
+    state.path.rsplit('/').next().unwrap_or(&state.path)
+}
 
 fn checksum(s: &str) -> u64 {
     xxhash_rust::xxh3::xxh3_64(s.as_bytes())
@@ -27,9 +55,91 @@ fn ended_item(id: &str) -> String {
     format!("{id}#ended")
 }
 
+/// The visit of a regeling the sitemap lists and KOOP serves no manifest for.
+fn absent_item(id: &str) -> String {
+    format!("{id}#absent")
+}
+
 /// The visit of a regeling's abbreviations, read once from its WTI.
 fn names_item(id: &str) -> String {
     format!("{id}#wti")
+}
+
+/// The language a treaty's versions are cut in: its authentic French, else its authentic Dutch,
+/// else its first authentic text, else its first.
+fn texte_language(texts: &[BwbTreatyText]) -> Option<String> {
+    let authentic = |l: &str| texts.iter().find(|x| x.authentic && x.language == l);
+    authentic("fr")
+        .or_else(|| authentic("nl"))
+        .or_else(|| texts.iter().find(|x| x.authentic))
+        .or(texts.first())
+        .map(|x| x.language.clone())
+        .filter(|l| !l.is_empty())
+}
+
+/// Each other language of the newest state hung on the version in force of the article of the
+/// same number: an authentic text `authentic`, the Dutch translation `official`.
+async fn hang_languages(
+    repo: &DecisionRepository<'_>,
+    uid: &str,
+    language: &str,
+    texts: &[BwbTreatyText],
+) -> Result<()> {
+    repo.set_texte_language(uid, language)
+        .await
+        .map_err(|e| anyhow!("set_texte_language {uid}: {e}"))?;
+    let versions = repo
+        .article_version_ends(uid)
+        .await
+        .map_err(|e| anyhow!("article_version_ends {uid}: {e}"))?;
+    let mut hung: Vec<&str> = vec![language];
+    for text in texts {
+        if text.language.is_empty() || hung.contains(&text.language.as_str()) {
+            continue;
+        }
+        hung.push(&text.language);
+        let by_num: HashMap<&str, &ConsolidatedArticle> =
+            text.articles.iter().map(|a| (a.num.as_str(), a)).collect();
+        let rows: Vec<ArticleLanguageWrite> = versions
+            .iter()
+            .filter(|(_, _, date_fin)| date_fin.is_none())
+            .filter_map(|(id, num, _)| {
+                let a = by_num.get(num.as_str())?;
+                Some(ArticleLanguageWrite {
+                    article_id: *id,
+                    text_status: if text.authentic {
+                        "authentic"
+                    } else {
+                        "official"
+                    }
+                    .to_string(),
+                    texte: lj_core::normalizer::normalize_chars(&a.texte),
+                    title_path: a.title_path.clone(),
+                    content_checksum: i64::from_ne_bytes(checksum(&a.texte).to_ne_bytes()),
+                })
+            })
+            .collect();
+        let written = repo
+            .replace_language_texts(uid, &text.language, &rows)
+            .await
+            .map_err(|e| anyhow!("replace_language_texts {uid} {}: {e}", text.language))?;
+        tracing::info!(
+            publisher = SOURCE,
+            text_uid = uid,
+            language = text.language,
+            given = text.articles.len(),
+            hung = rows.len(),
+            written,
+            "treaty's text in another language hung"
+        );
+    }
+    Ok(())
+}
+
+/// A regeling's states, and the day a treaty was concluded.
+struct Manifest {
+    states: Vec<BwbState>,
+    concluded: Option<NaiveDate>,
 }
 
 fn ended(states: &[BwbState], today: NaiveDate) -> bool {
@@ -39,15 +149,33 @@ fn ended(states: &[BwbState], today: NaiveDate) -> bool {
         .is_some_and(|until| until < today.to_string().as_str())
 }
 
-/// The regelingen the sitemap lists, the latest changed first.
-pub(super) fn targets(mut listed: Vec<BwbListed>, selected: &dyn Fn(&str) -> bool) -> Vec<Target> {
-    listed.retain(|l| l.id.starts_with("BWBR") && selected(&l.id));
-    listed.sort_by(|a, b| b.lastmod.cmp(&a.lastmod).then_with(|| a.id.cmp(&b.id)));
+/// The regelingen the sitemap lists, or its treaties with the record each named in an earlier run,
+/// those whose manifest a dry run kept first, the latest changed first.
+pub(super) fn targets(
+    mut listed: Vec<BwbListed>,
+    cache: &Path,
+    selected: &dyn Fn(&str) -> bool,
+    claims: Option<&HashMap<String, &str>>,
+) -> Vec<Target> {
+    let prefix = if claims.is_some() { "BWBV" } else { "BWBR" };
+    listed.retain(|l| l.id.starts_with(prefix) && selected(&l.id));
+    listed.sort_by_cached_key(|l| {
+        (
+            !kept(cache, &manifest_name(&l.id)).exists(),
+            std::cmp::Reverse(l.lastmod.clone()),
+            l.id.clone(),
+        )
+    });
     listed
         .into_iter()
         .map(|l| Target {
             url: BwbClient::page_url(&l.id),
-            text_uid: format!("NL/{}", l.id),
+            text_uid: match claims {
+                Some(claims) => claims
+                    .get(l.id.as_str())
+                    .map_or_else(|| format!("INTL/{}", l.id), |uid| uid.to_string()),
+                None => format!("NL/{}", l.id),
+            },
             title: String::new(),
             title_key: None,
             nature: String::new(),
@@ -120,14 +248,17 @@ fn open_first_versions(
 impl Run<'_> {
     /// The regelingen whose sitemap day moved since their visit, in force first: one that ended
     /// and was never read waits for the end of the run, marked so the next run needs no manifest.
+    /// A dry run fetches only the regelingen never read, so no kept manifest predates a change.
     pub(super) async fn bwb_lane(
         &self,
         client: &BwbClient,
         targets: &[Target],
+        records: Option<(&[TreatyRecord], &[Agreement])>,
         limit: Option<usize>,
     ) -> Tally {
         let mut tally = Tally::default();
-        let mut later: Vec<(&Target, Option<Vec<BwbState>>)> = Vec::new();
+        let mut matcher = records.map(|(records, dutch)| BwbRecords::new(records, dutch));
+        let mut later: Vec<(&Target, Option<Manifest>)> = Vec::new();
         let mut left = 0usize;
         for t in targets {
             if limit.is_some_and(|l| tally.listed >= l) {
@@ -139,7 +270,10 @@ impl Run<'_> {
                 .is_some_and(|v| Some(v.content_checksum) == t.current)
             {
                 tally.unchanged += 1;
-                if !self.bwb_names_once(client, t, &mut tally).await {
+                if !self
+                    .bwb_names_once(client, t, &t.text_uid, &mut tally)
+                    .await
+                {
                     return tally;
                 }
                 continue;
@@ -154,15 +288,38 @@ impl Run<'_> {
                 later.push((t, None));
                 continue;
             }
+            if never_read
+                && self
+                    .visits
+                    .get(&absent_item(&t.key))
+                    .is_some_and(|v| Some(v.content_checksum) == t.current)
+            {
+                tally.unchanged += 1;
+                continue;
+            }
             if self.left_for_later(&t.key) {
                 left += 1;
                 continue;
             }
+            if self.dry_run && (!never_read || self.bwb_manifest_kept(&t.key)) {
+                tally.unchanged += 1;
+                continue;
+            }
             tally.listed += 1;
-            let states = match client.states(&t.key).await {
-                Ok(states) => states,
+            let manifest = match self.bwb_states(client, &t.key).await {
+                Ok(Some(manifest)) => manifest,
+                Ok(None) => {
+                    tracing::warn!(
+                        publisher = SOURCE,
+                        key = t.key,
+                        "KOOP serves no manifest, the regeling waits for its sitemap day to move"
+                    );
+                    if let Err(e) = self.mark(t, absent_item(&t.key)).await {
+                        tracing::error!(publisher = SOURCE, key = t.key, error = %e, "absent mark not written");
+                    }
+                    continue;
+                }
                 Err(e) => {
-                    let e = anyhow!(e);
                     tracing::error!(publisher = SOURCE, key = t.key, error = %e, "manifest failed");
                     tally.failed.push(t.key.clone());
                     if refused(&e) {
@@ -171,16 +328,19 @@ impl Run<'_> {
                     continue;
                 }
             };
-            if never_read && ended(&states, self.read_on) {
-                if let Err(e) = self.mark_ended(t).await {
+            if never_read && ended(&manifest.states, self.read_on) {
+                if let Err(e) = self.mark(t, ended_item(&t.key)).await {
                     tracing::error!(publisher = SOURCE, key = t.key, error = %e, "ended mark not written");
                 }
-                later.push((t, Some(states)));
+                later.push((t, Some(manifest)));
                 continue;
             }
-            match self.bwb_text(client, t, states, &mut tally).await {
-                Ok(()) => {
-                    if !self.bwb_names_once(client, t, &mut tally).await {
+            match self
+                .bwb_text(client, t, manifest, matcher.as_mut(), &mut tally)
+                .await
+            {
+                Ok(uid) => {
+                    if !self.bwb_names_once(client, t, &uid, &mut tally).await {
                         return tally;
                     }
                 }
@@ -198,7 +358,7 @@ impl Run<'_> {
             ended = later.len(),
             "regelingen in force read, those that ended follow"
         );
-        for (t, states) in later {
+        for (t, manifest) in later {
             if limit.is_some_and(|l| tally.listed >= l) {
                 break;
             }
@@ -206,19 +366,26 @@ impl Run<'_> {
                 left += 1;
                 continue;
             }
+            if manifest.is_none() && self.dry_run && self.bwb_manifest_kept(&t.key) {
+                tally.unchanged += 1;
+                continue;
+            }
             let read = async {
-                let states = match states {
-                    Some(states) => states,
+                let manifest = match manifest {
+                    Some(manifest) => manifest,
                     None => {
                         tally.listed += 1;
-                        client.states(&t.key).await?
+                        self.bwb_states(client, &t.key)
+                            .await?
+                            .ok_or_else(|| anyhow!("KOOP no longer serves its manifest"))?
                     }
                 };
-                self.bwb_text(client, t, states, &mut tally).await
+                self.bwb_text(client, t, manifest, matcher.as_mut(), &mut tally)
+                    .await
             };
             match read.await {
-                Ok(()) => {
-                    if !self.bwb_names_once(client, t, &mut tally).await {
+                Ok(uid) => {
+                    if !self.bwb_names_once(client, t, &uid, &mut tally).await {
                         break;
                     }
                 }
@@ -235,12 +402,19 @@ impl Run<'_> {
         tally
     }
 
-    /// Reads the regeling's abbreviations unless a visit did; false once the publisher refuses.
-    async fn bwb_names_once(&self, client: &BwbClient, t: &Target, tally: &mut Tally) -> bool {
+    /// Reads the regeling's abbreviations unless a visit did, written to `uid`; false once the
+    /// publisher refuses.
+    async fn bwb_names_once(
+        &self,
+        client: &BwbClient,
+        t: &Target,
+        uid: &str,
+        tally: &mut Tally,
+    ) -> bool {
         if self.visits.contains_key(&names_item(&t.key)) {
             return true;
         }
-        match self.bwb_names(client, t).await {
+        match self.bwb_names(client, t, uid).await {
             Ok(()) => true,
             Err(e) => {
                 tracing::error!(publisher = SOURCE, key = t.key, error = %e, "abbreviations failed");
@@ -250,8 +424,13 @@ impl Run<'_> {
         }
     }
 
-    async fn bwb_names(&self, client: &BwbClient, t: &Target) -> Result<()> {
-        let names = client.abbreviations(&t.key).await?;
+    /// A treaty's names join those of the record it is, a regeling's replace its own.
+    async fn bwb_names(&self, client: &BwbClient, t: &Target, uid: &str) -> Result<()> {
+        let head = self
+            .bwb_file(&wti_name(&t.key), client.wti_head(&t.key))
+            .await?;
+        let names = lj_parse::bwb_abbreviations(&String::from_utf8_lossy(&head))
+            .map_err(|e| anyhow!("{}: {e}", BwbClient::wti_url(&t.key)))?;
         if self.dry_run {
             return Ok(());
         }
@@ -259,23 +438,125 @@ impl Run<'_> {
             .iter()
             .map(|n| TextAlias::abbreviation("nl", n))
             .collect();
-        let all = [aliases(t), named].concat();
-        let rows: Vec<(&str, &TextAlias)> = all.iter().map(|a| (t.text_uid.as_str(), a)).collect();
+        let all = [text_aliases::of(uid), t.aliases.clone(), named].concat();
+        let rows: Vec<(&str, &TextAlias)> = all.iter().map(|a| (uid, a)).collect();
+        let replaced: &[&str] = if t.key.starts_with("BWBV") {
+            &[]
+        } else {
+            &[uid]
+        };
         let conn = self
             .pool
             .get()
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
-        repo.put_text_aliases(&[&t.text_uid], &rows)
+        repo.put_text_aliases(replaced, &rows)
             .await
-            .map_err(|e| anyhow!("put_text_aliases {}: {e}", t.text_uid))?;
+            .map_err(|e| anyhow!("put_text_aliases {uid}: {e}"))?;
         repo.put_norm_visits(SOURCE, &[(names_item(&t.key), checksum(&names.join("\n")))])
             .await
             .map_err(|e| anyhow!("put_norm_visits {SOURCE}: {e}"))
     }
 
-    async fn mark_ended(&self, t: &Target) -> Result<()> {
+    /// Folds a treaty's own record into the record the base holds for it, its slug kept as a
+    /// redirect.
+    async fn bwb_fold_own(&self, own: &str, into: &str) -> Result<()> {
+        let conn = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| anyhow!("pool.get: {e}"))?;
+        let folded = DecisionRepository::new(&conn)
+            .collapse_legal_text(own, into)
+            .await
+            .map_err(|e| anyhow!("collapse_legal_text {own} into {into}: {e}"))?;
+        tracing::warn!(
+            publisher = SOURCE,
+            text_uid = own,
+            into,
+            articles = folded.map_or(0, |f| f.articles),
+            "treaty's own record folded into the record it takes"
+        );
+        Ok(())
+    }
+
+    /// Whether a dry run kept the regeling's manifest under [`KEPT_FOR`] ago.
+    fn bwb_manifest_kept(&self, id: &str) -> bool {
+        std::fs::metadata(kept(&self.cache, &manifest_name(id)))
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < KEPT_FOR))
+    }
+
+    /// The regeling's states, `None` when KOOP serves no manifest for it.
+    async fn bwb_states(&self, client: &BwbClient, id: &str) -> Result<Option<Manifest>> {
+        let name = manifest_name(id);
+        let xml = match self.take_kept(&name)? {
+            Some(xml) => xml,
+            None => {
+                let Some(xml) = client.manifest(id).await? else {
+                    return Ok(None);
+                };
+                self.keep(&name, &xml)?;
+                xml
+            }
+        };
+        let read = std::str::from_utf8(&xml)
+            .map_err(|e| e.to_string())
+            .and_then(|xml| Ok((lj_parse::bwb_manifest(xml)?, lj_parse::bwb_concluded(xml)?)))
+            .map_err(|e| anyhow!("{}: {e}", BwbClient::manifest_url(id)))?;
+        Ok(Some(Manifest {
+            states: read.0,
+            concluded: read
+                .1
+                .and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()),
+        }))
+    }
+
+    /// The file a dry run kept under [`KEPT_FOR`] ago, read once, else KOOP's; a dry run keeps
+    /// what it fetches.
+    async fn bwb_file(
+        &self,
+        name: &str,
+        fetch: impl Future<Output = lj_sources::error::Result<Vec<u8>>>,
+    ) -> Result<Vec<u8>> {
+        if let Some(file) = self.take_kept(name)? {
+            return Ok(file);
+        }
+        let file = fetch.await?;
+        self.keep(name, &file)?;
+        Ok(file)
+    }
+
+    /// The file a dry run kept under [`KEPT_FOR`] ago; a run that writes takes it once.
+    fn take_kept(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let path = kept(&self.cache, name);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return Ok(None);
+        };
+        let fresh = meta.modified()?.elapsed().is_ok_and(|age| age < KEPT_FOR);
+        let file = fresh
+            .then(|| zstd::decode_all(std::fs::File::open(&path)?))
+            .transpose()?;
+        if !self.dry_run || !fresh {
+            std::fs::remove_file(&path)?;
+        }
+        Ok(file)
+    }
+
+    fn keep(&self, name: &str, file: &[u8]) -> Result<()> {
+        if !self.dry_run {
+            return Ok(());
+        }
+        let path = kept(&self.cache, name);
+        std::fs::create_dir_all(path.parent().expect("a kept file has a folder"))?;
+        let partial = path.with_extension("partial");
+        std::fs::write(&partial, zstd::encode_all(file, 3)?)?;
+        std::fs::rename(&partial, &path)?;
+        Ok(())
+    }
+
+    async fn mark(&self, t: &Target, item: String) -> Result<()> {
         let Some(current) = t.current.filter(|_| !self.dry_run) else {
             return Ok(());
         };
@@ -285,20 +566,23 @@ impl Run<'_> {
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         DecisionRepository::new(&conn)
-            .put_norm_visits(SOURCE, &[(ended_item(&t.key), current)])
+            .put_norm_visits(SOURCE, &[(item, current)])
             .await
             .map_err(|e| anyhow!("put_norm_visits {SOURCE}: {e}"))
     }
 
-    /// The states no visit read, newest first within [`BUDGET_BYTES`], the newest whenever any
-    /// is, which names the text; a regeling that ended closes its articles after its last day.
+    /// The states no visit read, newest first within [`BUDGET_BYTES`], the newest whenever any is,
+    /// written to the uid it returns: a treaty's first read, to the record `matcher` finds.
     async fn bwb_text(
         &self,
         client: &BwbClient,
         t: &Target,
-        states: Vec<BwbState>,
+        manifest: Manifest,
+        matcher: Option<&mut BwbRecords<'_>>,
         tally: &mut Tally,
-    ) -> Result<()> {
+    ) -> Result<String> {
+        let states = manifest.states;
+        let treaty = t.key.starts_with("BWBV");
         let tokens: Vec<(String, u64)> = states
             .iter()
             .map(|s| {
@@ -320,6 +604,8 @@ impl Run<'_> {
         let mut newest = None;
         let mut since: Option<(NaiveDate, HashMap<String, String>)> = None;
         let (mut bytes, mut cut, mut repeated) = (0usize, None, 0usize);
+        let mut language = String::new();
+        let mut texts: Vec<BwbTreatyText> = Vec::new();
         for (i, s) in states.iter().enumerate().rev() {
             let day = NaiveDate::parse_from_str(&s.applies_from, "%Y-%m-%d")
                 .map_err(|e| anyhow!("{} state {:?}: {e}", t.key, s.applies_from))?;
@@ -332,10 +618,30 @@ impl Run<'_> {
                 cut = Some(s.applies_from.clone());
                 break;
             }
-            let (toestand, size) = client.state(&t.key, s).await?;
-            bytes += size;
-            repeated += toestand.repeated.len();
-            let mut articles = toestand.articles;
+            let xml = self
+                .bwb_file(state_name(s), client.state(&t.key, s))
+                .await?;
+            bytes += xml.len();
+            let toestand = std::str::from_utf8(&xml)
+                .map_err(|e| e.to_string())
+                .and_then(lj_parse::bwb_toestand)
+                .map_err(|e| anyhow!("{}: {e}", BwbClient::state_url(&t.key, s)))?;
+            let mut articles = if !treaty || toestand.texts.is_empty() {
+                if treaty && newest.is_none() {
+                    language = "nl".to_string();
+                }
+                repeated += toestand.repeated.len();
+                toestand.articles
+            } else {
+                if newest.is_none() {
+                    language = texte_language(&toestand.texts)
+                        .ok_or_else(|| anyhow!("{} names no treaty language", t.key))?;
+                    texts = toestand.texts.clone();
+                }
+                let text = toestand.texts.into_iter().find(|x| x.language == language);
+                repeated += text.as_ref().map_or(0, |x| x.repeated.len());
+                text.map_or_else(Vec::new, |x| x.articles)
+            };
             for a in &mut articles {
                 a.texte = lj_core::normalizer::normalize_chars(&a.texte);
             }
@@ -376,6 +682,52 @@ impl Run<'_> {
             mb = bytes / 1_000_000,
             "regeling listed"
         );
+        let mut uid = t.text_uid.clone();
+        let mut named_only = self.named_only.contains(&uid);
+        if let (Some(matcher), Some(day), true) = (
+            matcher,
+            manifest.concluded,
+            uid.starts_with(treaties::BWB_PREFIX),
+        ) {
+            let titled = |l: &str| {
+                texts
+                    .iter()
+                    .find(|x| {
+                        x.language == l
+                            && (x.authentic || l == "fr")
+                            && !x.title.is_empty()
+                            && treaties::names_kind(&x.title, l)
+                    })
+                    .map(|x| x.title.as_str())
+            };
+            let dutch: Vec<&str> = newest
+                .iter()
+                .map(|(title, _, _)| title.as_str())
+                .chain(
+                    texts
+                        .iter()
+                        .filter(|x| x.language == "nl" && !x.title.is_empty())
+                        .map(|x| x.title.as_str()),
+                )
+                .collect();
+            let held = matcher.holds(&uid);
+            if let Some(r) = matcher.record(&uid, day, titled("fr"), titled("en"), &dutch) {
+                tracing::info!(
+                    publisher = SOURCE,
+                    key = t.key,
+                    text_uid = r.text_uid,
+                    title = r.title,
+                    articles = r.articles,
+                    "treaty matched"
+                );
+                if held && !self.dry_run {
+                    self.bwb_fold_own(&uid, &r.text_uid).await?;
+                }
+                uid = r.text_uid.clone();
+                named_only = r.articles;
+            }
+        }
+        let dutch = newest.as_ref().map(|(title, _, _)| title.clone());
         let mut visits = read;
         visits.push((t.key.clone(), t.current.unwrap_or_default()));
         let conn = self
@@ -387,11 +739,11 @@ impl Run<'_> {
         let written = kept
             .iter()
             .any(|(_, a)| a.as_ref().is_some_and(|a| !a.is_empty()));
-        if let (Some((title, soort, adopted)), true) = (newest, written) {
+        if let (Some((title, soort, adopted)), true, false) = (newest, written, named_only) {
             let stored = if kept.iter().any(|(_, a)| a.is_none()) {
-                repo.stored_article_versions(&t.text_uid)
+                repo.stored_article_versions(&uid)
                     .await
-                    .map_err(|e| anyhow!("stored_article_versions {}: {e}", t.text_uid))?
+                    .map_err(|e| anyhow!("stored_article_versions {uid}: {e}"))?
             } else {
                 Vec::new()
             };
@@ -415,45 +767,106 @@ impl Run<'_> {
                 .iter()
                 .map(|a| a.versions.as_ref().map_or(0, Vec::len))
                 .sum();
+            let (title, nature, date_texte) = match treaty {
+                false => (title.clone(), nature(&soort, &title).to_string(), adopted),
+                true => {
+                    let title = texts
+                        .iter()
+                        .find(|x| {
+                            x.language == language
+                                && !x.title.is_empty()
+                                && treaties::names_kind(&x.title, &language)
+                        })
+                        .map_or(title, |x| x.title.clone());
+                    let nature = treaties::titled_nature(&title, &language);
+                    (
+                        title,
+                        nature,
+                        manifest.concluded.map(|d| d.to_string()).or(adopted),
+                    )
+                }
+            };
             tracing::info!(
                 publisher = SOURCE,
                 key = t.key,
+                text_uid = uid,
                 title,
                 soort,
+                language,
                 articles = articles.len(),
                 versions,
                 "regeling rebuilt"
             );
             if self.dry_run {
-                return Ok(());
+                return Ok(uid);
             }
             let doc = CorpusDoc {
-                text_uid: t.text_uid.clone(),
+                text_uid: uid.clone(),
                 source: SOURCE.to_string(),
                 jurisdiction: self.jurisdiction.to_string(),
-                nature: nature(&soort, &title).to_string(),
+                nature,
                 title,
                 title_key: None,
                 translation: "officiel".to_string(),
                 source_url: Some(t.url.clone()),
                 source_asof: None,
                 source_upstream_url: None,
-                date_texte: adopted,
+                date_texte,
                 effect_date: None,
                 detect_abrogation: false,
                 num_prefix_agnostic: false,
                 articles,
                 links: Vec::new(),
             };
-            load_doc(&repo, &doc, self.read_on, SOURCE, &mut tally.publie_targets).await?;
+            match !treaty || uid.starts_with(treaties::BWB_PREFIX) {
+                true => {
+                    load_doc(&repo, &doc, self.read_on, SOURCE, &mut tally.publie_targets).await?
+                }
+                false => load_articles(&repo, &doc, self.read_on).await?,
+            }
+            match treaty {
+                true => hang_languages(&repo, &uid, &language, &texts).await?,
+                false => {
+                    repo.set_texte_language(&uid, "nl")
+                        .await
+                        .map_err(|e| anyhow!("set_texte_language {uid}: {e}"))?;
+                }
+            }
             tally.written += 1;
         }
         if self.dry_run {
-            return Ok(());
+            return Ok(uid);
+        }
+        if treaty {
+            let (titles, letterheads): (Vec<&BwbTreatyText>, Vec<&BwbTreatyText>) = texts
+                .iter()
+                .filter(|x| !x.title.is_empty() && x.language != "nl")
+                .partition(|x| treaties::names_kind(&x.title, &x.language));
+            let names: Vec<TextAlias> = [TextAlias::number(&t.key)]
+                .into_iter()
+                .chain(
+                    titles
+                        .iter()
+                        .map(|x| TextAlias::title(&x.language, &x.title)),
+                )
+                .chain(dutch.map(|d| TextAlias::title("nl", &d)))
+                .collect();
+            let rows: Vec<(&str, &TextAlias)> = names.iter().map(|a| (uid.as_str(), a)).collect();
+            repo.put_text_aliases(&[], &rows)
+                .await
+                .map_err(|e| anyhow!("put_text_aliases {uid}: {e}"))?;
+            let dropped: Vec<(&str, &str, &str)> = letterheads
+                .iter()
+                .map(|x| (uid.as_str(), x.language.as_str(), x.title.as_str()))
+                .collect();
+            repo.drop_text_titles(&dropped)
+                .await
+                .map_err(|e| anyhow!("drop_text_titles {uid}: {e}"))?;
         }
         repo.put_norm_visits(SOURCE, &visits)
             .await
-            .map_err(|e| anyhow!("put_norm_visits {SOURCE}: {e}"))
+            .map_err(|e| anyhow!("put_norm_visits {SOURCE}: {e}"))?;
+        Ok(uid)
     }
 }
 

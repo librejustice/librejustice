@@ -1,16 +1,10 @@
-//! Reranker LLM : score-SC listwise sur résumés (`scs3_lws10x5_sum`).
+//! LLM reranker: listwise self-consistent scoring over each decision's header and
+//! summary. The top 50 go through three passes (seeds 0, 1, 2), each cut into
+//! stratified batches of about ten documents scored 0-100 in one call, fused by the
+//! mean of a document's scores.
 //!
-//! Pour une query : top-50 du retrieval, 3 passes indépendantes (seeds 0/1/2),
-//! chacune découpée en batches stratifiés de ~10 documents notés 0-100 en un appel
-//! listwise, puis fusion par moyenne des notes d'un document.
-//!
-//! La note est portée par le couple (query, document) : l'appelant passe les notes
-//! qu'il a déjà, et une passe ne bat que les documents sous leur compte. Les
-//! batches incomplets sont remplis d'ancres — des documents déjà notés de la même
-//! shortlist, pris par ancienneté.
-//!
-//! Les appels d'une passe, et les passes entre elles, sont joints : la latence est
-//! celle du plus lent, pas de la somme.
+//! A score belongs to the (query, document) pair: a pass scores only the documents
+//! short of their count, and a short batch is filled with anchors already scored.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,21 +13,21 @@ use std::time::Duration;
 use opentelemetry::KeyValue;
 use tokio::time::Instant;
 
-use lj_llm::mistral::{is_retryable_status, MistralClient, MistralError};
 use regex::Regex;
 use tracing::instrument;
 
 use crate::error::ApiError;
+use crate::rerank_pool::Grant;
 
-/// Profondeur de rerank : nombre de documents re-ordonnés. Le caller slice
+/// Rerank depth: the number of documents reordered. The caller slices
 /// `ranked[:RERANK_K]`.
 pub const RERANK_K: usize = 50;
-/// Notes visées par document avant fusion — une par passe (`scs3`).
+/// Scores aimed at per document before fusion, one a pass.
 ///
 /// Without a deadline, a second pass buys nothing over one and a third lifts the
 /// ranking significantly.
 pub const TARGET_SCORES: usize = 3;
-/// Documents par appel listwise.
+/// Documents per listwise call.
 const BATCH_SIZE: usize = 10;
 /// Hedged request: past this, a second call leaves without cancelling the first,
 /// and the first answer back wins. Set only when `deadline` is.
@@ -42,7 +36,7 @@ const BATCH_SIZE: usize = 10;
 /// [`HEDGES_PER_PASS`] would leave on most calls and none on the real straggler.
 const HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
-/// Relances autorisées par passe.
+/// Hedges allowed per pass.
 const HEDGES_PER_PASS: usize = 1;
 
 /// End-to-end latency deadline of the rerank on the live path, passed as
@@ -62,7 +56,7 @@ pub const RERANK_BUDGET_MCP: Duration = Duration::from_secs(5);
 /// the other measures something else, so the pair is held here.
 pub const RERANK_MODEL: &str = "mistral-small-2603";
 
-/// Prompt système listwise-scoring (barème std).
+/// Listwise scoring system prompt.
 const LISTWISE_SCORE_SYS: &str = concat!(
     "Tu es juriste. Pour chaque décision listée, donne un score de ",
     "pertinence 0-100 par rapport à la requête. ",
@@ -76,21 +70,96 @@ const LISTWISE_SCORE_SYS: &str = concat!(
     "Pas d'explication, pas de markdown."
 );
 
-/// Candidat passé au reranker.
+/// What the reranker reads of a decision.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RerankDoc {
+    pub decision_id: i64,
+    /// The lines the summary was written under: `[Décision]`, `[Nom d'usage]`, the
+    /// decision's classification.
+    pub header: String,
+    pub summary: String,
+    /// Codepoint bounds of the summary's body, between its opening and its outcome.
+    pub body: Option<std::ops::Range<usize>>,
+}
+
+/// How much of a summary the reranker reads.
+#[derive(Debug, Clone, Copy)]
+pub struct InputForm {
+    /// Characters of summary read, at most.
+    pub clip: usize,
+    /// Whether the model's opening sentence is read, or the summary from its body on.
+    pub opening: bool,
+}
+
+/// The form the live path sends.
+pub const INPUT: InputForm = InputForm {
+    clip: 2_000,
+    opening: true,
+};
+
+impl RerankDoc {
+    pub fn item(&self, form: InputForm) -> RerankItem {
+        let from = match (form.opening, &self.body) {
+            (false, Some(body)) => self
+                .summary
+                .char_indices()
+                .nth(body.start)
+                .map_or(self.summary.len(), |(i, _)| i),
+            _ => 0,
+        };
+        RerankItem {
+            decision_id: self.decision_id,
+            head: self.header.clone(),
+            body: clip(self.summary[from..].trim_start(), form.clip).to_string(),
+        }
+    }
+}
+
+/// The first `max` characters of `text`, ending on the last sentence they close
+/// past half of them, else on the last space.
+pub fn clip(text: &str, max: usize) -> &str {
+    let Some((cut, _)) = text.char_indices().nth(max) else {
+        return text;
+    };
+    let head = &text[..cut];
+    let half = head.char_indices().nth(max / 2).map_or(0, |(i, _)| i);
+    let end = match head
+        .rmatch_indices(['\n', '.'])
+        .map(|(i, _)| i)
+        .take_while(|&i| i >= half)
+        .find(|&i| ends_sentence(&text[i..]))
+    {
+        Some(i) => i + 1,
+        None => head.rfind(char::is_whitespace).unwrap_or(cut),
+    };
+    head[..end].trim_end()
+}
+
+/// Whether the stop opening `rest` closes a sentence: a line break, or a full stop
+/// before a space and a capital, which « article L. 223-23 » is not.
+fn ends_sentence(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    if chars.next() == Some('\n') {
+        return true;
+    }
+    match chars.next() {
+        None => true,
+        Some(c) if c.is_whitespace() => chars.next().is_none_or(char::is_uppercase),
+        Some(_) => false,
+    }
+}
+
+/// A document as one listwise call shows it: its head line, then its body.
 #[derive(Debug, Clone)]
 pub struct RerankItem {
     pub decision_id: i64,
-    pub title: String,
-    pub summary: String,
+    pub head: String,
+    pub body: String,
 }
 
-fn body_text(item: &RerankItem) -> &str {
-    &item.summary
-}
-
-/// Parse `1: <score>\n2: <score>...` → liste de `k` scores (`None` si ≠ k).
+/// Parses `1: <score>\n2: <score>...` into `k` scores, `None` when not exactly `k`.
 fn parse_listwise_scores(content: &str, k: usize) -> Option<Vec<f64>> {
-    let re = Regex::new(r"^\s*(\d+)\s*[:.\-]\s*(\d+(?:\.\d+)?)").expect("regex statique valide");
+    let re = Regex::new(r"^\s*(\d+)\s*[:.\-]\s*(\d+(?:\.\d+)?)").expect("valid static regex");
     let mut scores: HashMap<usize, f64> = HashMap::new();
     for line in content.lines() {
         let line = line.trim();
@@ -108,74 +177,34 @@ fn parse_listwise_scores(content: &str, k: usize) -> Option<Vec<f64>> {
     Some((1..=k).map(|i| scores[&i]).collect())
 }
 
-/// Un appel Mistral via le client partagé ([`lj_llm::mistral`]), température 0.
-///
-/// Retry propre au rerank, sans sommeil : 401 (clé morte) et 429 / 5xx / erreur
-/// transport sont retentés immédiatement, l'admission par quota faisant l'attente
-/// et la rotation changeant de clé ; un 4xx non-retryable échoue franchement. La
-/// borne est le pool — une tentative par clé vivante — et le plafond de temps le
-/// `timeout_at` de [`score_pass`].
-async fn mistral_chat(
-    client: &MistralClient,
-    system: &str,
-    user: &str,
-) -> Result<String, ApiError> {
-    let mut last_err = String::new();
-    let attempts = client.live_key_count();
-    for attempt in 0..attempts {
-        match client.chat(system, user, None).await {
-            Ok(content) => return Ok(content),
-            Err(MistralError::Status(401)) => last_err = "401".into(),
-            Err(MistralError::Status(code)) if !is_retryable_status(code) => {
-                return Err(ApiError::Internal(format!("mistral: status {code}")));
-            }
-            Err(e) => {
-                last_err = e.to_string();
-                tracing::warn!(
-                    error = %e,
-                    attempt = attempt + 1,
-                    "rerank mistral retry"
-                );
-            }
-        }
-    }
-    Err(ApiError::Internal(format!(
-        "mistral: échec sur les {attempts} clés vivantes ({last_err})"
-    )))
-}
-
-fn build_listwise_prompt(query: &str, items: &[(&str, &str)]) -> String {
+fn build_listwise_prompt(query: &str, items: &[RerankItem]) -> String {
     let mut lines: Vec<String> = vec![
         format!("Requête : {query}"),
         String::new(),
         "Décisions :".to_string(),
     ];
-    for (i, (title, body)) in items.iter().enumerate() {
-        lines.push(format!("\n[{}] {title}", i + 1));
-        lines.push((*body).to_string());
+    for (i, item) in items.iter().enumerate() {
+        lines.push(format!("\n[{}] {}", i + 1, item.head));
+        lines.push(item.body.clone());
     }
     lines.join("\n")
 }
 
-/// 1 appel listwise-scoring sur `batch` (≤ ~10 docs) → `{decision_id: score}`.
-/// Sur parse fail : score de repli = rang inversé dans le batch.
-#[instrument(skip(client, batch), fields(n = batch.len()))]
+/// One listwise call over `batch`, `{decision_id: score}`. An answer that does not
+/// parse scores the batch by its reversed input order.
+#[instrument(skip(grant, batch), fields(n = batch.len()))]
 async fn listwise_score_batch(
-    client: &MistralClient,
+    grant: &Grant,
     query: &str,
     batch: &[RerankItem],
 ) -> Result<HashMap<i64, f64>, ApiError> {
-    let pairs: Vec<(&str, &str)> = batch
-        .iter()
-        .map(|it| (it.title.as_str(), body_text(it)))
-        .collect();
-    let prompt = build_listwise_prompt(query, &pairs);
-    let content = mistral_chat(client, LISTWISE_SCORE_SYS, &prompt).await?;
+    let prompt = build_listwise_prompt(query, batch);
+    let content = grant.call(LISTWISE_SCORE_SYS, &prompt).await?;
     match parse_listwise_scores(&content, batch.len()) {
         None => {
             tracing::warn!(
                 n = batch.len(),
-                "listwise scoring parse fail — fallback to input order"
+                "listwise scoring parse fail, falling back to the input order"
             );
             Ok(batch
                 .iter()
@@ -191,30 +220,29 @@ async fn listwise_score_batch(
     }
 }
 
-/// Scores d'une passe, avec la couverture qui les a produits.
+/// A pass's scores, with the coverage that produced them.
 struct PassScores {
     scores: HashMap<i64, f64>,
     batches_ok: usize,
     batches_total: usize,
-    /// Relances parties sur cette passe (au plus [`HEDGES_PER_PASS`]).
+    /// Hedges fired on this pass, [`HEDGES_PER_PASS`] at most.
     hedges_fired: usize,
-    /// Relances qui ont devancé l'appel qu'elles doublaient.
+    /// Hedges that beat the call they doubled.
     hedges_won: usize,
 }
 
-/// Notes d'un document pour une query donnée, de la plus ancienne à la plus
-/// récente.
+/// A document's scores for a given query, oldest first.
 #[derive(Clone, Debug)]
 pub struct DocScores {
-    /// Au plus [`TARGET_SCORES`] notes — au-delà, la plus ancienne sort.
+    /// [`TARGET_SCORES`] at most: past that, the oldest leaves.
     pub scores: Vec<f64>,
-    /// Tour où la dernière note a été posée. Ordonne le choix des ancres.
+    /// Round the last score was set at. Orders the choice of anchors.
     pub stamped: Instant,
 }
 
 impl DocScores {
-    /// Verse `fresh` dans les notes existantes et ne garde que les
-    /// [`TARGET_SCORES`] dernières. Point unique de la règle de fenêtre.
+    /// Pours `fresh` into the existing scores and keeps the last [`TARGET_SCORES`].
+    /// The window rule's single point.
     pub fn merged(existing: Option<DocScores>, fresh: &[f64], at: Instant) -> DocScores {
         let mut scores = existing.map(|d| d.scores).unwrap_or_default();
         scores.extend_from_slice(fresh);
@@ -228,8 +256,8 @@ impl DocScores {
     }
 }
 
-/// Documents à noter à la passe `pass` : ceux dont le compte de notes en cache
-/// est encore sous [`TARGET_SCORES`] à ce rang.
+/// Documents to score at pass `pass`: those whose cached count is still under
+/// [`TARGET_SCORES`] at that rank.
 fn pass_pool<'a>(
     items: &'a [RerankItem],
     cached: &HashMap<i64, DocScores>,
@@ -244,9 +272,9 @@ fn pass_pool<'a>(
         .collect()
 }
 
-/// Permute `pool` (seed déterministe), stratifie en slices verticales de
-/// ~[`BATCH_SIZE`] documents, et complète chaque batch court avec des `anchors`,
-/// données du plus ancien au plus récent.
+/// Shuffles `pool` (deterministic seed), stratifies it into vertical slices of
+/// about [`BATCH_SIZE`] documents, and fills each short batch with `anchors`, given
+/// oldest first.
 fn build_batches(pool: &[&RerankItem], anchors: &[&RerankItem], seed: u64) -> Vec<Vec<RerankItem>> {
     if pool.is_empty() {
         return Vec::new();
@@ -280,74 +308,122 @@ fn build_batches(pool: &[&RerankItem], anchors: &[&RerankItem], seed: u64) -> Ve
     batches
 }
 
-/// Pourquoi un batch n'a pas rendu ses notes. `Echeance` est le régime prévu
-/// sous charge, `Amont` un échec du reranker : deux lignes de log distinctes.
-enum BatchPerdu {
-    Echeance,
-    Amont(ApiError),
+/// The calls a rerank will make, pass by pass, laid out before any leaves so that
+/// the account is chosen on what they cost.
+pub struct Shortlist {
+    items: Vec<RerankItem>,
+    /// `(seed, batches)` of each pass with documents to score.
+    passes: Vec<(u64, Vec<Vec<RerankItem>>)>,
 }
 
-/// Note en parallèle les batches d'une passe → une note par document envoyé,
-/// ancres comprises.
-///
-/// Ne rend pas d'erreur : un batch perdu (échec Mistral ou `deadline` atteint) est
-/// retiré du décompte et les autres sont conservés.
-#[instrument(skip(client, query, pool, anchors, sink), fields(n = pool.len()))]
+impl Shortlist {
+    /// The first [`RERANK_K`] of `items`, each scored until it holds
+    /// [`TARGET_SCORES`] with `cached`. Fewer than three documents make no call.
+    pub fn new(items: Vec<RerankItem>, cached: &HashMap<i64, DocScores>) -> Shortlist {
+        let items: Vec<RerankItem> = items.into_iter().take(RERANK_K).collect();
+        let mut passes = Vec::new();
+        if items.len() >= 3 {
+            for pass in 0..TARGET_SCORES {
+                let pool = pass_pool(&items, cached, pass);
+                if pool.is_empty() {
+                    continue;
+                }
+                let needy: std::collections::HashSet<i64> =
+                    pool.iter().map(|it| it.decision_id).collect();
+                let mut anchors: Vec<&RerankItem> = items
+                    .iter()
+                    .filter(|it| !needy.contains(&it.decision_id))
+                    .collect();
+                anchors.sort_by_key(|it| cached.get(&it.decision_id).map(|d| d.stamped));
+                passes.push((pass as u64, build_batches(&pool, &anchors, pass as u64)));
+            }
+        }
+        Shortlist { items, passes }
+    }
+
+    /// The first `n` passes alone: from an empty cache, `n` scores a document.
+    pub fn first_passes(mut self, n: usize) -> Shortlist {
+        self.passes.truncate(n);
+        self
+    }
+
+    pub fn calls(&self) -> usize {
+        self.passes.iter().map(|(_, batches)| batches.len()).sum()
+    }
+
+    /// Bytes of prompt the calls send in all.
+    pub fn prompt_bytes(&self, query: &str) -> usize {
+        self.passes
+            .iter()
+            .flat_map(|(_, batches)| batches)
+            .map(|batch| LISTWISE_SCORE_SYS.len() + build_listwise_prompt(query, batch).len())
+            .sum()
+    }
+}
+
+/// Why a batch gave back no scores. `Deadline` is the expected regime under load,
+/// `Upstream` a reranker failure: two distinct log lines.
+enum BatchLost {
+    Deadline,
+    Upstream(ApiError),
+}
+
+/// Scores a pass's batches in parallel: one score per document sent, anchors
+/// included. A lost batch (a Mistral failure or `deadline` reached) leaves the
+/// count, and the others are kept.
+#[instrument(skip(grant, query, batches, sink), fields(n = batches.len()))]
 async fn score_pass(
-    client: Arc<MistralClient>,
+    grant: &Grant,
     query: &str,
-    pool: &[&RerankItem],
-    anchors: &[&RerankItem],
+    batches: Vec<Vec<RerankItem>>,
     seed: u64,
     deadline: Option<Instant>,
     sink: &ScoreSink,
 ) -> PassScores {
-    let mut handles = Vec::new();
-    let hedges = Arc::new(std::sync::atomic::AtomicUsize::new(HEDGES_PER_PASS));
-    let hedges_won = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    for b in build_batches(pool, anchors, seed) {
-        let client = Arc::clone(&client);
-        let query = query.to_string();
-        let sink = Arc::clone(sink);
-        let hedges = Arc::clone(&hedges);
-        let hedges_won = Arc::clone(&hedges_won);
-        handles.push(async move {
-            let scored = async {
-                let primary = listwise_score_batch(&client, &query, &b);
-                let Some(hedge_after) = deadline.map(|_| HEDGE_AFTER) else {
-                    return primary.await;
-                };
-                tokio::pin!(primary);
-                tokio::select! {
-                    r = &mut primary => r,
-                    _ = tokio::time::sleep(hedge_after) => {
-                        use std::sync::atomic::Ordering::Relaxed;
-                        if hedges.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
-                            return (&mut primary).await;
-                        }
-                        tracing::debug!(seed, n = b.len(), "rerank batch retried");
-                        let hedge = listwise_score_batch(&client, &query, &b);
-                        tokio::pin!(hedge);
-                        tokio::select! {
-                            r = &mut primary => r,
-                            r = &mut hedge => {
-                                hedges_won.fetch_add(1, Relaxed);
-                                r
-                            }
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let hedges = AtomicUsize::new(HEDGES_PER_PASS);
+    let hedges_won = AtomicUsize::new(0);
+    let (hedges, hedges_won) = (&hedges, &hedges_won);
+    let handles = batches.into_iter().map(|b| async move {
+        let scored = async {
+            let primary = listwise_score_batch(grant, query, &b);
+            let Some(hedge_after) = deadline.map(|_| HEDGE_AFTER) else {
+                return primary.await;
+            };
+            tokio::pin!(primary);
+            tokio::select! {
+                r = &mut primary => r,
+                _ = tokio::time::sleep(hedge_after) => {
+                    if hedges.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
+                        return (&mut primary).await;
+                    }
+                    let bytes = LISTWISE_SCORE_SYS.len() + build_listwise_prompt(query, &b).len();
+                    if !grant.try_more(bytes) {
+                        hedges.fetch_add(1, Relaxed);
+                        return (&mut primary).await;
+                    }
+                    tracing::debug!(seed, n = b.len(), "rerank batch retried");
+                    let hedge = listwise_score_batch(grant, query, &b);
+                    tokio::pin!(hedge);
+                    tokio::select! {
+                        r = &mut primary => r,
+                        r = &mut hedge => {
+                            hedges_won.fetch_add(1, Relaxed);
+                            r
                         }
                     }
                 }
-            };
-            match deadline {
-                Some(t) => match tokio::time::timeout_at(t, scored).await {
-                    Ok(r) => r.map_err(BatchPerdu::Amont),
-                    Err(_) => Err(BatchPerdu::Echeance),
-                },
-                None => scored.await.map_err(BatchPerdu::Amont),
             }
-            .inspect(|m: &HashMap<i64, f64>| sink(m.clone()))
-        });
-    }
+        };
+        match deadline {
+            Some(t) => match tokio::time::timeout_at(t, scored).await {
+                Ok(r) => r.map_err(BatchLost::Upstream),
+                Err(_) => Err(BatchLost::Deadline),
+            },
+            None => scored.await.map_err(BatchLost::Upstream),
+        }
+        .inspect(|m: &HashMap<i64, f64>| sink(m.clone()))
+    });
     let results = futures::future::join_all(handles).await;
 
     let batches_total = results.len();
@@ -359,11 +435,11 @@ async fn score_pass(
                 batches_ok += 1;
                 scores.extend(m);
             }
-            Err(BatchPerdu::Echeance) => tracing::warn!(
+            Err(BatchLost::Deadline) => tracing::warn!(
                 seed,
                 "rerank batch cut on the latency deadline, merging on the remaining scores"
             ),
-            Err(BatchPerdu::Amont(err)) => tracing::warn!(
+            Err(BatchLost::Upstream(err)) => tracing::warn!(
                 error = %err,
                 seed,
                 "rerank batch lost on a reranker error, merging on the remaining scores"
@@ -374,21 +450,21 @@ async fn score_pass(
         scores,
         batches_ok,
         batches_total,
-        hedges_fired: HEDGES_PER_PASS - hedges.load(std::sync::atomic::Ordering::Relaxed),
-        hedges_won: hedges_won.load(std::sync::atomic::Ordering::Relaxed),
+        hedges_fired: HEDGES_PER_PASS - hedges.load(Relaxed),
+        hedges_won: hedges_won.load(Relaxed),
     }
 }
 
-/// Fusionne les notes par document en un ordre de pertinence décroissante.
+/// Fuses the scores of each document into a decreasing relevance order.
 ///
-/// Moyenne par document sur les seules notes qu'il porte : le barème étant absolu
-/// (0-100), un document noté 2 fois sur 3 reste comparable à un document noté 3
-/// fois, et des notes de tours différents se mélangent.
+/// Mean per document over the scores it holds: the scale being absolute (0-100), a
+/// document scored twice out of three stays comparable to one scored three times,
+/// and scores from different rounds mix.
 ///
-/// Un document sans aucune note garde son rang de récupération ; les notés se
-/// reclassent autour de lui. `Err` seulement si aucun document n'a de note.
+/// A document with no score keeps its retrieval rank, and the scored ones reorder
+/// around it. `Err` only if no document has a score.
 ///
-/// Tri stable depuis l'ordre d'entrée : à moyenne égale, l'ordre RRF tranche.
+/// Stable sort from the input order: on equal means, the RRF order decides.
 pub fn fuse_scores(ids: &[i64], scores: &HashMap<i64, Vec<f64>>) -> Result<Vec<i64>, ApiError> {
     let noted = |d: &i64| scores.get(d).is_some_and(|v| !v.is_empty());
 
@@ -402,7 +478,7 @@ pub fn fuse_scores(ids: &[i64], scores: &HashMap<i64, Vec<f64>>) -> Result<Vec<i
         .collect();
     if means.is_empty() {
         return Err(ApiError::Internal(format!(
-            "rerank: aucun des {} documents n'a de note",
+            "rerank: none of the {} documents has a score",
             ids.len()
         )));
     }
@@ -419,7 +495,7 @@ pub fn fuse_scores(ids: &[i64], scores: &HashMap<i64, Vec<f64>>) -> Result<Vec<i
         .iter()
         .map(|d| {
             if noted(d) {
-                next.next().expect("un noté par place notée")
+                next.next().expect("one scored per scored slot")
             } else {
                 *d
             }
@@ -427,46 +503,44 @@ pub fn fuse_scores(ids: &[i64], scores: &HashMap<i64, Vec<f64>>) -> Result<Vec<i
         .collect())
 }
 
-/// Ordre fusionné sur les seules notes déjà en cache, si **chaque** document de
-/// `items` a son compte de [`TARGET_SCORES`]. `None` dès qu'un appel reste dû.
-pub fn cached_order(items: &[RerankItem], cached: &HashMap<i64, DocScores>) -> Option<Vec<i64>> {
-    if items.len() < 3 || !pass_pool(items, cached, 0).is_empty() {
+/// Fused order on the cached scores alone, if **every** one of `ids` holds its
+/// [`TARGET_SCORES`]. `None` as soon as one call is still due.
+pub fn cached_order(ids: &[i64], cached: &HashMap<i64, DocScores>) -> Option<Vec<i64>> {
+    let full = |d: &i64| {
+        cached
+            .get(d)
+            .is_some_and(|s| s.scores.len() >= TARGET_SCORES)
+    };
+    if ids.len() < 3 || !ids.iter().all(full) {
         return None;
     }
     let scores = cached
         .iter()
         .map(|(did, d)| (*did, d.scores.clone()))
         .collect();
-    let ids: Vec<i64> = items.iter().map(|it| it.decision_id).collect();
-    fuse_scores(&ids, &scores).ok()
+    fuse_scores(ids, &scores).ok()
 }
 
-/// Puits de notes : reçoit les notes d'un batch dès son retour, sans attendre ses
-/// sœurs ni la fin du rerank. Appelé depuis les futures de batch, donc
-/// `Send + Sync`, et non-bloquant.
+/// Score sink: takes a batch's scores as soon as it is back, without waiting for its
+/// siblings or the end of the rerank. Called from the batch futures, so
+/// `Send + Sync`, and non-blocking.
 pub type ScoreSink = Arc<dyn Fn(HashMap<i64, f64>) + Send + Sync>;
 
-/// Puits qui jette tout.
+/// A sink that drops everything.
 pub fn discard_scores() -> ScoreSink {
     Arc::new(|_| {})
 }
 
-/// Reranke `items` (max 50) via `scs3_small_lws10x5_sum`.
+/// Reranks a [`Shortlist`] on the account `grant` holds, and returns the
+/// `decision_id`s in the new order. A shortlist under three documents comes back as
+/// it is.
 ///
-/// Retourne les `decision_id` dans le nouvel ordre, taille ≤ [`RERANK_K`].
-/// Sur shortlist < 3 docs : retourne tel quel.
-///
-/// `cached` : notes déjà connues par `decision_id`, pour cette query. Seuls les
-/// documents sous [`TARGET_SCORES`] sont battus.
-///
-/// `sink` : reçoit les notes de chaque batch dès son retour (cf. [`ScoreSink`]).
-/// C'est lui, pas la valeur de retour, qui alimente le cache de l'appelant.
-///
-/// `deadline` : échéance de bout en bout. `Some` sur le chemin live
-/// ([`RERANK_BUDGET`]) — au-delà, les appels en vol sont abandonnés et la fusion
-/// se fait sur les notes arrivées. `None` au banc.
-#[instrument(skip(items, client, cached, sink), fields(
-    n = items.len(),
+/// `cached` holds the scores the shortlist was laid out with. `sink` takes each
+/// batch's scores as it comes back, and feeds the caller's cache. `deadline` is end
+/// to end, `Some` on the live path ([`RERANK_BUDGET`]): past it, the calls in flight
+/// are dropped and the fusion runs on the scores that arrived.
+#[instrument(skip(shortlist, grant, cached, sink), fields(
+    n = shortlist.items.len(),
     librejustice.rerank.outcome = tracing::field::Empty,
     librejustice.rerank.batches_ok = tracing::field::Empty,
     librejustice.rerank.batches_total = tracing::field::Empty,
@@ -474,43 +548,28 @@ pub fn discard_scores() -> ScoreSink {
     librejustice.rerank.docs_unscored = tracing::field::Empty,
     librejustice.rerank.hedges_fired = tracing::field::Empty,
     librejustice.rerank.hedges_won = tracing::field::Empty,
+    librejustice.rerank.lane = tracing::field::Empty,
+    librejustice.rerank.tokens = tracing::field::Empty,
 ))]
 pub async fn rerank_shortlist(
-    items: Vec<RerankItem>,
+    shortlist: Shortlist,
     query: &str,
-    client: Arc<MistralClient>,
+    grant: &Grant,
     deadline: Option<Instant>,
     cached: &HashMap<i64, DocScores>,
     sink: ScoreSink,
 ) -> Result<Vec<i64>, ApiError> {
+    let Shortlist { items, passes } = shortlist;
     if items.len() < 3 {
         return Ok(items.into_iter().map(|it| it.decision_id).collect());
     }
-    let items: Vec<RerankItem> = items.into_iter().take(RERANK_K).collect();
 
-    let mut pass_handles = Vec::new();
-    for pass in 0..TARGET_SCORES {
-        let pool = pass_pool(&items, cached, pass);
-        if pool.is_empty() {
-            continue;
-        }
-        let anchors: Vec<&RerankItem> = {
-            let needy: std::collections::HashSet<i64> =
-                pool.iter().map(|it| it.decision_id).collect();
-            let mut rest: Vec<&RerankItem> = items
-                .iter()
-                .filter(|it| !needy.contains(&it.decision_id))
-                .collect();
-            rest.sort_by_key(|it| cached.get(&it.decision_id).map(|d| d.stamped));
-            rest
-        };
-        let client = Arc::clone(&client);
-        let sink = Arc::clone(&sink);
-        pass_handles.push(async move {
-            score_pass(client, query, &pool, &anchors, pass as u64, deadline, &sink).await
-        });
-    }
-    let passes = futures::future::join_all(pass_handles).await;
+    let passes = futures::future::join_all(
+        passes
+            .into_iter()
+            .map(|(seed, batches)| score_pass(grant, query, batches, seed, deadline, &sink)),
+    )
+    .await;
 
     let batches_ok: usize = passes.iter().map(|s| s.batches_ok).sum();
     let batches_total: usize = passes.iter().map(|s| s.batches_total).sum();
@@ -550,7 +609,7 @@ pub async fn rerank_shortlist(
     span.record("librejustice.rerank.outcome", outcome);
     lj_telemetry::meter()
         .u64_counter("search.rerank.outcome")
-        .with_description("Reranks de recherche, par qualité de sortie.")
+        .with_description("Search reranks, by quality of the outcome.")
         .build()
         .add(1, &[KeyValue::new("outcome", outcome)]);
     span.record("librejustice.rerank.batches_ok", batches_ok);
@@ -559,6 +618,8 @@ pub async fn rerank_shortlist(
     span.record("librejustice.rerank.docs_unscored", docs_unscored);
     span.record("librejustice.rerank.hedges_fired", hedges_fired);
     span.record("librejustice.rerank.hedges_won", hedges_won);
+    span.record("librejustice.rerank.lane", grant.lane());
+    span.record("librejustice.rerank.tokens", grant.billed());
 
     let order = fused?;
     let query_head: String = query.chars().take(80).collect();
@@ -566,8 +627,8 @@ pub async fn rerank_shortlist(
     Ok(order)
 }
 
-/// Mélange déterministe de `slice` à partir de `seed` : Fisher-Yates backward
-/// piloté par un PRNG SplitMix64.
+/// Deterministic shuffle of `slice` from `seed`: backward Fisher-Yates driven by a
+/// SplitMix64 generator.
 fn shuffle_deterministic(slice: &mut [usize], seed: u64) {
     let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut next = || {
@@ -595,8 +656,8 @@ mod tests {
         ids.iter()
             .map(|&decision_id| RerankItem {
                 decision_id,
-                title: String::new(),
-                summary: String::new(),
+                head: String::new(),
+                body: String::new(),
             })
             .collect()
     }
@@ -645,7 +706,7 @@ mod tests {
         assert_eq!(fuse_scores(&[7, 3, 5], &s).unwrap(), vec![7, 3, 5]);
     }
 
-    /// Notes en cache, toutes estampillées au même tour.
+    /// Cached scores, all stamped at the same round.
     fn cache(pairs: &[(i64, &[f64])]) -> HashMap<i64, DocScores> {
         let now = Instant::now();
         pairs
@@ -680,9 +741,13 @@ mod tests {
         for pass in 0..TARGET_SCORES {
             assert_eq!(pool_ids(&it, &empty, pass).len(), 50);
         }
-        let batches = build_batches(&pass_pool(&it, &empty, 0), &[], 0);
-        assert_eq!(batches.len(), 5);
-        assert!(batches.iter().all(|b| b.len() == BATCH_SIZE));
+        let shortlist = Shortlist::new(it, &empty);
+        assert_eq!(shortlist.calls(), 15);
+        assert!(shortlist
+            .passes
+            .iter()
+            .flat_map(|(_, b)| b)
+            .all(|b| b.len() == BATCH_SIZE));
     }
 
     #[test]
@@ -708,9 +773,8 @@ mod tests {
 
     #[test]
     fn anchors_are_taken_oldest_first_and_never_twice_in_a_pass() {
-        // L'appelant trie les ancres par ancienneté ; `build_batches` les
-        // consomme dans l'ordre reçu, sans revenir en arrière tant qu'il en
-        // reste. Deux batches courts ne voient donc pas les mêmes voisins.
+        // `build_batches` takes the anchors in the order given, never going back
+        // while some are left: two short batches do not see the same neighbours.
         let all = items(&(1..=40).collect::<Vec<_>>());
         let pool: Vec<&RerankItem> = all[..12].iter().collect();
         let anchors: Vec<&RerankItem> = all[12..].iter().collect();
@@ -722,7 +786,6 @@ mod tests {
             .map(|b| ids(b).difference(&needy).copied().collect())
             .collect();
         assert!(padding[0].is_disjoint(&padding[1]));
-        // Les 8 ancres servies sont les 8 premières fournies (les plus vieilles).
         let served: std::collections::HashSet<i64> =
             padding[0].union(&padding[1]).copied().collect();
         assert_eq!(served, (13..=20).collect());
@@ -733,11 +796,11 @@ mod tests {
         let it = items(&[1, 2, 3]);
         let full = |v: f64| vec![v; TARGET_SCORES];
         let cached = cache(&[(1, &full(10.0)), (2, &full(90.0)), (3, &full(50.0))]);
-        assert_eq!(cached_order(&it, &cached), Some(vec![2, 3, 1]));
-        // Une seule note manquante suffit à redemander un tour.
+        assert_eq!(cached_order(&[1, 2, 3], &cached), Some(vec![2, 3, 1]));
+        assert_eq!(Shortlist::new(it.clone(), &cached).calls(), 0);
         let short = full(10.0)[1..].to_vec();
         let partial = cache(&[(1, &short), (2, &full(90.0)), (3, &full(50.0))]);
-        assert_eq!(cached_order(&it, &partial), None);
+        assert_eq!(cached_order(&[1, 2, 3], &partial), None);
     }
 
     #[test]
@@ -753,6 +816,44 @@ mod tests {
     }
 
     #[test]
+    fn clip_ends_on_a_sentence_past_half_else_on_a_word() {
+        let text = "La cour casse. Le pourvoi soulevait la question de la prescription.";
+        assert_eq!(clip(text, 200), text);
+        assert_eq!(clip(text, 20), "La cour casse.");
+        assert_eq!(clip(text, 30), "La cour casse. Le pourvoi");
+        assert_eq!(
+            clip(text, 50),
+            "La cour casse. Le pourvoi soulevait la question"
+        );
+        let cite = "Le délai court selon l'article L. 223-23 du code de commerce. Le gérant";
+        assert_eq!(
+            clip(cite, 45),
+            "Le délai court selon l'article L. 223-23 du"
+        );
+    }
+
+    #[test]
+    fn an_item_reads_from_the_body_when_the_opening_is_left_out() {
+        let doc = RerankDoc {
+            decision_id: 1,
+            header: "[Décision] Cour de cassation".into(),
+            summary: "Ouverture. Corps de la règle. Issue.".into(),
+            body: Some(11..29),
+        };
+        let with = doc.item(InputForm {
+            clip: 100,
+            opening: true,
+        });
+        assert_eq!(with.body, "Ouverture. Corps de la règle. Issue.");
+        let without = doc.item(InputForm {
+            clip: 100,
+            opening: false,
+        });
+        assert_eq!(without.body, "Corps de la règle. Issue.");
+        assert_eq!(without.head, "[Décision] Cour de cassation");
+    }
+
+    #[test]
     fn parse_ok_colon() {
         let content = "1: 90\n2: 30\n3: 70";
         let scores = parse_listwise_scores(content, 3).unwrap();
@@ -761,7 +862,6 @@ mod tests {
 
     #[test]
     fn parse_ok_dot_and_dash_separators() {
-        // Le séparateur accepté est `[:.\-]`.
         let content = "1. 50\n2- 10\n3: 80.5";
         let scores = parse_listwise_scores(content, 3).unwrap();
         assert_eq!(scores, vec![50.0, 10.0, 80.5]);
@@ -769,13 +869,11 @@ mod tests {
 
     #[test]
     fn parse_fail_wrong_count() {
-        // Manque l'index 3 → None.
         assert!(parse_listwise_scores("1: 90\n2: 30", 3).is_none());
     }
 
     #[test]
     fn parse_ignores_out_of_range_index() {
-        // Index 5 hors [1..=3] ignoré ; il manque donc l'index 3 → None.
         assert!(parse_listwise_scores("1: 90\n2: 30\n5: 70", 3).is_none());
     }
 
@@ -788,9 +886,14 @@ mod tests {
 
     #[test]
     fn build_prompt_numbers_from_one() {
+        let item = |head: &str, body: &str| RerankItem {
+            decision_id: 0,
+            head: head.into(),
+            body: body.into(),
+        };
         let prompt = build_listwise_prompt(
             "expulsion",
-            &[("CE 2024", "corps A"), ("CA 2023", "corps B")],
+            &[item("CE 2024", "corps A"), item("CA 2023", "corps B")],
         );
         assert!(prompt.starts_with("Requête : expulsion\n\nDécisions :"));
         assert!(prompt.contains("[1] CE 2024"));
@@ -804,11 +907,10 @@ mod tests {
         let mut b: Vec<usize> = (0..50).collect();
         shuffle_deterministic(&mut a, 0);
         shuffle_deterministic(&mut b, 0);
-        assert_eq!(a, b, "même seed → même ordre");
+        assert_eq!(a, b, "same seed, same order");
         let mut sorted = a.clone();
         sorted.sort_unstable();
-        assert_eq!(sorted, (0..50).collect::<Vec<_>>(), "permutation valide");
-        // seeds différents → ordres différents (avec très haute probabilité).
+        assert_eq!(sorted, (0..50).collect::<Vec<_>>(), "a valid permutation");
         let mut c: Vec<usize> = (0..50).collect();
         shuffle_deterministic(&mut c, 1);
         assert_ne!(a, c);

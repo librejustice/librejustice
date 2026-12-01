@@ -344,7 +344,7 @@ fn decision_card(preview: DecisionPreview) -> AnyView {
                 preview.summary_quote.as_ref(),
                 preview.summary_body.as_ref(),
             )
-            .text
+            .plain()
         })
         .unwrap_or_default();
     view! {

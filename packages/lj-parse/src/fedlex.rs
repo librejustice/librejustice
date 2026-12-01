@@ -127,9 +127,60 @@ pub fn fedlex_articles(xml: &str) -> Result<Vec<ConsolidatedArticle>, String> {
     Ok(out)
 }
 
+/// A treaty that numbers no article, a declaration or an exchange of notes: its preamble and body
+/// as one article without a number, a paragraph per line.
+pub fn fedlex_unnumbered(xml: &str) -> Result<Vec<ConsolidatedArticle>, String> {
+    let tree = Tree::parse(&xml.replace("<br/>", " "))?;
+    let lines: Vec<String> = (0..tree.nodes.len())
+        .filter(|&i| tree.nodes[i].tag == "p")
+        .filter(|&i| {
+            let mut within = false;
+            for tag in tree.ancestors(i).map(|a| tree.nodes[a].tag.as_str()) {
+                match tag {
+                    "p" => return false,
+                    t if NOTES.contains(&t) => return false,
+                    "preamble" | "body" => within = true,
+                    _ => {}
+                }
+            }
+            within
+        })
+        .map(|i| text(&tree, i))
+        .filter(|t| !t.is_empty())
+        .collect();
+    Ok(match lines.is_empty() {
+        true => Vec::new(),
+        false => vec![ConsolidatedArticle {
+            num: String::new(),
+            title_path: None,
+            texte: lines.join("\n"),
+            nota: None,
+        }],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_treaty_without_articles_is_one_article_of_its_preamble_and_body() {
+        let xml = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><akomaNtoso xmlns="http://docs.oasis-open.org/legaldocml/ns/akn/3.0"><act>"#,
+            "<preface><p><docTitle>Déclaration</docTitle></p></preface>",
+            "<preamble><p>Le Conseil fédéral suisse<br/>et le Gouvernement italien,</p>",
+            "<p>Ces dispositions demeureront en vigueur.<authorialNote><p>Dénoncée.</p></authorialNote></p></preamble>",
+            "<body><signature><p>Fait à Berne, le 15 octobre 1875.</p></signature></body>",
+            "</act></akomaNtoso>",
+        );
+        let arts = fedlex_unnumbered(xml).unwrap();
+        assert_eq!(arts.len(), 1);
+        assert_eq!(arts[0].num, "");
+        assert_eq!(
+            arts[0].texte,
+            "Le Conseil fédéral suisse et le Gouvernement italien,\nCes dispositions demeureront en vigueur.\nFait à Berne, le 15 octobre 1875."
+        );
+    }
 
     fn act(body: &str) -> String {
         format!(

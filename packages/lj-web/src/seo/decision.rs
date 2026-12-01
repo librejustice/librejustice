@@ -123,7 +123,7 @@ pub fn meta_description(detail: &DecisionDetail, title: &str) -> String {
             detail.summary_quote.as_ref(),
             detail.summary_body.as_ref(),
         )
-        .text
+        .plain()
     });
     let raw = match shown.as_deref() {
         Some(summary) => first_paragraph(summary),

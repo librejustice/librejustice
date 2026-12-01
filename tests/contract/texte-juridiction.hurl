@@ -2,7 +2,7 @@
 # CONTRACT TESTS: the jurisdiction segment of a text URL
 #   GET /internal/norm/{juridiction}/{code}[/{num}]
 #   GET /texte/{code}/… redirigé en 308 vers la forme neuve
-# {{base}} = host root.
+# {{base}} = the web host, {{public}} = the protocol host (/api/).
 # ============================================================================
 
 # ── The segment names who enacts, and the payload says it ───────────────────
@@ -62,10 +62,10 @@ GET {{base}}/internal/norm/zz/code-civil/1240
 HTTP 422
 
 # ── The public API carries the same segment ─────────────────────────────────
-GET {{base}}/api/norm/fr/code-civil/1240
+GET {{public}}/api/norm/fr/code-civil/1240
 HTTP 401
 
-GET {{base}}/api/texte/fr/code-civil/1240
+GET {{public}}/api/texte/fr/code-civil/1240
 [Options]
 location: false
 HTTP 308

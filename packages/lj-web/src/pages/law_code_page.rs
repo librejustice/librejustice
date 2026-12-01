@@ -14,7 +14,7 @@ use leptos::either::Either;
 use leptos::prelude::*;
 use leptos_meta::{Meta, Title};
 use leptos_router::components::A;
-use lj_dtos::{LawCodeSummary, LawSectionItem, TocEntry, INLINE_READING_MAX};
+use lj_dtos::{LawCodeSummary, LawSectionResponse, TocEntry, INLINE_READING_MAX};
 
 use crate::components::decision::DecisionLayout;
 use crate::components::layout::{CONTENT_COL, GRID_3COL, SHELL};
@@ -26,7 +26,7 @@ use crate::pages::law_page::data::{
 use crate::pages::law_page::top_cited::top_cited_block;
 use crate::pages::law_page::{rail_block, rail_item, redirection_permanente, ChronoDatePicker};
 use crate::seo::law::code_canonical_url;
-use crate::seo::OG_IMAGE;
+use crate::seo::og_image;
 
 #[component]
 pub fn LawCodePage() -> impl IntoView {
@@ -151,6 +151,8 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
     // Corps monolithique : un texte peut porter un corps, des articles, ou les deux
     // (préambule BOFiP).
     let body = summary.body.clone().filter(|b| !b.trim().is_empty());
+    let lang = summary.lang.clone();
+    let dir = crate::components::ui::text_direction(lang.as_deref());
     let publication = summary.publication.clone().unwrap_or_default();
     let noindex = summary.titre.contains(lj_vocab::PROTECTED_ACCESS_MARKER)
         || (!has_articles && body.is_none());
@@ -195,15 +197,12 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
             Some(y) => ((ui.year_n)(y), y.to_string()),
             None => (ui.undated.to_string(), "sans-date".to_string()),
         });
-        let index = format!(
-            "https://librejustice.fr/norm-index/{}",
+        let index = crate::site::web_url(&format!(
+            "/norm-index/{}",
             lj_vocab::url_segment(&summary.jurisdiction)
-        );
+        ));
         let mut items = vec![
-            (
-                crate::i18n::use_ui().shell.home,
-                "https://librejustice.fr/".to_string(),
-            ),
+            (crate::i18n::use_ui().shell.home, crate::site::web_url("/")),
             (ui.norms, index.clone()),
             (label.as_str(), format!("{index}/{fond}")),
         ];
@@ -302,6 +301,30 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
             </p>
         }
     };
+    let companions = summary.companions.clone();
+    let see_also = (!companions.is_empty()).then(|| {
+        let links = companions
+            .into_iter()
+            .map(|c| {
+                view! {
+                    <A
+                        href=c.href.unwrap_or_default()
+                        attr:class="underline-offset-4 hover:text-[var(--color-accent)] hover:underline"
+                    >
+                        {c.label}
+                    </A>
+                }
+            })
+            .collect_view();
+        view! {
+            <p class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-[var(--color-ink-muted)]">
+                <span class="text-xs uppercase tracking-[0.18em] text-[var(--color-ink-subtle)]">
+                    {crate::i18n::use_ui().search.see_also}
+                </span>
+                {links}
+            </p>
+        }
+    });
     let upcoming = summary
         .upcoming_versions
         .first()
@@ -335,7 +358,11 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
         view! {
             <section class="flex min-w-0 flex-col gap-3">
                 {heading}
-                <div class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]">
+                <div
+                    lang=lang.clone()
+                    dir=dir
+                    class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]"
+                >
                     {crate::components::search::compact_search::highlight::plain_text(b)}
                 </div>
             </section>
@@ -352,9 +379,9 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
         <Meta property="og:url" content=url.clone() />
         <Meta
             property="og:locale"
-            content=crate::i18n::use_reader_lang().get().og_locale()
+            content=crate::i18n::use_og_locale()
         />
-        <Meta property="og:image" content=OG_IMAGE />
+        <Meta property="og:image" content=og_image() />
         {noindex.then(|| view! { <Meta name="robots" content="noindex" /> })}
         <crate::seo::Canonical href=url />
         <leptos_meta::Script type_="application/ld+json">{jsonld}</leptos_meta::Script>
@@ -392,6 +419,7 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
                                 <ChronoDatePicker base=text.clone() date=chrono_date() />
                             })}
                         </div>
+                        {see_also}
                         {upcoming}
                         {abroge}
                         {publication_note(publication.corrigendum.clone())}
@@ -408,6 +436,7 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
                             code=code.clone()
                             text=text.clone()
                             juris=juris.clone()
+                            lang=lang.clone()
                         />
                     })}
                     {publication_block(ui.pub_signatories, publication.signatories.clone())}
@@ -503,10 +532,12 @@ fn CodeTocSection(
     code: String,
     text: String,
     juris: String,
+    lang: Option<String>,
 ) -> impl IntoView {
     let code = StoredValue::new(code);
     let text = StoredValue::new(text);
     let juris = StoredValue::new(juris);
+    let lang = StoredValue::new(lang);
     let date = chrono_date();
     let ui = &crate::i18n::use_ui().norm;
     view! {
@@ -522,6 +553,7 @@ fn CodeTocSection(
                     code.get_value(),
                     text.get_value(),
                     juris.get_value(),
+                    lang.get_value(),
                     date.get(),
                     ui,
                 )
@@ -535,6 +567,7 @@ fn toc_view(
     code: String,
     text: String,
     juris: String,
+    lang: Option<String>,
     date: Option<String>,
     ui: &'static crate::i18n::NormUi,
 ) -> AnyView {
@@ -553,7 +586,12 @@ fn toc_view(
             .reading
             .into_iter()
             .map(|item| {
-                crate::pages::law_section_page::section_item_view(item, &text, date.as_deref())
+                crate::pages::law_section_page::section_item_view(
+                    item,
+                    &text,
+                    date.as_deref(),
+                    lang.as_deref(),
+                )
             })
             .collect();
         return view! {
@@ -723,7 +761,7 @@ fn section_details(
     // Accordéon : la vue-lecture fetchée remplace les chips tant que la division est
     // dépliée en lecture.
     let open_reading = RwSignal::new(false);
-    let reading = RwSignal::new(None::<Vec<LawSectionItem>>);
+    let reading = RwSignal::new(None::<LawSectionResponse>);
     // Fetch en vol : un seul départ ; remis à faux sur échec (retente ensuite).
     let loading = StoredValue::new(false);
     let items_ctx = inline.clone();
@@ -759,13 +797,15 @@ fn section_details(
         move || {
             open_reading.get().then(|| {
                 let content: AnyView = match reading.get() {
-                    Some(items) => items
+                    Some(section) => section
+                        .items
                         .into_iter()
                         .map(|it| {
                             crate::pages::law_section_page::section_item_view(
                                 it,
                                 &ctx.text,
                                 ctx.date.as_deref(),
+                                section.lang.as_deref(),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -825,7 +865,7 @@ fn section_details(
 fn materialize(
     ctx: InlineRead,
     open_reading: RwSignal<bool>,
-    reading: RwSignal<Option<Vec<LawSectionItem>>>,
+    reading: RwSignal<Option<LawSectionResponse>>,
     loading: StoredValue<bool>,
 ) {
     open_reading.set(true);
@@ -842,7 +882,7 @@ fn materialize(
             // Bornée par le serveur : les corps ne sont pas là, les chips
             // disent déjà la même chose. La page section reste la lecture.
             Ok(resp) if resp.omitted.is_some() => open_reading.set(false),
-            Ok(resp) => reading.set(Some(resp.items)),
+            Ok(resp) => reading.set(Some(resp)),
             Err(_) => {
                 loading.set_value(false);
                 open_reading.set(false);
@@ -859,7 +899,7 @@ fn inline_read_control(
     href: String,
     ctx: InlineRead,
     open_reading: RwSignal<bool>,
-    reading: RwSignal<Option<Vec<LawSectionItem>>>,
+    reading: RwSignal<Option<LawSectionResponse>>,
     loading: StoredValue<bool>,
 ) -> AnyView {
     #[cfg(feature = "hydrate")]

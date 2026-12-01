@@ -55,6 +55,14 @@ pub(crate) fn jt_to_str(t: JurisdictionType) -> &'static str {
         JurisdictionType::Ddd => "DDD",
         JurisdictionType::Adlc => "ADLC",
         JurisdictionType::Amf => "AMF",
+        JurisdictionType::Cada => "CADA",
+        JurisdictionType::Ccomptes => "CCOMPTES",
+        JurisdictionType::Caf => "CAF",
+        JurisdictionType::Crtc => "CRTC",
+        JurisdictionType::Cdbf => "CDBF",
+        JurisdictionType::Ceds => "CEDS",
+        JurisdictionType::Onu => "ONU",
+        JurisdictionType::Cij => "CIJ",
         JurisdictionType::Comeu => "COMEU",
         JurisdictionType::CourSupreme => "COUR_SUPREME",
         JurisdictionType::CourCassation => "COUR_CASSATION",
@@ -272,8 +280,11 @@ pub(crate) fn build_facet_filter(
     if !ref_clauses.is_empty() {
         match table {
             FilterTable::Decisions => clauses.extend(ref_clauses),
+            // The seat GIN is partial on live decisions: without this clause a
+            // narrow seat scope reads `decisions` whole.
             FilterTable::Chunks => clauses.push(format!(
-                "EXISTS (SELECT 1 FROM decisions fd WHERE fd.id = c.decision_id AND {})",
+                "EXISTS (SELECT 1 FROM decisions fd WHERE fd.id = c.decision_id \
+                 AND fd.deleted_at IS NULL AND {})",
                 ref_clauses.join(" AND ")
             )),
         }
@@ -467,16 +478,27 @@ fn kind(req: &SearchRequest) -> Option<&'static str> {
 /// The lexical question over what the search runs in, `q` the placeholder of the
 /// parsed query. The judgment alone is `full_text` where no annexes start and
 /// `text_before_annexes` where they do; with the annexes it is `full_text` whole.
-/// Conclusions are searched whole, beside the decisions' parts asked.
-pub(crate) fn parts_query(req: &SearchRequest, q: &str) -> String {
-    let field = |name: &str| format!("paradedb.parse_with_field('{name}', {q})");
-    let whole = || {
-        format!(
-            "paradedb.boolean(should => ARRAY[{}, {}])",
-            field("full_text"),
-            field("official_summary")
-        )
+/// Conclusions are searched whole, beside the decisions' parts asked. `forms`, the
+/// placeholder of an Arabic query's other forms, is matched in each field beside it.
+pub(crate) fn parts_query(req: &SearchRequest, q: &str, forms: Option<&str>) -> String {
+    let field = |name: &str| {
+        let parsed = format!("paradedb.parse_with_field('{name}', {q})");
+        match forms {
+            None => parsed,
+            Some(forms) => format!(
+                "paradedb.boolean(should => ARRAY[{parsed}, paradedb.match('{name}', {forms})])"
+            ),
+        }
     };
+    // A text scores on its best part: summed, a matching headnote put its ruling above every judgment without one.
+    let alternatives = |parts: &[String]| match parts {
+        [one] => one.clone(),
+        _ => format!(
+            "paradedb.disjunction_max(disjuncts => ARRAY[{}])",
+            parts.join(", ")
+        ),
+    };
+    let whole = || alternatives(&[field("full_text"), field("official_summary")]);
     let parts = parts(req);
     if parts.is_empty() || (conclusions(req) && every_part(req)) {
         return whole();
@@ -500,10 +522,7 @@ pub(crate) fn parts_query(req: &SearchRequest, q: &str) -> String {
     if parts.contains(&DecisionPart::Headnote) {
         should.push(field("official_summary"));
     }
-    let decision = match should.as_slice() {
-        [one] => one.clone(),
-        _ => format!("paradedb.boolean(should => ARRAY[{}])", should.join(", ")),
-    };
+    let decision = alternatives(&should);
     if !conclusions(req) {
         return decision;
     }
@@ -820,7 +839,13 @@ mod tests {
         );
         let any =
             |fields: &[&str]| format!("paradedb.boolean(should => ARRAY[{}])", fields.join(", "));
-        let every = any(&[&f("full_text"), &f("official_summary")]);
+        let best = |fields: &[&str]| {
+            format!(
+                "paradedb.disjunction_max(disjuncts => ARRAY[{}])",
+                fields.join(", ")
+            )
+        };
+        let every = best(&[&f("full_text"), &f("official_summary")]);
         for (parts, expected) in [
             (serde_json::Value::Null, every.clone()),
             (serde_json::json!([]), every.clone()),
@@ -829,16 +854,16 @@ mod tests {
                 every.clone(),
             ),
             (serde_json::json!(["headnote"]), f("official_summary")),
-            (serde_json::json!(["judgment"]), any(&[&judgment])),
+            (serde_json::json!(["judgment"]), best(&[&judgment])),
             (serde_json::json!(["annexes"]), f("annexes")),
             (serde_json::json!(["judgment", "annexes"]), f("full_text")),
             (
                 serde_json::json!(["headnote", "judgment"]),
-                any(&[&judgment, &f("official_summary")]),
+                best(&[&judgment, &f("official_summary")]),
             ),
             (
                 serde_json::json!(["headnote", "annexes"]),
-                any(&[&f("annexes"), &f("official_summary")]),
+                best(&[&f("annexes"), &f("official_summary")]),
             ),
             (serde_json::json!(["conclusions"]), every.clone()),
             (
@@ -850,7 +875,7 @@ mod tests {
                 any(&[
                     &format!(
                         "paradedb.boolean(must => ARRAY[{}, paradedb.term('kind', 'decision')])",
-                        any(&[&judgment])
+                        best(&[&judgment])
                     ),
                     &format!(
                         "paradedb.boolean(must => ARRAY[{every}, paradedb.term('kind', 'conclusions')])"
@@ -859,7 +884,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                parts_query(&in_parts(parts.clone()), "$1"),
+                parts_query(&in_parts(parts.clone()), "$1", None),
                 expected,
                 "{parts}"
             );

@@ -232,7 +232,10 @@ fn place_name(code: &str) -> Option<&'static str> {
     })
 }
 
-fn site_description(code: &str) -> String {
+fn site_description(code: Option<&str>) -> String {
+    let Some(code) = code else {
+        return "Vrije juridische zoekmachine: rechtspraak, regelgeving en bekendmakingen, dagelijks bijgewerkt.".to_string();
+    };
     match (code, super::law_adjective(code)) {
         ("fr", _) => "Vrije zoekmachine voor Frans recht: rechtspraak (Conseil d'État, Cour de cassation, hoven van beroep, rechtbanken) en wetgeving (wetboeken, wetten, verdragen), dagelijks bijgewerkt.".to_string(),
         (_, Some(adjective)) => format!("Vrije zoekmachine voor {adjective} recht: rechtspraak en wetgeving, dagelijks bijgewerkt."),

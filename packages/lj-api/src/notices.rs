@@ -34,7 +34,7 @@ async fn raa(state: &AppState, id: i64) -> Result<PublicationNotice> {
         journal_label: Some(journal.label.to_string()),
         language: "fr".to_string(),
         other_languages: Vec::new(),
-        title: row.title,
+        title: crate::journals_raa::title(&row.title, row.published, row.body.as_deref()),
         nature: None,
         nor: None,
         date_texte: None,
@@ -214,8 +214,12 @@ pub async fn moved_text(state: &AppState, slug: &str) -> Result<Option<String>> 
         }))
 }
 
-/// The page of the notice a uid names, under the place of the journal its prefix names.
+/// The page of the notice a uid names, under the place of the journal its prefix names; a
+/// deed's PDF for a deed's uid.
 pub fn path(uid: &str) -> String {
+    if let Some((siren, id)) = crate::inpi::parse_deed_uid(uid) {
+        return crate::inpi::deed_file(siren, id);
+    }
     let journal = uid.split_once(':').map_or("", |(journal, _)| journal);
     let place = lj_norm::applicability::journal_place(&journal.to_ascii_uppercase());
     lj_vocab::notice_path(place, uid)

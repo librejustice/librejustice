@@ -44,13 +44,20 @@ fn cursor_path(dir: &Path) -> PathBuf {
     dir.join("cursor")
 }
 
+/// The month the stock walk reads next, `YYYY-MM`, or [`STOCK_DONE`] once its oldest slice is read.
+fn stock_cursor_path(dir: &Path) -> PathBuf {
+    dir.join("stock")
+}
+
+const STOCK_DONE: &str = "done";
+
 /// The documents read and not loaded, each with the modification time it was read at.
 fn refused_path(dir: &Path) -> PathBuf {
     dir.join("refused.tsv")
 }
 
-fn read_cursor(dir: &Path) -> Result<Option<String>> {
-    match std::fs::read_to_string(cursor_path(dir)) {
+fn read_cursor(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
         Ok(cursor) => Ok(Some(cursor.trim().to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -63,10 +70,10 @@ fn first_cursor() -> String {
         .to_string()
 }
 
-fn write_cursor(dir: &Path, cursor: &str) -> Result<()> {
-    let part = cursor_path(dir).with_extension("part");
+fn write_cursor(path: &Path, cursor: &str) -> Result<()> {
+    let part = path.with_extension("part");
     std::fs::write(&part, cursor)?;
-    std::fs::rename(&part, cursor_path(dir))?;
+    std::fs::rename(&part, path)?;
     Ok(())
 }
 
@@ -299,18 +306,29 @@ fn start_month(month: Option<&str>) -> Result<NaiveDate> {
     })
 }
 
-/// Reads the rulings modified since the last run and loads them. `full` walks the stock from
-/// `month` down instead, skipping what the base holds, with no time budget; `limit` stops after
-/// that many documents; `dry_run` parses them and prints a line each, writing nothing.
+/// Reads the rulings modified since the last run and loads them. `full` walks the stock instead,
+/// from `month` down, else from the month the last walk stopped at, skipping what the base holds
+/// and starting no batch past `minutes`; `limit` stops after that many documents; `dry_run`
+/// parses them and prints a line each, writing nothing.
 pub async fn sync_rechtspraak(
     full: bool,
     month: Option<String>,
+    minutes: Option<u64>,
     limit: Option<usize>,
     dry_run: bool,
 ) -> Result<()> {
+    let deadline = minutes.map(|m| Instant::now() + Duration::from_secs(m * 60));
     let settings = Settings::from_env()?;
     let dir = dir(&settings);
     let client = RechtspraakClient::new(&settings.egress_proxy)?;
+    let month = match month {
+        None if full => read_cursor(&stock_cursor_path(&dir))?,
+        month => month,
+    };
+    if month.as_deref() == Some(STOCK_DONE) {
+        tracing::info!("rechtspraak stock: read through");
+        return Ok(());
+    }
     let start = start_month(month.as_deref())?;
     if dry_run {
         return dry(&client, &dir, full, start, limit.unwrap_or(20)).await;
@@ -324,7 +342,17 @@ pub async fn sync_rechtspraak(
     let mut loader = Loader::open(&dir)?;
     let mut term = signal(SignalKind::terminate())?;
     let stop = if full {
-        stock(&client, &conn, &mut loader, &mut term, start, limit).await?
+        stock(
+            &client,
+            &conn,
+            &mut loader,
+            &mut term,
+            &dir,
+            start,
+            limit,
+            deadline,
+        )
+        .await?
     } else {
         daily(&client, &conn, &mut loader, &mut term, &dir, limit).await?
     };
@@ -361,7 +389,7 @@ async fn daily(
     limit: Option<usize>,
 ) -> Result<Option<Stop>> {
     let started = Instant::now();
-    let cursor = match read_cursor(dir)? {
+    let cursor = match read_cursor(&cursor_path(dir))? {
         Some(cursor) => cursor,
         None => {
             tracing::info!(
@@ -389,7 +417,7 @@ async fn daily(
         _ => done.checked_sub(1).map(|i| wanted[i].1.clone()),
     };
     if let Some(reached) = reached {
-        write_cursor(dir, &reached)?;
+        write_cursor(&cursor_path(dir), &reached)?;
     }
     if stop.is_some() {
         tracing::warn!(
@@ -401,19 +429,26 @@ async fn daily(
 }
 
 /// The rulings of each decision month from `start` down, those the base holds or a run refused at
-/// the same modification left out.
+/// the same modification left out; the month under way is noted for the next walk.
+#[allow(clippy::too_many_arguments)]
 async fn stock(
     client: &RechtspraakClient,
     conn: &Connection,
     loader: &mut Loader,
     term: &mut Signal,
+    dir: &Path,
     start: NaiveDate,
     limit: Option<usize>,
+    deadline: Option<Instant>,
 ) -> Result<Option<Stop>> {
     let mut left = limit.unwrap_or(usize::MAX);
     for (first, last) in slices(start) {
         if left == 0 {
-            break;
+            return Ok(None);
+        }
+        write_cursor(&stock_cursor_path(dir), &first.format("%Y-%m").to_string())?;
+        if deadline.is_some_and(|d| Instant::now() > d) {
+            return Ok(Some(Stop::Budget));
         }
         let listed = list(
             client,
@@ -440,12 +475,13 @@ async fn stock(
         wanted.truncate(left);
         left -= wanted.len();
         tracing::info!(%first, %last, held = held.len(), others = others.len(), wanted = wanted.len(), "rechtspraak stock: a month listed");
-        let (_, stop) = read(client, conn, loader, &wanted, term, None).await?;
+        let (_, stop) = read(client, conn, loader, &wanted, term, deadline).await?;
         if stop.is_some() {
-            tracing::warn!(%first, "rechtspraak stock stopped, `--month` resumes at this month");
+            tracing::warn!(%first, "rechtspraak stock stopped, the next walk resumes at this month");
             return Ok(stop);
         }
     }
+    write_cursor(&stock_cursor_path(dir), STOCK_DONE)?;
     Ok(None)
 }
 
@@ -462,7 +498,7 @@ async fn dry(
         let (first, last) = slices(start)[0];
         rulings(&[("date", first.to_string()), ("date", last.to_string())])
     } else {
-        let cursor = read_cursor(dir)?.unwrap_or_else(first_cursor);
+        let cursor = read_cursor(&cursor_path(dir))?.unwrap_or_else(first_cursor);
         rulings(&[("modified", cursor[..19].to_string())])
     };
     let listed = list(client, &query).await?;

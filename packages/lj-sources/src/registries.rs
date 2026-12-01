@@ -26,12 +26,24 @@ pub struct RegistryResource {
 }
 
 fn client() -> reqwest::blocking::Client {
+    builder().build().expect("reqwest client build")
+}
+
+fn builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(14400))
         .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .expect("reqwest client build")
+}
+
+/// A data.gouv client going out through the egress `proxy`.
+pub fn proxied_client(proxy: &str) -> Result<reqwest::blocking::Client> {
+    if proxy.is_empty() {
+        return Err(SourceError::Invalid(
+            "data.gouv is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+        ));
+    }
+    Ok(builder().proxy(reqwest::Proxy::all(proxy)?).build()?)
 }
 
 /// Toutes les ressources du dataset dont le titre passe `title_ok` et le
@@ -42,8 +54,17 @@ pub fn datagouv_resources(
     title_ok: impl Fn(&str) -> bool,
     format_ok: impl Fn(&str) -> bool,
 ) -> Result<Vec<RegistryResource>> {
+    datagouv_resources_via(&client(), dataset, title_ok, format_ok)
+}
+
+/// [`datagouv_resources`] asked through `c`.
+pub fn datagouv_resources_via(
+    c: &reqwest::blocking::Client,
+    dataset: &str,
+    title_ok: impl Fn(&str) -> bool,
+    format_ok: impl Fn(&str) -> bool,
+) -> Result<Vec<RegistryResource>> {
     let url = format!("{DATAGOUV_API}/{dataset}/");
-    let c = client();
     let (status, _, body) = get_with_body_retrying(&url, || c.get(&url).send())?;
     let Some(body) = (status == 200).then_some(body).flatten() else {
         return Err(SourceError::Invalid(format!(
@@ -104,6 +125,15 @@ pub fn datagouv_latest_resource(
 /// fichier local de la taille annoncée est considéré à jour (les
 /// publications data.gouv sont immuables — nouveau fichier = nouveau nom).
 pub fn download_resource(res: &RegistryResource, dir: &Path) -> Result<PathBuf> {
+    download_resource_via(&client(), res, dir)
+}
+
+/// [`download_resource`] fetched through `c`.
+pub fn download_resource_via(
+    c: &reqwest::blocking::Client,
+    res: &RegistryResource,
+    dir: &Path,
+) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let dst = dir.join(&res.filename);
     if let (Ok(meta), Some(size)) = (fs::metadata(&dst), res.filesize) {
@@ -113,7 +143,6 @@ pub fn download_resource(res: &RegistryResource, dir: &Path) -> Result<PathBuf> 
         }
     }
     tracing::info!(url = %res.url, file = %dst.display(), "download registre");
-    let c = client();
     let (status, _, written) = get_to_file_retrying(&res.url, &dst, || c.get(&res.url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(

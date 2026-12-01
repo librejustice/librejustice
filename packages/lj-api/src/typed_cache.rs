@@ -81,6 +81,10 @@ impl<V: Clone + Send + Sync + 'static> TypedCache<V> {
             .map(|v| restore_ref::<V>(&v).clone())
     }
 
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.inner.contains_key(key)
+    }
+
     pub async fn insert(&self, key: String, value: V) {
         self.inner.insert(key, erase(value)).await
     }

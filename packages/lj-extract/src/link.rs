@@ -139,7 +139,7 @@ pub enum Forum {
 /// A place of the `geo:` vocabulary without its prefix, `CH-VD`, `BE`, `OHADA`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Place {
-    code: [u8; 12],
+    code: [u8; 16],
     len: u8,
 }
 
@@ -148,7 +148,7 @@ impl Place {
     pub fn new(place: &str) -> Option<Place> {
         let place = place.strip_prefix("geo:").unwrap_or(place);
         let ok = !place.is_empty()
-            && place.len() <= 12
+            && place.len() <= 16
             && place
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
@@ -156,7 +156,7 @@ impl Place {
             && !place.starts_with("FR-")
             && !matches!(place, "EU" | "INTL");
         ok.then(|| {
-            let mut code = [0u8; 12];
+            let mut code = [0u8; 16];
             code[..place.len()].copy_from_slice(place.as_bytes());
             Place {
                 code,
@@ -191,6 +191,13 @@ pub fn territory_chain(territory: &str) -> Vec<String> {
         }
     }
     chain
+}
+
+/// Whether a court at `place` reads an act's bare number as the Union's: a member state's, or
+/// Switzerland's and Monaco's, which apply Union acts by their agreements.
+pub(crate) fn reads_union_numbers(place: &str) -> bool {
+    let country = place.split('-').next().unwrap_or(place);
+    is_member("JOUE", country) || matches!(country, "CH" | "MC")
 }
 
 /// Whether the organisation's journal is `default` in `country`.
@@ -293,6 +300,60 @@ const FORUM_DEFAULTS: &[(Forum, &str, &str)] = &[
     (Forum::CjueTfp, "reglement de procedure", "EU/RPROC/TFP"),
 ];
 
+static RE_OWN_GENITIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:\s*(?:\([^)]{1,12}\)|\)|,|(?:et|ou|a|alineas?|paragraphes?)\b|\d+[a-z]?\b|§))*\s*(?:du|de\s+la|de\s+l'|de\s+son)\s*")
+        .unwrap()
+});
+
+/// The texts a court of another legal order names by their kind alone that no catalogue holds:
+/// the African Court's Rules, « 40 du Règlement intérieur ». An article in their genitive takes
+/// no text, rather than the Charter or the Protocol an enumeration hands on.
+const PLACE_UNHELD_KINDS: &[(&str, &str)] = &[("UNIONAFRICAINE", "reglement")];
+
+/// A kind followed by an act's number names that act, not the court's own text.
+static RE_NUMBERED_TAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:\(|n\s*[°o]|\d+/)").unwrap());
+
+/// The texts a court of another legal order names by their kind alone, at its place: « la
+/// Charte » and « le Protocole » at the African Court. Longest kind first.
+const PLACE_OWN_TEXTS: &[(&str, &str, &str)] = &[
+    ("UNIONAFRICAINE", "charte africaine", "INTL/CADHP"),
+    ("UNIONAFRICAINE", "charte", "INTL/CADHP"),
+    ("UNIONAFRICAINE", "protocole", "INTL/CADHP-COUR"),
+];
+
+/// After a kind alone, a capture may run into the date a state joined the text or the clause
+/// around it (« et de la règle 50 »). « Protocole à la Charte » begins another protocol's title.
+fn trails_bare_kind(kind: &str, rest: &str) -> bool {
+    let mut words = rest
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .split_whitespace();
+    match words.next() {
+        None => true,
+        Some("le") => words
+            .next()
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit())),
+        Some("a") => kind.starts_with("charte"),
+        Some(w) => matches!(
+            w,
+            "en" | "et"
+                | "lu"
+                | "lus"
+                | "tel"
+                | "tels"
+                | "telle"
+                | "telles"
+                | "respectivement"
+                | "repris"
+                | "reprise"
+                | "reprises"
+                | "cites"
+                | "relatifs"
+                | "suite"
+        ),
+    }
+}
+
 /// Index mémoire du catalogue pour la passe : se rebâtit au début de chaque
 /// run d'ingest ou passe intégrale.
 pub struct LinkSnapshot {
@@ -316,6 +377,8 @@ pub struct LinkSnapshot {
     /// Cibles des instruments nus par (forum, nature) — [`FORUM_DEFAULTS`]
     /// filtré aux uids présents au catalogue.
     forum_defaults: HashMap<(Forum, &'static str), String>,
+    /// [`PLACE_OWN_TEXTS`] held by the catalogue.
+    place_own_texts: Vec<(&'static str, &'static str, &'static str)>,
     /// (nature pliée, date de l'acte) → uid, uniques seulement.
     nature_date: HashMap<(String, Date), String>,
     /// Circulaires par date — TOUS les candidats avec leur titre plié : la
@@ -343,6 +406,8 @@ pub struct LinkSnapshot {
     /// (territory, [`act_number_key`]) → the texts of another legal order carrying that act
     /// number in their title's head or a `number` alias row.
     place_numbers: HashMap<(String, String), Vec<NumberedAct>>,
+    /// (territory, [`number_edge`]) of every act number in `place_numbers`.
+    number_edges: HashSet<(String, (usize, String))>,
     /// uid → territory, for the texts of another legal order (neither FR, nor EU, nor INTL):
     /// `CH`, `CH-VD`, `BE-WAL`, `OHADA`.
     territory: HashMap<String, String>,
@@ -463,6 +528,7 @@ impl LinkSnapshot {
         let mut foreign_title: HashMap<(String, String), Vec<String>> = HashMap::new();
         let mut foreign_head: HashMap<(String, String), Vec<String>> = HashMap::new();
         let mut place_numbers: HashMap<(String, String), Vec<NumberedAct>> = HashMap::new();
+        let mut number_edges: HashSet<(String, (usize, String))> = HashSet::new();
         let mut act_identity = HashMap::new();
         let mut territory = HashMap::new();
         let mut foreign_name = HashMap::new();
@@ -602,15 +668,20 @@ impl LinkSnapshot {
                         push_candidate(&mut foreign_title, (place.clone(), base), &t.text_uid);
                     }
                     if let Some((nature, num)) = cited_act_number(&folded_title) {
-                        let dates = first_date(&folded_title).into_iter().chain(t.date_texte);
-                        place_numbers
-                            .entry((place.clone(), num))
-                            .or_default()
-                            .push(NumberedAct {
-                                uid: t.text_uid.clone(),
-                                nature: Some(nature),
-                                dates: dates.collect(),
-                            });
+                        let dates: Vec<Date> = first_date(&folded_title)
+                            .into_iter()
+                            .chain(t.date_texte)
+                            .collect();
+                        for num in held_numbers(&folded_title, num) {
+                            number_edges.insert((place.clone(), number_edge(&num)));
+                            place_numbers.entry((place.clone(), num)).or_default().push(
+                                NumberedAct {
+                                    uid: t.text_uid.clone(),
+                                    nature: Some(nature),
+                                    dates: dates.clone(),
+                                },
+                            );
+                        }
                     }
                     territory.insert(t.text_uid.clone(), place);
                     foreign_name.insert(t.text_uid.clone(), folded_tk.clone());
@@ -661,6 +732,11 @@ impl LinkSnapshot {
             .iter()
             .filter(|(_, _, uid)| uids.contains(uid))
             .map(|(forum, nature, uid)| ((*forum, *nature), uid.to_string()))
+            .collect();
+        let place_own_texts = PLACE_OWN_TEXTS
+            .iter()
+            .filter(|(_, _, uid)| uids.contains(uid))
+            .copied()
             .collect();
         let mut alias_text = HashMap::new();
         // BOFiP : le code BOI cité (« BOI-IR-BASE-10-10 ») EST le `text_uid`
@@ -725,6 +801,7 @@ impl LinkSnapshot {
             eu_num,
             eu_date,
             forum_defaults,
+            place_own_texts,
             nature_date,
             circ_date,
             nor: nor_index,
@@ -733,6 +810,7 @@ impl LinkSnapshot {
             foreign_title,
             foreign_head,
             place_numbers,
+            number_edges,
             act_identity,
             below,
             territory,
@@ -751,6 +829,7 @@ impl LinkSnapshot {
     /// `(text_uid, kind, lang, value)` rows of `legal_text_alias`. A text the catalogue does
     /// not hold, or of the French, Union or international order, is left out.
     pub fn with_aliases(mut self, aliases: Vec<(String, String, String, String)>) -> Self {
+        let mut days: HashMap<String, Vec<Date>> = HashMap::new();
         for (uid, kind, _lang, value) in aliases {
             let Some(place) = self.territory.get(&uid).cloned() else {
                 continue;
@@ -766,6 +845,9 @@ impl LinkSnapshot {
                     }
                 }
                 "title" => {
+                    if let Some(day) = first_date(&fold(&value)) {
+                        days.entry(uid.clone()).or_default().push(day);
+                    }
                     let country = place.split('-').next().unwrap_or(&place).to_string();
                     let fams = home_families(&fold(&value), &country);
                     for head in family_heads(&fams) {
@@ -785,6 +867,7 @@ impl LinkSnapshot {
                     let Some(num) = act_number_key(&value) else {
                         continue;
                     };
+                    self.number_edges.insert((place.clone(), number_edge(&num)));
                     let acts = self.place_numbers.entry((place, num)).or_default();
                     if !acts.iter().any(|a| a.uid == uid) {
                         acts.push(NumberedAct {
@@ -795,6 +878,11 @@ impl LinkSnapshot {
                     }
                 }
                 _ => {}
+            }
+        }
+        for act in self.place_numbers.values_mut().flatten() {
+            if let (false, Some(more)) = (act.dates.is_empty(), days.get(&act.uid)) {
+                act.dates.extend(more);
             }
         }
         self
@@ -936,7 +1024,9 @@ impl LinkSnapshot {
     /// The text a family names from `place`: the nearest place of its chain that carries the
     /// family decides, the EXACT family first, then the HEAD of a title (« code de procédure
     /// civile » for the Congolese « code de procédure civile, commerciale, administrative et
-    /// financière »). Among several carriers, the cited article decides.
+    /// financière »). Among several carriers, texts that replaced one another under that name
+    /// stand for the latest, the decision's date reading its version; else the cited article
+    /// decides.
     fn home_text(&self, place: &str, family: &str, article_key: Option<&str>) -> HomeText<'_> {
         for place in territory_chain(place) {
             let key = (place, family.to_string());
@@ -947,7 +1037,13 @@ impl LinkSnapshot {
             else {
                 continue;
             };
-            if let [uid] = &cands[..] {
+            let mut latest = cands.iter().filter(|u| {
+                std::iter::successors(lj_norm::text_successions::successor_of(u), |s| {
+                    lj_norm::text_successions::successor_of(s)
+                })
+                .all(|s| !cands.iter().any(|c| c == s))
+            });
+            if let (Some(uid), None) = (latest.next(), latest.next()) {
                 return HomeText::Found(uid);
             }
             let carrier = article_key.and_then(|ak| {
@@ -978,10 +1074,67 @@ impl LinkSnapshot {
 
     /// The act an instrument cited by its number names at `place`: the first place of the
     /// chain carrying the number in the cited nature, then the one act the cited date fits.
-    fn place_numbered(&self, place: &str, instrument: &str, date: Option<Date>) -> Option<&str> {
-        let (nature, num) = cited_act_number(&fold(instrument))?;
+    /// A surface in another script is read through its key, its number reversed when no place
+    /// carries it as written nor any number with its edge: a right-to-left source prints 29-93
+    /// as « 93.29 », and no act of the place is numbered in the year 29.
+    fn place_numbered(
+        &self,
+        place: &str,
+        instrument: &str,
+        folded_key: &str,
+        date: Option<Date>,
+    ) -> Option<&str> {
+        if instrument.chars().any(|c| c.is_ascii_alphabetic()) {
+            let (nature, num) = cited_act_number(&fold(instrument))?;
+            return self.numbered_at(place, nature, &num, date).flatten();
+        }
+        let (nature, num) = cited_act_number(folded_key)?;
+        match self.numbered_at(place, nature, &num, date) {
+            Some(hit) => hit,
+            None if !num.contains('+') && !self.edge_known(place, &num) => {
+                let reversed: Vec<&str> = num.split('-').rev().collect();
+                self.numbered_at(place, nature, &reversed.join("-"), date)
+                    .flatten()
+            }
+            None => None,
+        }
+    }
+
+    /// The one act of one of `states` the instrument cites by its number and its date, both
+    /// matching the act's: « la loi n° 2018-13 du 02 juillet 2018 » at a court judging Benin.
+    pub(crate) fn respondent_act(&self, states: &[&str], instrument: &str) -> Option<&str> {
+        let folded = fold(instrument);
+        let (nature, num) = cited_act_number(&folded)?;
+        let date = first_date(&folded)?;
+        let mut acts = states
+            .iter()
+            .filter_map(|s| self.place_numbers.get(&(s.to_string(), num.clone())))
+            .flatten()
+            .filter(|a| a.nature.is_none_or(|n| n == nature) && a.dates.contains(&date));
+        match (acts.next(), acts.next()) {
+            (Some(a), None) => Some(a.uid.as_str()),
+            _ => None,
+        }
+    }
+
+    fn edge_known(&self, place: &str, num: &str) -> bool {
+        let edge = number_edge(num);
+        territory_chain(place)
+            .into_iter()
+            .any(|up| self.number_edges.contains(&(up, edge.clone())))
+    }
+
+    /// `None` when no place of the chain carries the number in the nature, `Some(None)` when
+    /// the first one that does holds no single act the date fits.
+    fn numbered_at(
+        &self,
+        place: &str,
+        nature: &str,
+        num: &str,
+        date: Option<Date>,
+    ) -> Option<Option<&str>> {
         for up in territory_chain(place) {
-            let Some(acts) = self.place_numbers.get(&(up, num.clone())) else {
+            let Some(acts) = self.place_numbers.get(&(up, num.to_string())) else {
                 continue;
             };
             let acts: Vec<&NumberedAct> = acts
@@ -994,10 +1147,10 @@ impl LinkSnapshot {
             let mut fit = acts
                 .into_iter()
                 .filter(|a| date.is_none_or(|d| a.dates.is_empty() || a.dates.contains(&d)));
-            return match (fit.next(), fit.next()) {
+            return Some(match (fit.next(), fit.next()) {
                 (Some(a), None) => Some(a.uid.as_str()),
                 _ => None,
-            };
+            });
         }
         None
     }
@@ -1020,6 +1173,19 @@ impl LinkSnapshot {
         };
         matches!((num, cat_num.as_deref()), (Some(a), Some(b)) if a != b)
             || matches!((date, *cat_date), (Some(a), Some(b)) if a != b)
+    }
+
+    /// « l'ordonnance n° 60-048 du 22 juin 1960 » is not the same day's n° 60-050.
+    fn cited_number_conflicts(&self, uid: &str, instrument: &str) -> bool {
+        let Some((_, cited)) = cited_act_number(&fold(instrument)) else {
+            return false;
+        };
+        let cited = cited.split('+').next().unwrap_or_default();
+        self.act_identity
+            .get(uid)
+            .and_then(|(num, _)| num.as_deref())
+            .and_then(act_number_key)
+            .is_some_and(|own| own != cited)
     }
 
     /// L'article existe-t-il au catalogue pour ce texte ? Même frontière
@@ -1063,6 +1229,47 @@ impl LinkSnapshot {
 
     /// Cible de l'instrument NU d'un forum (« du règlement de procédure » dans
     /// un arrêt CJUE) — présente seulement si le uid est au catalogue.
+    /// The kind and text a court at `place` names by the kind of `folded` alone.
+    fn place_own_kind(&self, place: &str, folded: &str) -> Option<(&'static str, &'static str)> {
+        self.place_own_texts.iter().find_map(|&(p, kind, uid)| {
+            (p == place)
+                .then(|| folded.strip_prefix(kind))
+                .flatten()
+                .map(|rest| rest.trim_start_matches(|c: char| c.is_ascii_digit()))
+                .filter(|rest| rest.is_empty() || rest.starts_with(|c: char| !c.is_alphanumeric()))
+                .filter(|rest| trails_bare_kind(kind, rest))
+                .map(|_| (kind, uid))
+        })
+    }
+
+    fn place_own_text(&self, place: &str, folded: &str) -> Option<&'static str> {
+        self.place_own_kind(place, folded).map(|(_, uid)| uid)
+    }
+
+    /// The kind a court at `place` names its own text by in the genitive after an article's
+    /// number, its subdivisions and the numbers enumerated with it: « 2 et 13(1) de la Charte ».
+    pub(crate) fn place_own_genitive(&self, place: &str, after: &str) -> Option<&'static str> {
+        let m = RE_OWN_GENITIVE.find(after).filter(|m| m.len() <= 80)?;
+        self.place_own_kind(place, &after[m.end()..])
+            .map(|(kind, _)| kind)
+    }
+
+    /// Whether an article's genitive names a text a court at `place` cites by its kind and no
+    /// catalogue holds, its number's subdivisions and enumeration read as for its own texts.
+    pub(crate) fn place_unheld_genitive(&self, place: &str, after: &str) -> bool {
+        let Some(m) = RE_OWN_GENITIVE.find(after).filter(|m| m.len() <= 80) else {
+            return false;
+        };
+        let rest = &after[m.end()..];
+        PLACE_UNHELD_KINDS.iter().any(|&(p, kind)| {
+            p == place
+                && rest.strip_prefix(kind).is_some_and(|tail| {
+                    !tail.starts_with(|c: char| c.is_alphabetic())
+                        && !RE_NUMBERED_TAIL.is_match(tail)
+                })
+        })
+    }
+
     pub fn forum_default<'a>(&'a self, forum: Forum, nature: &str) -> Option<&'a str> {
         self.forum_defaults
             .iter()
@@ -1204,9 +1411,15 @@ pub fn link_citation_analyzed(
             };
         }
     }
-    if let Some(uid) =
-        owner_place.and_then(|place| snap.place_numbered(place, instrument, analysis.sig.act_date))
+    if let Some(uid) = owner_place
+        .and_then(|place| snap.place_numbered(place, instrument, folded, analysis.sig.act_date))
     {
+        return LinkTarget {
+            ref_text_uid: Some(uid.to_string()),
+            ref_num_key: snap.num_key_for(uid, article_key),
+        };
+    }
+    if let Some(uid) = owner_place.and_then(|place| snap.place_own_text(place, folded)) {
         return LinkTarget {
             ref_text_uid: Some(uid.to_string()),
             ref_num_key: snap.num_key_for(uid, article_key),
@@ -1222,6 +1435,11 @@ pub fn link_citation_analyzed(
     // catalogue : abstention.
     if home == HomeText::Absent && owner_place.is_some() && analysis.sig.nature == KeyNature::Code {
         home = HomeText::Abstain;
+    }
+    if let HomeText::Found(uid) = home {
+        if snap.cited_number_conflicts(uid, instrument) {
+            home = HomeText::Abstain;
+        }
     }
     // A title the place carries names its text even where the capture alone reads as a
     // fragment: « Nouveau code de procédure civile » in Luxembourg.
@@ -1403,7 +1621,20 @@ fn linked_text_uid(
         }
         uid.clone()
     };
-    if let Some(uid) = snap.title_to_uid.get(folded) {
+    // Outside France, a key several numbered acts share names none of them without its number:
+    // eight Beninese laws are « la loi du 2 juillet 2018 ». Belgian decrees carry no number.
+    let shared = owner_place.is_some_and(|place| {
+        head_num.is_none()
+            && cited_num.is_none()
+            && snap.title_brothers.get(folded).is_some_and(|bros| {
+                bros.iter()
+                    .filter(|u| snap.applies_at(place, u))
+                    .filter(|u| matches!(snap.act_identity.get(*u), Some((Some(_), _))))
+                    .count()
+                    >= 2
+            })
+    });
+    if let Some(uid) = snap.title_to_uid.get(folded).filter(|_| !shared) {
         let pick = brother_pick(uid);
         if !snap.act_identity_conflicts(&pick, cited_num.as_deref(), cited_date) {
             return Some(pick);
@@ -1636,16 +1867,65 @@ fn head_act_num_loose(folded: &str) -> Option<String> {
 /// The nature and [`act_number_key`] of an act cited by its number at the head of a folded
 /// string: « loi organique n° 92-25 du 30 mai 1992 », « ordonnance n° 60.048 ».
 fn cited_act_number(folded: &str) -> Option<(&'static str, String)> {
+    if let Some(c) = RE_CITED_DAHIR.captures(folded) {
+        return Some(("dahir", act_number_key(&c[1])?));
+    }
     let c = RE_CITED_ACT_NUMBER.captures(folded)?;
     let nature = match &c[1] {
         "decret" => "decret",
+        "loi constitutionnelle" => "loi constitutionnelle",
         "loi" => "loi",
         "arrete" => "arrete",
         "ordonnance" => "ordonnance",
         "decision" => "decision",
         _ => "deliberation",
     };
-    Some((nature, act_number_key(&c[2])?))
+    let (nature, num) = match RE_ASSEMBLY_NUMBER.captures(&c[2]) {
+        Some(a) => {
+            let series = if c[0].contains("organique") {
+                ORGANIC
+            } else {
+                ""
+            };
+            let num = format!("{}-{}{series}", act_number_key(&a[1])?, &a[2]);
+            match nature {
+                "loi constitutionnelle" => ("loi", num),
+                _ => (nature, num),
+            }
+        }
+        None => (nature, act_number_key(&c[2])?),
+    };
+    Some(match c.get(3) {
+        Some(suffix) => (
+            nature,
+            format!(
+                "{num}+{}",
+                suffix.as_str().trim_start_matches([' ', '-', '/'])
+            ),
+        ),
+        None => (nature, num),
+    })
+}
+
+const ORGANIC: &str = "+organique";
+
+/// The keys an act is held under by its number. A law of Djibouti's Assembly amending an organic
+/// law is one itself, though its title does not say so: « Loi n° 14/AN/11/6ème L portant
+/// modification de la loi organique relative aux élections » is held in both series.
+fn held_numbers(folded_title: &str, num: String) -> Vec<String> {
+    if num.ends_with(ORGANIC) || !RE_AMENDS_ORGANIC.is_match(folded_title) {
+        return vec![num];
+    }
+    let organic = format!("{num}{ORGANIC}");
+    vec![num, organic]
+}
+
+/// The segment count of an act number and the segment that dates or classes it: the year
+/// of a two-segment number (27-11), the nature of a longer one (1-11-165 is a dahir).
+fn number_edge(num: &str) -> (usize, String) {
+    let parts: Vec<&str> = num.split('-').collect();
+    let edge = if parts.len() == 2 { parts[1] } else { parts[0] };
+    (parts.len(), edge.to_string())
 }
 
 /// An act number across its spellings: « 2004/004 », « 2004-4 » and « 2004.04 » all read
@@ -1855,8 +2135,26 @@ static RE_HEAD_ACT_NUM: LazyLock<Regex> = LazyLock::new(|| {
 static RE_HEAD_ACT_NUM_LOOSE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:le |la |les |l' ?|du |de la |de l' ?)?\s*(?:decret|loi|arrete|ordonnance|decision|deliberation|circulaire)[^0-9]{0,40}n[o°]? ?(\d[\d/-]*)").unwrap()
 });
+/// A dahir's own number follows its name: « dahir portant promulgation de la loi n° 18-17 »
+/// numbers the law.
+static RE_CITED_DAHIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\s*(?:le |du )?\s*dahir\s+n\s*[o°º]?\s*\.?\s*(\d+(?:\s?[./-]\s?\d+)*)").unwrap()
+});
 static RE_CITED_ACT_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?:le |la |les |l' ?|du |de la |de l' ?)?\s*(decret|loi|arrete|ordonnance|decision|deliberation)\b[^0-9]{0,40}?\bn\s*[o°º]?\s*\.?\s*(\d+(?:\s?[./-]\s?\d+)*)").unwrap()
+    Regex::new(r"^\s*(?:le |la |les |l' ?|du |de la |de l' ?)?\s*(decret|loi constitutionnelle|loi|arrete|ordonnance|decision|deliberation)(?:\b[^0-9]{0,40}?\bn\s*[o°º]?|n\s*[°º])\s*\.?\s*(\d+\s?/\s?an\s?/\s?\d{2,4}|\d+(?:\s?[./-]\s?\d+)*)(\s?-?(?:bis|ter|quater|errat(?:um|a))\b)?").unwrap()
+});
+/// A law of Djibouti's Assemblée nationale, « n° 4/AN/93/3ème L », keyed by its number and its
+/// year's last two digits, `4-93`, whether the year is written « 93 » or « 1993 ». Organic laws
+/// are numbered in a series of their own: « loi organique n° 1/AN/92 » on elections is not
+/// « loi n° 1/AN/92 » on political parties. Its constitutional laws are numbered among its laws:
+/// « loi constitutionnelle n° 92/AN/10 » is titled « Loi n° 92/AN/10/6ème L portant révision… ».
+static RE_ASSEMBLY_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+)\s?/\s?an\s?/\s?(?:19|20)?(\d{2})$").unwrap());
+static RE_AMENDS_ORGANIC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^\s*loi\b[^0-9]{0,40}?\bn\s*[o°º]?\s*\.?\s*\d+\s?/\s?an\s?/.*\blois? organiques?\b",
+    )
+    .unwrap()
 });
 static RE_SLASHNUM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{1,4}/\d{1,4})").unwrap());
 /// Marqueurs d'instrument conventionnel — pour le tie-break traité : un titre
@@ -2351,6 +2649,163 @@ mod tests {
     }
 
     #[test]
+    fn the_african_court_names_its_charter_and_its_protocol_by_their_kind() {
+        let s = LinkSnapshot::build(
+            vec![
+                text(
+                    "INTL/CADHP",
+                    "Charte africaine des droits de l'homme et des peuples",
+                    "Charte africaine des droits de l'homme et des peuples",
+                    "CHARTE",
+                    Some("INTL"),
+                    68,
+                ),
+                text(
+                    "INTL/CADHP-COUR",
+                    "Protocole relatif à la Charte africaine des droits de l'homme et des peuples portant création d'une Cour africaine des droits de l'homme et des peuples",
+                    "Protocole relatif à la Charte africaine des droits de l'homme et des peuples portant création d'une Cour africaine des droits de l'homme et des peuples",
+                    "PROTOCOLE",
+                    Some("INTL"),
+                    35,
+                ),
+                text(
+                    "INTL/CADHP-FEMMES",
+                    "Protocole à la Charte africaine des droits de l'homme et des peuples relatif aux droits des femmes en Afrique",
+                    "Protocole à la Charte africaine des droits de l'homme et des peuples relatif aux droits des femmes en Afrique",
+                    "PROTOCOLE",
+                    Some("INTL"),
+                    32,
+                ),
+                text(
+                    "INTL/CADEG",
+                    "Charte africaine de la démocratie, des élections et de la gouvernance",
+                    "Charte africaine de la démocratie, des élections et de la gouvernance",
+                    "CHARTE",
+                    Some("INTL"),
+                    53,
+                ),
+            ],
+            vec![],
+        );
+        let at =
+            |key: &str, place: &str| link_citation(&s, key, key, None, Some(place)).ref_text_uid;
+        for (key, uid) in [
+            ("Charte", Some("INTL/CADHP")),
+            ("Charte et de la règle 50", Some("INTL/CADHP")),
+            ("Charte le 21 octobre 1986", Some("INTL/CADHP")),
+            ("Charte africaine", Some("INTL/CADHP")),
+            ("Protocole le 10 février 2006", Some("INTL/CADHP-COUR")),
+            ("Protocole lu conjointement avec", Some("INTL/CADHP-COUR")),
+            ("Charte africaine de la démocratie", Some("INTL/CADEG")),
+            ("Protocole de maputo", Some("INTL/CADHP-FEMMES")),
+            (
+                "Protocole à la charte africaine des droits de l'homme et des peuples relatif aux droits des femmes en Afrique",
+                Some("INTL/CADHP-FEMMES"),
+            ),
+            ("Protocole de la CEDEAO sur la démocratie", None),
+            ("Charte de la cour", None),
+        ] {
+            assert_eq!(at(key, "UNIONAFRICAINE").as_deref(), uid, "{key}");
+        }
+        assert_eq!(at("Charte", "BJ"), None);
+        assert_eq!(at("Protocole le 10 février 2006", "BJ"), None);
+    }
+
+    #[test]
+    fn outside_france_a_date_several_numbered_acts_share_names_none_of_them() {
+        let s = LinkSnapshot::build(
+            vec![
+                text(
+                    "BJ/LOI-2017-42",
+                    "Loi n° 2017-42 du 2 juillet 2018 portant statut des personnels de la Police républicaine",
+                    "Loi du 2 juillet 2018",
+                    "LOI",
+                    Some("BJ"),
+                    90,
+                ),
+                text(
+                    "BJ/LOI-2018-13",
+                    "Loi n° 2018-13 du 02 juillet 2018 modifiant et complétant la Loi n° 2001-37 du 27 août 2002 portant organisation judiciaire",
+                    "Loi du 2 juillet 2018",
+                    "LOI",
+                    Some("BJ"),
+                    9,
+                ),
+            ],
+            vec![],
+        );
+        for cited in [
+            "la loi du 02 juillet 2018",
+            "la loi 2018-13 du 02 juillet 2018",
+        ] {
+            let t = link_citation(&s, cited, "Loi du 2 juillet 2018", None, Some("BJ"));
+            assert_eq!(t.ref_text_uid, None, "{cited}");
+        }
+        let t = link_citation(
+            &s,
+            "la loi n° 2018-13 du 02 juillet 2018",
+            "Loi du 2 juillet 2018",
+            None,
+            Some("BJ"),
+        );
+        assert_eq!(t.ref_text_uid.as_deref(), Some("BJ/LOI-2018-13"));
+        let t = link_citation(
+            &s,
+            "la loi du 2 juillet 2018",
+            "Loi du 2 juillet 2018",
+            None,
+            None,
+        );
+        assert_eq!(t.ref_text_uid.as_deref(), Some("BJ/LOI-2017-42"));
+
+        let s = LinkSnapshot::build(
+            vec![
+                text(
+                    "BE-WAL/19975",
+                    "Décret du 30 mars 1995 relatif à la publicité de l'Administration",
+                    "Décret du 30 mars 1995",
+                    "DECRET",
+                    Some("BE"),
+                    40,
+                ),
+                text(
+                    "BE-CFR/1995029176",
+                    "Décret du 30 mars 1995 relatif à la recherche scientifique",
+                    "Décret du 30 mars 1995",
+                    "DECRET",
+                    Some("BE"),
+                    12,
+                ),
+                text(
+                    "JORFTEXT000000370644",
+                    "Décret n°95-359 du 30 mars 1995 modifiant le décret n° 71-618 du 16 juillet 1971",
+                    "Décret du 30 mars 1995",
+                    "DECRET",
+                    Some("FR"),
+                    5,
+                ),
+                text(
+                    "JORFTEXT000000370940",
+                    "Décret n°95-354 du 30 mars 1995 relatif à la certification des produits industriels",
+                    "Décret du 30 mars 1995",
+                    "DECRET",
+                    Some("FR"),
+                    3,
+                ),
+            ],
+            vec![],
+        );
+        let t = link_citation(
+            &s,
+            "le décret du 30 mars 1995",
+            "Décret du 30 mars 1995",
+            None,
+            Some("BE"),
+        );
+        assert_eq!(t.ref_text_uid.as_deref(), Some("BE-WAL/19975"));
+    }
+
+    #[test]
     fn dated_act_identity_never_contradicts_itself() {
         let s = LinkSnapshot::build(
             vec![
@@ -2421,6 +2876,142 @@ mod tests {
             None,
         );
         assert_eq!(t.ref_text_uid, None);
+    }
+
+    #[test]
+    fn a_foreign_court_never_takes_the_same_day_act_of_another_number() {
+        let s = LinkSnapshot::build(
+            vec![text(
+                "MG/ORDONNANCE-60-050",
+                "Ordonnance n° 60-050 du 22 juin 1960 relative aux rapports entre bailleurs et locataires",
+                "Ordonnance du 22 juin 1960",
+                "ORDONNANCE",
+                Some("MG"),
+                40,
+            )],
+            vec![],
+        );
+        let link = |instrument: &str| {
+            link_citation(
+                &s,
+                instrument,
+                "Ordonnance du 22 juin 1960",
+                Some("52"),
+                Some("MG"),
+            )
+            .ref_text_uid
+        };
+        assert_eq!(link("l'ordonnance n° 60-048 du 22 juin 1960"), None);
+        assert_eq!(link("l'ordonnance n° 60.048 du 22 juin 1960"), None);
+        assert_eq!(
+            link("l'ordonnance n° 60-050 du 22 juin 1960").as_deref(),
+            Some("MG/ORDONNANCE-60-050")
+        );
+        assert_eq!(
+            link("l'ordonnance du 22 juin 1960").as_deref(),
+            Some("MG/ORDONNANCE-60-050")
+        );
+    }
+
+    #[test]
+    fn a_dated_title_alias_gives_its_act_that_day_too() {
+        let s = LinkSnapshot::build(
+            vec![text(
+                "BJ/LOI-91-009",
+                "Loi n° 91-009 du 31 mai 2001 portant Loi Organique sur la Cour Constitutionnelle.",
+                "Loi du 31 mai 2001",
+                "LOI",
+                Some("BJ"),
+                60,
+            )],
+            vec![],
+        )
+        .with_aliases(vec![alias(
+            "BJ/LOI-91-009",
+            "title",
+            "fr",
+            "Loi du 4 mars 1991",
+        )]);
+        let link = |instrument: &str, key: &str| {
+            link_citation(&s, instrument, key, Some("1"), Some("BJ")).ref_text_uid
+        };
+        assert_eq!(
+            link(
+                "la loi organique n° 91-009 du 04 mars 1991",
+                "Loi organique du 4 mars 1991"
+            )
+            .as_deref(),
+            Some("BJ/LOI-91-009")
+        );
+        assert_eq!(
+            link("la loi n° 91-009 du 31 mai 2001", "Loi du 31 mai 2001").as_deref(),
+            Some("BJ/LOI-91-009")
+        );
+        assert_eq!(
+            link("la loi n° 91-009 du 5 mars 1991", "Loi du 5 mars 1991"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_erratum_or_a_bis_is_not_the_act_it_follows() {
+        let mg =
+            |uid: &str, title: &str, nature: &str| text(uid, title, "Acte", nature, Some("MG"), 10);
+        let s = LinkSnapshot::build(
+            vec![
+                mg(
+                    "MG/DECRET-99-963",
+                    "Décret n° 99-963 du 15 décembre 1999 relatif aux sociétés",
+                    "DECRET",
+                ),
+                mg(
+                    "MG/DECRET-99-963-ERRATUM",
+                    "Décret n° 99-963-ERRATUM du 15 décembre 1999",
+                    "DECRET",
+                ),
+                mg(
+                    "MG/DECRET-2015-1694",
+                    "Décret n° 2015-1694 du 29 décembre 2015",
+                    "DECRET",
+                ),
+                mg(
+                    "MG/DECRET-2015-1694BIS",
+                    "Décret n° 2015-1694bis du 29 décembre 2015",
+                    "DECRET",
+                ),
+                mg(
+                    "MG/LOI-98-001-CONST",
+                    "Loi constitutionnelle n° 98-001 du 8 avril 1998",
+                    "LOI",
+                ),
+                mg(
+                    "MG/LOI-98-001",
+                    "Loi n° 98-001 du 8 avril 1998 portant budget",
+                    "LOI",
+                ),
+            ],
+            vec![],
+        );
+        let link = |instrument: &str| {
+            link_citation(&s, instrument, "Décret", None, Some("MG")).ref_text_uid
+        };
+        assert_eq!(
+            link("le décret n° 99-963 du 15 décembre 1999").as_deref(),
+            Some("MG/DECRET-99-963")
+        );
+        assert_eq!(
+            link("le décret n° 2015-1694").as_deref(),
+            Some("MG/DECRET-2015-1694")
+        );
+        assert_eq!(
+            link("le décret n° 2015-1694 bis").as_deref(),
+            Some("MG/DECRET-2015-1694BIS")
+        );
+        assert_eq!(
+            link("la loi constitutionnelle n° 98-001").as_deref(),
+            Some("MG/LOI-98-001-CONST")
+        );
+        assert_eq!(link("la loi n° 98-001").as_deref(), Some("MG/LOI-98-001"));
     }
 
     #[test]

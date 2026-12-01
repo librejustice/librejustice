@@ -388,4 +388,19 @@ impl DecisionRepository<'_> {
             .await?;
         Ok(written)
     }
+
+    /// The legal orders holding a decision text in Arabic, found by `particles`, words every Arabic text writes.
+    pub async fn arabic_decision_jurisdictions(&self, particles: &str) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT p FROM decision_text t, unnest(t.seat_paths) p
+                 WHERE t.id @@@ paradedb.match('full_text', $1)
+                   AND t.lang = 'ar' AND t.deleted_at IS NULL AND p NOT LIKE '%.%'
+                 ORDER BY 1",
+                &[&particles],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
 }

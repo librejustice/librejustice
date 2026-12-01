@@ -169,7 +169,7 @@ async fn scrape(pool: &Pool) -> anyhow::Result<()> {
     )
     .await
     {
-        SNAPSHOT.lock().unwrap().tables = rows.iter().map(sized).collect();
+        SNAPSHOT.lock().unwrap().tables = rows.iter().filter_map(sized).collect();
     }
 
     if let Some(rows) = read(
@@ -181,7 +181,7 @@ async fn scrape(pool: &Pool) -> anyhow::Result<()> {
     )
     .await
     {
-        SNAPSHOT.lock().unwrap().indexes = rows.iter().map(sized).collect();
+        SNAPSHOT.lock().unwrap().indexes = rows.iter().filter_map(sized).collect();
     }
 
     if let Some(rows) = read(
@@ -247,11 +247,13 @@ async fn read(
     }
 }
 
-fn sized(r: &tokio_postgres::Row) -> Sized {
-    Sized {
+/// `None` for a relation dropped between the statistics view and its size read,
+/// whose size comes back NULL.
+fn sized(r: &tokio_postgres::Row) -> Option<Sized> {
+    Some(Sized {
         database: r.get(0),
         table: r.get(1),
-        bytes: r.get(2),
+        bytes: r.get::<_, Option<i64>>(2)?,
         index: r.get(3),
-    }
+    })
 }

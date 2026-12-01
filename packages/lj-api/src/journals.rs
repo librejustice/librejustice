@@ -12,6 +12,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use chrono::NaiveDate;
+
 use lj_dtos::{
     journal_acteur_role, journal_fond_label, AnnonceCanalDto, AnnonceCatalogueResponse,
     AnnonceDetailResponse, AnnonceEntiteDto, AnnonceLienDto, AnnonceLotDto, AnnonceLotOuvertDto,
@@ -77,7 +79,7 @@ pub const FONDS: [&str; 5] = [
 ];
 
 /// Lignes montrées par fond quand plusieurs fonds répondent.
-const APERCU_PAR_FOND: u32 = 5;
+pub(crate) const APERCU_PAR_FOND: u32 = 5;
 
 /// The fonds this request reaches: the official journals always, the registers, France's,
 /// under France alone and never under one journal named.
@@ -139,8 +141,14 @@ async fn load_search(
     let conns = tokio::sync::Semaphore::new(PEAK_CONNS_PER_SEARCH);
     let conns = &conns;
     let actifs = &actifs;
-    // An inactive fond is asked for its count alone, which fills the `Type` axis.
-    let pages = futures::future::join_all(fonds_ouverts(req).into_iter().map(|fond| async move {
+    // An inactive fond is asked for its count alone, which fills the `Type` axis; under a date,
+    // a register's count without words reads its notices, 4 s for three years of BODACC, and
+    // the fonds asked alone are counted.
+    let dated = req.date_from.is_some() || req.date_to.is_some();
+    let counted = fonds_ouverts(req)
+        .into_iter()
+        .filter(|fond| !dated || actifs.contains(fond));
+    let pages = futures::future::join_all(counted.map(|fond| async move {
         let _conn = conns.acquire().await.expect("never closed");
         (
             fond,
@@ -149,7 +157,7 @@ async fn load_search(
     }));
     let propres = async {
         let _conn = conns.acquire().await.expect("never closed");
-        axes_propres(state, req, actifs).await
+        axes_propres(state, req, actifs, journals).await
     };
     let (pages, propres) = tokio::join!(pages, propres);
 
@@ -240,6 +248,7 @@ async fn axes_propres(
     state: &AppState,
     req: &JournalSearchRequest,
     actifs: &[&'static str],
+    journals: Option<&[String]>,
 ) -> Vec<JournalFacetAxis> {
     let [fond] = actifs else {
         return Vec::new();
@@ -247,7 +256,7 @@ async fn axes_propres(
     let propres = match *fond {
         JOURNAL_FOND_BODACC => journals_bodacc::axes(state, req).await,
         JOURNAL_FOND_JOAFE => journals_joafe::axes(state, req).await,
-        JOURNAL_FOND_JO => Ok(Vec::new()),
+        JOURNAL_FOND_JO => journals_jo::axes(state, req, journals).await,
         JOURNAL_FOND_RAA => journals_raa::axes(state, req).await,
         stocke => axes_stockes(state, req, stocke).await,
     };
@@ -804,6 +813,18 @@ fn moteur_de(source_uid: &str) -> &str {
     source_uid.split(':').next().unwrap_or(source_uid)
 }
 
+/// The publication dates a search keeps, each inclusive, as the HTTP and MCP boundaries
+/// validated them.
+pub(crate) fn dates(req: &JournalSearchRequest) -> (Option<NaiveDate>, Option<NaiveDate>) {
+    let date = |raw: &Option<String>| {
+        raw.as_deref().map(|s| {
+            crate::search::parse_search_date(s)
+                .expect("a journal search date is validated at its boundary")
+        })
+    };
+    (date(&req.date_from), date(&req.date_to))
+}
+
 /// Traduit le filtre HTTP (suffixes d'uid, jours) en filtre de repository (uids
 /// complets) — la frontière de traduction, une seule fois.
 pub fn filtre_from(req: &JournalSearchRequest, fond: &str) -> AnnonceFiltre {
@@ -832,6 +853,8 @@ pub fn filtre_from(req: &JournalSearchRequest, fond: &str) -> AnnonceFiltre {
         metiers: req.metier.iter().map(|s| format!("metier:{s}")).collect(),
         echeance_jours: req.echeance_jours.map(|j| j as i32),
         closes: req.closes,
+        date_from: dates(req).0,
+        date_to: dates(req).1,
         ordre: match req.sort {
             JournalSort::Echeance => AnnonceOrdre::Echeance,
             JournalSort::Publication => AnnonceOrdre::Publication,

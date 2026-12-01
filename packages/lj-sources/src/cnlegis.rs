@@ -89,14 +89,36 @@ impl CnlegisClient {
     }
 
     pub async fn pdf(&self, url: &str) -> Result<Vec<u8>> {
-        if let Some(first) = first_copy(url) {
-            match self.paced.send(|| self.paced.http.get(&first)).await {
-                Ok(bytes) if bytes.starts_with(b"%PDF") => return Ok(bytes),
-                _ => {}
+        let first = first_copy(url);
+        if let Some(bytes) = self.pdf_at(first.as_deref()).await {
+            return Ok(bytes);
+        }
+        let given = self.paced.send(|| self.paced.http.get(url)).await;
+        if matches!(&given, Ok(bytes) if bytes.starts_with(b"%PDF")) {
+            return given;
+        }
+        for name in [first.as_deref(), Some(url)] {
+            if let Some(bytes) = self.pdf_at(name.and_then(spaceless).as_deref()).await {
+                return Ok(bytes);
             }
         }
-        self.paced.send(|| self.paced.http.get(url)).await
+        given
     }
+
+    /// The file at `url` when CNLEGIS serves a PDF there.
+    async fn pdf_at(&self, url: Option<&str>) -> Option<Vec<u8>> {
+        let url = url?;
+        let bytes = self.paced.send(|| self.paced.http.get(url)).await.ok()?;
+        bytes.starts_with(b"%PDF").then_some(bytes)
+    }
+}
+
+/// A record links `A%2010848-2010.pdf` where CNLEGIS keeps `A10848-2010.pdf`, and answers the
+/// link with its search page: 13 files of 13 on 22/11/2026.
+fn spaceless(url: &str) -> Option<String> {
+    let (folder, name) = url.rsplit_once('/')?;
+    name.contains("%20")
+        .then(|| format!("{folder}/{}", name.replace("%20", "")))
 }
 
 /// CNLEGIS answers 403 for a copy's number, ` (1)`, and serves the same act under the name
@@ -108,7 +130,23 @@ fn first_copy(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_copy;
+    use super::{first_copy, spaceless};
+
+    #[test]
+    fn a_name_cut_by_a_space_is_read_whole() {
+        let at = |name: &str| format!("https://cnlegis.gov.mg/uploads/{name}");
+        assert_eq!(
+            spaceless(&at("A%2010848-2010.pdf")),
+            Some(at("A10848-2010.pdf"))
+        );
+        assert_eq!(
+            first_copy(&at("A11%20018-2015%20(1).pdf"))
+                .as_deref()
+                .and_then(spaceless),
+            Some(at("A11018-2015.pdf"))
+        );
+        assert_eq!(spaceless(&at("D2025-777-VF.pdf")), None);
+    }
 
     #[test]
     fn a_numbered_copy_is_read_under_the_name_without_its_number() {

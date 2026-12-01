@@ -232,7 +232,11 @@ impl Run<'_> {
         t: &Target,
         (french, french_versions): (bool, bool),
         item: &dyn Fn(NaiveDate) -> String,
-    ) -> Result<(Vec<expressions::State>, Vec<(String, u64)>, Option<String>)> {
+    ) -> Result<(
+        Vec<expressions::State>,
+        Vec<(String, u64)>,
+        Option<(String, Option<String>)>,
+    )> {
         let language = if french { "fr" } else { "en" };
         let (mut states, mut read, mut title) = (Vec::new(), Vec::new(), None);
         for v in text
@@ -335,12 +339,17 @@ impl Run<'_> {
                     .await
                     .map_err(|e| anyhow!("pool.get: {e}"))?;
                 let repo = DecisionRepository::new(&conn);
+                let (named, title) = match title {
+                    Some((named, Some(c))) => (named.clone(), format!("{named}, {c}")),
+                    Some((named, None)) => (named.clone(), named),
+                    None => (t.title.clone(), t.title.clone()),
+                };
                 let doc = CorpusDoc {
                     text_uid: t.text_uid.clone(),
                     source: SOURCE.to_string(),
                     jurisdiction: self.jurisdiction.to_string(),
-                    title: title.unwrap_or_else(|| t.title.clone()),
-                    title_key: None,
+                    title,
+                    title_key: Some(named),
                     nature: t.nature.clone(),
                     translation: "officiel".to_string(),
                     source_url: Some(t.url.clone()),

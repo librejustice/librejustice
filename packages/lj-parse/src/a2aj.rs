@@ -8,9 +8,7 @@ use serde_json::{json, Map, Value};
 
 use lj_core::decision::Decision;
 
-use crate::scc_csc::{
-    english, french, items, strings, DECISION_FLOOR, SCC_CODE, SCC_LABEL, SCC_PLACE, SCC_TYPE,
-};
+use crate::decisia::{english, french, items, strings, DECISION_FLOOR};
 
 /// A court whose file the dataset holds, by the dataset's code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +40,7 @@ const fn court(
     }
 }
 
+const CANADA: &str = "geo:CA";
 const NOVA_SCOTIA: &str = "geo:CA-NS";
 const NEWFOUNDLAND: &str = "geo:CA-NL";
 const ONTARIO: &str = "geo:CA-ON";
@@ -68,11 +67,11 @@ const fn ontario(
 pub const A2AJ_COURTS: [A2ajCourt; 49] = [
     court(
         "SCC",
-        SCC_TYPE,
-        SCC_CODE,
-        SCC_LABEL,
+        "COUR_SUPREME",
+        "ca_cour_supreme",
+        "Cour suprême du Canada",
         "Supreme Court of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "FCA",
@@ -80,7 +79,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_cour_appel_federale",
         "Cour d'appel fédérale (Canada)",
         "Federal Court of Appeal (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "FC",
@@ -88,7 +87,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_premiere_instance_federale",
         "Cour fédérale (Canada)",
         "Federal Court (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "TCC",
@@ -96,7 +95,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_premiere_instance_impot",
         "Cour canadienne de l'impôt",
         "Tax Court of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CMAC",
@@ -104,7 +103,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_cour_appel_cour_martiale",
         "Cour d'appel de la cour martiale du Canada",
         "Court Martial Appeal Court of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CART",
@@ -112,7 +111,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_revision_agricole",
         "Commission de révision agricole du Canada",
         "Canada Agricultural Review Tribunal",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CHRT",
@@ -120,7 +119,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_droits_personne",
         "Tribunal canadien des droits de la personne",
         "Canadian Human Rights Tribunal",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CIRB",
@@ -128,7 +127,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_relations_industrielles",
         "Conseil canadien des relations industrielles",
         "Canada Industrial Relations Board",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CITT",
@@ -136,7 +135,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_commerce_exterieur",
         "Tribunal canadien du commerce extérieur",
         "Canadian International Trade Tribunal",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "CT",
@@ -144,7 +143,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_concurrence",
         "Tribunal de la concurrence (Canada)",
         "Competition Tribunal (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "FPSLREB",
@@ -152,7 +151,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_relations_travail_secteur_public",
         "Commission des relations de travail et de l'emploi dans le secteur public fédéral (Canada)",
         "Federal Public Sector Labour Relations and Employment Board (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "OHSTC",
@@ -160,7 +159,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_sante_securite_travail",
         "Tribunal de santé et sécurité au travail Canada",
         "Occupational Health and Safety Tribunal Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "OIC",
@@ -168,7 +167,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_autorite_administrative_commissaire_information",
         "Commissaire à l'information du Canada",
         "Information Commissioner of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "PSDPT",
@@ -176,7 +175,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_protection_fonctionnaires_divulgateurs",
         "Tribunal de la protection des fonctionnaires divulgateurs (Canada)",
         "Public Servants Disclosure Protection Tribunal (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "RAD",
@@ -184,7 +183,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_appel_refugies",
         "Section d'appel des réfugiés (CISR, Canada)",
         "Refugee Appeal Division (IRB, Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "RPD",
@@ -192,7 +191,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_protection_refugies",
         "Section de la protection des réfugiés (CISR, Canada)",
         "Refugee Protection Division (IRB, Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "SCT",
@@ -200,7 +199,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_revendications_particulieres",
         "Tribunal des revendications particulières (Canada)",
         "Specific Claims Tribunal (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "SST",
@@ -208,7 +207,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_securite_sociale",
         "Tribunal de la sécurité sociale du Canada",
         "Social Security Tribunal of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "TATC",
@@ -216,7 +215,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_appel_transports",
         "Tribunal d'appel des transports du Canada",
         "Transportation Appeal Tribunal of Canada",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "TMOB",
@@ -224,7 +223,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_oppositions_marques",
         "Commission des oppositions des marques de commerce (Canada)",
         "Trademarks Opposition Board (Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     court(
         "NSCA",
@@ -312,7 +311,7 @@ pub const A2AJ_COURTS: [A2ajCourt; 49] = [
         "ca_tribunal_administratif_protection_refugies",
         "Section de la protection des réfugiés (CISR, Canada)",
         "Refugee Protection Division (IRB, Canada)",
-        SCC_PLACE,
+        CANADA,
     ),
     ontario(
         "ONACRB",
@@ -431,15 +430,15 @@ pub enum A2ajLanguage {
 }
 
 /// The labels of a Decisia header in one language, as the collections read write them.
-struct Labels {
+pub(crate) struct Labels {
     end: &'static str,
-    date: &'static [&'static str],
-    neutral: &'static [&'static str],
-    report: &'static [&'static str],
-    dockets: &'static [&'static str],
-    judges: &'static [&'static str],
-    appeal_from: &'static [&'static str],
-    subjects: &'static [&'static str],
+    pub(crate) date: &'static [&'static str],
+    pub(crate) neutral: &'static [&'static str],
+    pub(crate) report: &'static [&'static str],
+    pub(crate) dockets: &'static [&'static str],
+    pub(crate) judges: &'static [&'static str],
+    pub(crate) appeal_from: &'static [&'static str],
+    pub(crate) subjects: &'static [&'static str],
     /// The labels whose rows are not kept, which end the row before them.
     others: &'static [&'static str],
 }
@@ -469,7 +468,7 @@ const FRENCH: Labels = Labels {
         "Devant",
     ],
     appeal_from: &["En appel de"],
-    subjects: &["Sujets", "Termes analytiques"],
+    subjects: &["Sujets", "Sujet", "Termes analytiques"],
     others: &[
         "Collection",
         "Base de données \u{2013} Cour (s)",
@@ -516,6 +515,7 @@ const ENGLISH: Labels = Labels {
         "TATC File Number",
         "Claim file number",
         "Docket",
+        "Docket numbers",
         "Reference number",
     ],
     judges: &[
@@ -530,7 +530,7 @@ const ENGLISH: Labels = Labels {
         "Before",
     ],
     appeal_from: &["On appeal from"],
-    subjects: &["Subjects", "Subject Terms"],
+    subjects: &["Subjects", "Subject", "Subject Terms"],
     others: &[
         "Collection",
         "Court (s) Database",
@@ -581,14 +581,14 @@ impl A2ajLanguage {
         }
     }
 
-    fn iso(self) -> &'static str {
+    pub(crate) fn iso(self) -> &'static str {
         match self {
             Self::French => "fra",
             Self::English => "eng",
         }
     }
 
-    fn labels(self) -> &'static Labels {
+    pub(crate) fn labels(self) -> &'static Labels {
         match self {
             Self::French => &FRENCH,
             Self::English => &ENGLISH,
@@ -603,7 +603,7 @@ impl A2ajLanguage {
     }
 
     /// Whether `text` reads the other language.
-    fn foreign(self, text: &str) -> bool {
+    pub(crate) fn foreign(self, text: &str) -> bool {
         match self {
             Self::French => english(text),
             Self::English => french(text),
@@ -953,6 +953,28 @@ mod tests {
             &english.decision.source_uid,
         );
         assert_eq!(rebuilt, english.decision);
+    }
+
+    #[test]
+    fn the_court_of_appeal_for_ontario_s_header_gives_its_dockets_and_its_subject() {
+        let en = format!(
+            "Waterloo (Municipality) v. Dugas\nCollection\nDecisions of the Court of Appeal\n\
+             Date\n2026-11-20\nNeutral citation\n2026 ONCA 858\nDocket numbers\n\
+             COA-26-CV-0836, M57819\nSubject\nCivil\nDecision Content\n{REASONS_EN}"
+        );
+        let mut row = row("", &en);
+        row.insert("dataset".into(), json!("ONCA"));
+        row.insert(
+            "url_en".into(),
+            json!("https://coadecisions.ontariocourts.ca/coa/coa/en/item/24685/index.do"),
+        );
+        let sf = parse_a2aj(&row, A2ajLanguage::English)
+            .unwrap()
+            .unwrap()
+            .source_fields;
+        assert_eq!(sf["neutral_citation"], "2026 ONCA 858");
+        assert_eq!(sf["dockets"], json!(["COA-26-CV-0836", "M57819"]));
+        assert_eq!(sf["subjects"], json!(["Civil"]));
     }
 
     #[test]

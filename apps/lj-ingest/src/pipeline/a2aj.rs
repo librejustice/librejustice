@@ -118,8 +118,9 @@ fn read_court(
     Ok(tally)
 }
 
-/// Loads each court file whose checksum moved since its last load; `dry_run` opens no database.
-pub async fn sync_a2aj(courts: Vec<String>, dry_run: bool) -> Result<()> {
+/// Loads each court file whose checksum moved since its last load, only those loaded once when
+/// `followed`; `dry_run` opens no database.
+pub async fn sync_a2aj(courts: Vec<String>, followed: bool, dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let client = A2ajClient::new(&settings.egress_proxy)?;
     let dir = settings.cache_dir().join("a2aj");
@@ -137,6 +138,9 @@ pub async fn sync_a2aj(courts: Vec<String>, dry_run: bool) -> Result<()> {
         let path = dir.join(format!("{}.parquet", court.dataset));
         let fetched = dir.join(format!("{}.sha256", court.dataset));
         let loaded = dir.join(format!("{}.loaded", court.dataset));
+        if followed && !loaded.exists() {
+            continue;
+        }
         let checksum = checksums
             .get(court.dataset)
             .cloned()
@@ -153,6 +157,9 @@ pub async fn sync_a2aj(courts: Vec<String>, dry_run: bool) -> Result<()> {
             tracing::info!(court = court.dataset, bytes, "a2aj: court file fetched");
         }
         files.push((court, path, loaded, checksum));
+    }
+    if files.is_empty() {
+        return Ok(());
     }
     if dry_run {
         return tokio::task::spawn_blocking(move || {

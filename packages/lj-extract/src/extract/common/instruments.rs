@@ -672,6 +672,10 @@ static RE_INSTR_NUM_SPACED_DASH: LazyLock<Regex> =
 static RE_INSTR_NOR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\(?\s*\bNOR\s*:?\s*[A-Z]{4}\d{7}[A-Z]\b\s*\)?").unwrap());
 
+/// « Loin° 91-009 », the number sign a PDF's text glues to the nature.
+static RE_INSTR_GLUED_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([Ll]oi)n\s*°").unwrap());
+
 /// Strip article défini, title-case 1er mot, applique
 /// l'arbre de canonicalisation figé (alias, snap, formes spéciales).
 pub fn normalize_instrument(raw: &str) -> String {
@@ -685,6 +689,7 @@ pub fn normalize_instrument(raw: &str) -> String {
     raw = RE_INSTR_INTRA_NEWLINE
         .replace_all(&raw, "$1 $2")
         .into_owned();
+    raw = RE_INSTR_GLUED_NUMBER.replace(&raw, "$1 n°").into_owned();
     raw = raw.split('\n').next().unwrap_or(&raw).to_string();
     raw = collapse_adjacent_repeats(&raw);
     // Parenthèse fermante ORPHELINE en fin de token (« … du règlement) ») : on

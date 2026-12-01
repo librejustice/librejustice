@@ -101,10 +101,10 @@ fn CatalogueLoaded(juris: String, entries: Vec<CodeCatalogueEntry>) -> impl Into
     let title = ui.codes_title;
     let description = ui.codes_description;
     let index = format!("/norm-index/{juris}");
-    let url = format!("https://librejustice.fr{index}/codes");
+    let url = crate::site::web_url(&format!("{index}/codes"));
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
-        (all.norm.norms, format!("https://librejustice.fr{index}")),
+        (all.shell.home, crate::site::web_url("/")),
+        (all.norm.norms, crate::site::web_url(&index)),
         (ui.codes, url.clone()),
     ]);
     let count_line = (ui.codes_count)(entries.len());

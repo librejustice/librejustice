@@ -337,14 +337,19 @@ impl Header {
         head
     }
 
-    /// The header, then the decision, cut to the cap.
-    pub fn rewrite_input(&self, body: &str) -> String {
+    /// The header's lines: its naming, then its classification.
+    pub fn lines(&self) -> String {
         let mut head = self.naming();
         for line in &self.classification {
             head.push('\n');
             head.push_str(line);
         }
-        build_summary_input(&format!("{head}\n\n{body}"))
+        head
+    }
+
+    /// The header, then the decision, cut to the cap.
+    pub fn rewrite_input(&self, body: &str) -> String {
+        build_summary_input(&format!("{}\n\n{body}", self.lines()))
     }
 
     /// The decision under its header, then the court's commentary under the titrage it

@@ -214,7 +214,7 @@ fn CompareLoaded(cmp: LawCompareResponse) -> impl IntoView {
     let page_title = (ui.compare_title)(&num_label, &code_label);
     let text = lj_vocab::norm_path(&jurisdiction, &code);
     let article_href = format!("{text}/{num_key}");
-    let canonical = format!("https://librejustice.fr{text}/{num_key}");
+    let canonical = crate::site::web_url(&format!("{text}/{num_key}"));
 
     let from_label = version_label(&from, ui);
     let to_label = version_label(&to, ui);

@@ -1,5 +1,6 @@
-//! The states a treaty France published binds, read from its title and the
-//! keywords of the decree that publishes it. Pure, no I/O.
+//! The states a treaty binds, read from its title as France's Journal officiel or
+//! Switzerland's systematic collection names it, and from the keywords of the
+//! decree that publishes it in France. Pure, no I/O.
 
 use std::sync::LazyLock;
 
@@ -65,13 +66,40 @@ fn rows(tsv: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
         .map(|l| l.split('\t').collect())
 }
 
-const FRANCE: &[&[&str]] = &[
-    &["republique", "francaise"],
-    &["republique", "de", "france"],
-    &["la", "france"],
-    &["gouvernement", "francais"],
-    &["etat", "francais"],
-];
+/// A state whose collection publishes its treaties: its code, the names its
+/// titles give it, and the forms of its compounds (`franco-tunisien`,
+/// `accord germano-suisse`).
+struct Home {
+    code: &'static str,
+    names: &'static [&'static [&'static str]],
+    combining: &'static str,
+    adjective: &'static str,
+}
+
+const FRANCE: Home = Home {
+    code: "FR",
+    names: &[
+        &["republique", "francaise"],
+        &["republique", "de", "france"],
+        &["la", "france"],
+        &["gouvernement", "francais"],
+        &["etat", "francais"],
+    ],
+    combining: "franco",
+    adjective: "francais",
+};
+
+const SWITZERLAND: Home = Home {
+    code: "CH",
+    names: &[
+        &["confederation", "suisse"],
+        &["conseil", "federal", "suisse"],
+        &["conseil", "federal"],
+        &["la", "suisse"],
+    ],
+    combining: "helveto",
+    adjective: "suisse",
+};
 
 /// Where the name of the other party ends.
 const STOPS: &[&str] = &[
@@ -183,24 +211,35 @@ const ORGANISATION_STEMS: &[&str] = &[
     "multilatera",
 ];
 
-/// The ISO codes of the states that read today a treaty of `date`, France first;
-/// `FR` alone with an organisation, `None` when unknown, a multilateral treaty
+/// The ISO codes of the states that read today a treaty of `date`, France first,
+/// else Switzerland when the title names it and not France as a party; the
+/// state alone with an organisation, `None` when unknown, a multilateral treaty
 /// or an unnamed party, or a dissolved state's treaty without a date.
 pub fn parties(title: &str, keywords: &[String], date: Option<Date>) -> Option<Vec<&'static str>> {
     let folded = fold(title);
     let words = words(&folded);
-    let other = match other_party(&words) {
+    home_parties(&words, &FRANCE, keywords, date)
+        .or_else(|| home_parties(&words, &SWITZERLAND, &[], date))
+}
+
+fn home_parties(
+    words: &[&str],
+    home: &Home,
+    keywords: &[String],
+    date: Option<Date>,
+) -> Option<Vec<&'static str>> {
+    let other = match other_party(words, home) {
         Some(other) => named_party(other, keywords)?,
-        None => compound_party(&words)?,
+        None => compound_party(words, home)?,
     };
     let Some(other) = other else {
-        return Some(vec!["FR"]);
+        return Some(vec![home.code]);
     };
     let mut readers = Vec::new();
     reading_states(other, date, &mut readers)?;
     readers.sort_unstable();
     readers.dedup();
-    (!readers.is_empty()).then(|| std::iter::once("FR").chain(readers).collect())
+    (!readers.is_empty()).then(|| std::iter::once(home.code).chain(readers).collect())
 }
 
 /// `state` itself when it still exists, else the successors that took over a
@@ -233,6 +272,9 @@ fn named_party(other: &[&str], keywords: &[String]) -> Option<Option<&'static st
             return Some(None);
         }
     }
+    if other.contains(&"membres") {
+        return None;
+    }
     match states(other).as_slice() {
         [one] => Some(Some(one)),
         [] if other.iter().any(|w| names_organisation(w)) => Some(None),
@@ -251,9 +293,9 @@ fn names_organisation(word: &str) -> bool {
 }
 
 /// The other party of `accord franco-tunisien`, or of `convention vietnamo-française`.
-fn compound_party(words: &[&str]) -> Option<Option<&'static str>> {
+fn compound_party(words: &[&str], home: &Home) -> Option<Option<&'static str>> {
     let mut found: Vec<&'static str> = Vec::new();
-    if let Some(at) = words.iter().position(|w| *w == "franco") {
+    if let Some(at) = words.iter().position(|w| *w == home.combining) {
         let mut left = at;
         while let Some(code) = left.checked_sub(1).and_then(|l| combining(words[l])) {
             found.push(code);
@@ -270,7 +312,7 @@ fn compound_party(words: &[&str]) -> Option<Option<&'static str>> {
         }
     } else if let Some(code) = words
         .windows(2)
-        .find(|w| w[1].starts_with("francais"))
+        .find(|w| w[1].starts_with(home.adjective))
         .and_then(|w| combining(w[0]))
     {
         found.push(code);
@@ -289,12 +331,12 @@ fn combining(word: &str) -> Option<&'static str> {
         .map(|n| n.code)
 }
 
-/// The words naming the other party, after `France et` when France opens the
-/// list of parties, else between `entre` and `et France`.
-fn other_party<'w>(words: &'w [&'w str]) -> Option<&'w [&'w str]> {
+/// The words naming the other party, after `France et` when the home state opens
+/// the list of parties, else between `entre` and `et France`.
+fn other_party<'w>(words: &'w [&'w str], home: &Home) -> Option<&'w [&'w str]> {
     let france: Vec<(usize, usize)> = (0..words.len())
         .filter_map(|i| {
-            FRANCE
+            home.names
                 .iter()
                 .find(|f| words[i..].starts_with(f))
                 .map(|f| (i, f.len()))
@@ -354,6 +396,11 @@ fn named_before<'w>(words: &'w [&'w str], at: usize, len: usize) -> Option<&'w [
 
 fn is_punctuation(word: &str) -> bool {
     matches!(word, "," | ";" | "(" | ")")
+}
+
+/// The distinct states a text names, by their codes: « République-Unie de Tanzanie » is `TZ`.
+pub fn states_named(text: &str) -> Vec<&'static str> {
+    states(&words(&fold(text)))
 }
 
 /// The distinct states `words` name, the longest name read at each word.
@@ -563,6 +610,60 @@ mod tests {
         for (title, date, expected) in cases {
             let date = date.map(|d| d.parse().unwrap());
             assert_eq!(parties(title, &[], date).as_deref(), *expected, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_treaty_switzerland_publishes_lists_switzerland_and_its_other_party() {
+        let cases: &[Case] = &[
+            (
+                "Accord du 20 juin 1928 entre la Suisse et l'Allemagne ayant pour but d'écarter les difficultés résultant de l'imposition et de la circulation des véhicules automobiles (avec prot.)",
+                &[],
+                Some(&["CH", "DE"]),
+            ),
+            (
+                "Accord du 11 avril 1951 entre le Conseil fédéral suisse et le Gouvernement de la République d'Autriche concernant le trafic frontalier",
+                &[],
+                Some(&["CH", "AT"]),
+            ),
+            (
+                "Convention du 2 novembre 1929 entre la République d'Autriche et la Confédération suisse sur la protection des marques",
+                &[],
+                Some(&["CH", "AT"]),
+            ),
+            (
+                "Traité d'extradition anglo-suisse du 26 novembre 1880",
+                &[],
+                Some(&["CH", "GB"]),
+            ),
+            (
+                "Accord du 21 juin 1999 entre la Confédération suisse et la Communauté européenne et ses États membres sur la libre circulation des personnes",
+                &[],
+                None,
+            ),
+            (
+                "Accord du 23 octobre 2014 entre le Conseil fédéral suisse et l'Organisation mondiale de la santé relatif au siège",
+                &[],
+                Some(&["CH"]),
+            ),
+            (
+                "Convention du 3 décembre 1959 entre la Suisse et la France concernant la correction du ruisseau «Le Boiron»",
+                &[],
+                Some(&["FR", "CH"]),
+            ),
+            (
+                "Convention du 4 novembre 1950 de sauvegarde des droits de l'homme et des libertés fondamentales",
+                &[],
+                None,
+            ),
+        ];
+        for (title, keywords, expected) in cases {
+            let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+            assert_eq!(
+                parties(title, &keywords, None).as_deref(),
+                *expected,
+                "{title}"
+            );
         }
     }
 }

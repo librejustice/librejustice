@@ -212,18 +212,22 @@ fn is_filler(token: &str) -> bool {
 pub enum IdKind {
     Article,
     Section,
+    /// A piece of a collective agreement: its base text or an amendment.
+    Piece,
     Text,
 }
 
 /// In precedence order: a pasted permalink names the text before the article
 /// or the section, and the narrowest target is the one meant.
-const LEGIFRANCE_PREFIXES: [(&str, IdKind); 6] = [
+const LEGIFRANCE_PREFIXES: [(&str, IdKind); 8] = [
     ("LEGIARTI", IdKind::Article),
     ("JORFARTI", IdKind::Article),
     ("KALIARTI", IdKind::Article),
     ("LEGISCTA", IdKind::Section),
+    ("KALITEXT", IdKind::Piece),
     ("LEGITEXT", IdKind::Text),
     ("JORFTEXT", IdKind::Text),
+    ("KALICONT", IdKind::Text),
 ];
 
 /// A Légifrance id is recognised by its shape, not by the key carrying it:

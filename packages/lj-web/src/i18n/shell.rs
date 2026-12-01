@@ -2,9 +2,9 @@ use crate::api::Missing;
 
 /// The top bar, its menu and the footer, on every page.
 pub struct ShellUi {
-    /// The site's description, on every page that sets none of its own.
-    /// The site's description under a jurisdiction, by its code.
-    pub site_description: fn(&str) -> String,
+    /// The site's description, on every page that sets none of its own, by the code of the
+    /// jurisdiction its address names.
+    pub site_description: fn(Option<&str>) -> String,
     pub skip_to_content: &'static str,
     pub site_menu: &'static str,
     pub menu: &'static str,

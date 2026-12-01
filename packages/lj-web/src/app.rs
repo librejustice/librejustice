@@ -13,8 +13,8 @@ use crate::pages::{
     FeedbackPage, JournalsCataloguePage, JournalsDepartementPage, JournalsPage, JuridictionHubPage,
     JuridictionYearPage, JuridictionsPage, Landing, LawCodePage, LegalNotice, LoginLinkPage,
     LoginPage, McpGuide, NormFondPage, NormNodePage, NormYearPage, NormesPage, NotFound,
-    NoticePage, OpenSource, Privacy, ProfilePage, RedactPage, ResetPasswordPage, SearchPage,
-    SourcesPage, Terms, TextesPage, ToolsPage,
+    NoticePage, OpenSource, Privacy, ProfilePage, QuantumPage, RedactPage, ResetPasswordPage,
+    SearchPage, SourcesPage, Terms, TextesPage, ToolsPage,
 };
 
 /// Applies `.dark` before the first paint, from `lj-theme` else `prefers-color-scheme`.
@@ -302,7 +302,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 
     view! {
         <!DOCTYPE html>
-        <html lang=lang.tag()>
+        <html lang=crate::i18n::request_tag(lang)>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -356,6 +356,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 /// + AppShell.
 #[component]
 pub fn App() -> impl IntoView {
+    crate::site::provide();
     provide_meta_context();
     crate::query::provide_query_client();
     crate::components::search::compact_search::search_data::provide_seen_search_keys();
@@ -529,6 +530,14 @@ pub fn App() -> impl IntoView {
                     // ── Pages statiques publiques ──
                     <Route path=StaticSegment("feedback") view=FeedbackPage />
                     <Route path=StaticSegment("tools") view=ToolsPage />
+                    <Route
+                        path=(StaticSegment("fr"), StaticSegment("quantum"))
+                        view=QuantumPage
+                    />
+                    <Route
+                        path=(StaticSegment("fr"), StaticSegment("quantum"), ParamSegment("poste"))
+                        view=QuantumPage
+                    />
                     <Route path=StaticSegment("redact") view=RedactPage />
                     <Route path=StaticSegment("mcp-guide") view=McpGuide />
                     <Route path=StaticSegment("legal-notice") view=LegalNotice />
@@ -555,7 +564,12 @@ pub fn App() -> impl IntoView {
                     />
                     <Route
                         path=(ParamSegment("juris"), StaticSegment("api-guide"))
-                        view=|| view! { <JurisdictionScope><ApiGuide /></JurisdictionScope> }
+                        view=|| {
+                            // Raised here: inside the scope's `Suspense` it lands after the
+                            // shell has written the site description.
+                            crate::components::own_page_description();
+                            view! { <JurisdictionScope><ApiGuide /></JurisdictionScope> }
+                        }
                     />
                     // Pas de route catch-all : un `WildcardSegment` masquerait les assets
                     // statiques (`/pkg/*`, `/favicon.svg`) qui doivent atteindre le

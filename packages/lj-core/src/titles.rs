@@ -89,10 +89,18 @@ pub const JURISDICTION_TYPE_LABELS: &[(&str, &str)] = &[
     ("CONSTIT", "Conseil constitutionnel"),
     ("TC", "Tribunal des conflits"),
     ("CEDH", "Cour européenne des droits de l'homme"),
+    ("CEDS", "Comité européen des droits sociaux"),
+    ("ONU", "Organes des droits de l'homme des Nations unies"),
+    ("CIJ", "Cour internationale de justice"),
     ("CJUE", "Cour de justice de l'Union européenne"),
     ("DDD", "Défenseur des droits"),
     ("ADLC", "Autorité de la concurrence"),
     ("AMF", "Autorité des marchés financiers"),
+    ("CADA", "Commission d'accès aux documents administratifs"),
+    ("CCOMPTES", "Cour des comptes"),
+    ("CAF", "Cour d'appel financière"),
+    ("CRTC", "Chambre régionale ou territoriale des comptes"),
+    ("CDBF", "Cour de discipline budgétaire et financière"),
     ("COMEU", "Commission européenne"),
 ];
 

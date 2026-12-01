@@ -192,11 +192,20 @@ JO-CH-ZG	geo:CH-ZG	*	default			Constitution fédérale, art. 3 (souveraineté de
 JO-CH-ZH	geo:CH-ZH	*	default			Constitution fédérale, art. 3 (souveraineté des cantons)
 JORADP	geo:DZ	*	default			Journal officiel de la République algérienne
 JORS	geo:SN	*	default			Journal officiel de la République du Sénégal
+JO-ML	geo:ML	*	default			Journal officiel de la République du Mali
+JO-MR	geo:MR	*	default			Journal officiel de la République islamique de Mauritanie
+JO-TG	geo:TG	*	default			Journal officiel de la République togolaise
+JORT	geo:TN	*	default			Journal officiel de la République tunisienne
 JO-LU	geo:LU	*	default			Journal officiel du Grand-Duché de Luxembourg
 CG	geo:CA	*	default			Gazette du Canada
 JO-CA-ON	geo:CA-ON	*	default			Loi constitutionnelle de 1867, art. 92
 JO-CA-QC	geo:CA-QC	*	default			Loi constitutionnelle de 1867, art. 92
 JO-CA-NB	geo:CA-NB	*	default			Loi constitutionnelle de 1867, art. 92
+JO-CA-BC	geo:CA-BC	*	default			Loi constitutionnelle de 1867, art. 92
+JO-CA-AB	geo:CA-AB	*	default			Loi constitutionnelle de 1867, art. 92
+JO-CA-YT	geo:CA-YT	*	default			Loi sur le Yukon, L.C. 2002, ch. 7, art. 18
+JO-CA-NL	geo:CA-NL	*	default			Loi constitutionnelle de 1867, art. 92
+JO-CA-MB	geo:CA-MB	*	default			Loi constitutionnelle de 1867, art. 92
 STCE	geo:BE	*	default	1955-06-14		Convention de sauvegarde des droits de l'homme et des libertés fondamentales (STE n° 005), ratifiée par la Belgique le 14 juin 1955, en vigueur le même jour
 STCE	geo:FR-M	*	default	1974-05-03		Convention de sauvegarde des droits de l'homme et des libertés fondamentales (STE n° 005), ratifiée par la France le 3 mai 1974, en vigueur le même jour
 STCE	geo:FR-ALS	*	default	1974-05-03		Convention de sauvegarde des droits de l'homme et des libertés fondamentales (STE n° 005), ratifiée par la France le 3 mai 1974, en vigueur le même jour
@@ -293,3 +302,41 @@ TRAITES-UA	geo:TG	*	default	2004-01-25		Protocole relatif à la Cour africaine d
 TRAITES-UA	geo:TN	*	default	2007-10-05		Protocole relatif à la Cour africaine des droits de l'homme et des peuples (Ouagadougou, 9 juin 1998), en vigueur à la date du dépôt de l'instrument, le 5 octobre 2007 (art. 34)
 TRAITES-UA	geo:UG	*	default	2004-01-25		Protocole relatif à la Cour africaine des droits de l'homme et des peuples (Ouagadougou, 9 juin 1998), instrument déposé le 6 juin 2001, en vigueur le 25 janvier 2004
 TRAITES-UA	geo:ZM	*	default	2023-01-10		Protocole relatif à la Cour africaine des droits de l'homme et des peuples (Ouagadougou, 9 juin 1998), en vigueur à la date du dépôt de l'instrument, le 10 janvier 2023 (art. 34)
+RTNU	geo:BE	*	default	1945-12-27		Admission de la Belgique à l'Organisation des Nations unies le 27 décembre 1945 (liste des États membres, un.org)
+RTNU	geo:BF	*	default	1960-09-20		Admission du Burkina Faso à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:BG	*	default	1955-12-14		Admission de la Bulgarie à l'Organisation des Nations unies le 14 décembre 1955 (liste des États membres, un.org)
+RTNU	geo:BI	*	default	1962-09-18		Admission du Burundi à l'Organisation des Nations unies le 18 septembre 1962 (liste des États membres, un.org)
+RTNU	geo:BJ	*	default	1960-09-20		Admission du Bénin à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:CA	*	default	1945-11-09		Admission du Canada à l'Organisation des Nations unies le 9 novembre 1945 (liste des États membres, un.org)
+RTNU	geo:CD	*	default	1960-09-20		Admission de la République démocratique du Congo à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:CF	*	default	1960-09-20		Admission de la République centrafricaine à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:CG	*	default	1960-09-20		Admission du Congo à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:CH	*	default	2002-09-10		Admission de la Suisse à l'Organisation des Nations unies le 10 septembre 2002 (liste des États membres, un.org)
+RTNU	geo:CI	*	default	1960-09-20		Admission de la Côte d'Ivoire à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:CM	*	default	1960-09-20		Admission du Cameroun à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:DJ	*	default	1977-09-20		Admission de Djibouti à l'Organisation des Nations unies le 20 septembre 1977 (liste des États membres, un.org)
+RTNU	geo:DZ	*	default	1962-10-08		Admission de l'Algérie à l'Organisation des Nations unies le 8 octobre 1962 (liste des États membres, un.org)
+RTNU	geo:EG	*	default	1945-10-24		Admission de l'Égypte à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:FR-M	*	default	1945-10-24		Admission de la France à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:FR-ALS	*	default	1945-10-24		Admission de la France à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:GA	*	default	1960-09-20		Admission du Gabon à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:GN	*	default	1958-12-12		Admission de la Guinée à l'Organisation des Nations unies le 12 décembre 1958 (liste des États membres, un.org)
+RTNU	geo:HT	*	default	1945-10-24		Admission d'Haïti à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:HU	*	default	1955-12-14		Admission de la Hongrie à l'Organisation des Nations unies le 14 décembre 1955 (liste des États membres, un.org)
+RTNU	geo:KM	*	default	1975-11-12		Admission des Comores à l'Organisation des Nations unies le 12 novembre 1975 (liste des États membres, un.org)
+RTNU	geo:LB	*	default	1945-10-24		Admission du Liban à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:LU	*	default	1945-10-24		Admission du Luxembourg à l'Organisation des Nations unies le 24 octobre 1945 (liste des États membres, un.org)
+RTNU	geo:MA	*	default	1956-11-12		Admission du Maroc à l'Organisation des Nations unies le 12 novembre 1956 (liste des États membres, un.org)
+RTNU	geo:MC	*	default	1993-05-28		Admission de Monaco à l'Organisation des Nations unies le 28 mai 1993 (liste des États membres, un.org)
+RTNU	geo:MG	*	default	1960-09-20		Admission de Madagascar à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:ML	*	default	1960-09-28		Admission du Mali à l'Organisation des Nations unies le 28 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:MR	*	default	1961-10-27		Admission de la Mauritanie à l'Organisation des Nations unies le 27 octobre 1961 (liste des États membres, un.org)
+RTNU	geo:MU	*	default	1968-04-24		Admission de Maurice à l'Organisation des Nations unies le 24 avril 1968 (liste des États membres, un.org)
+RTNU	geo:NE	*	default	1960-09-20		Admission du Niger à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:NL	*	default	1945-12-10		Admission des Pays-Bas à l'Organisation des Nations unies le 10 décembre 1945 (liste des États membres, un.org)
+RTNU	geo:RW	*	default	1962-09-18		Admission du Rwanda à l'Organisation des Nations unies le 18 septembre 1962 (liste des États membres, un.org)
+RTNU	geo:SN	*	default	1960-09-28		Admission du Sénégal à l'Organisation des Nations unies le 28 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:ST	*	default	1975-09-16		Admission de Sao Tomé-et-Principe à l'Organisation des Nations unies le 16 septembre 1975 (liste des États membres, un.org)
+RTNU	geo:TD	*	default	1960-09-20		Admission du Tchad à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:TG	*	default	1960-09-20		Admission du Togo à l'Organisation des Nations unies le 20 septembre 1960 (liste des États membres, un.org)
+RTNU	geo:TN	*	default	1956-11-12		Admission de la Tunisie à l'Organisation des Nations unies le 12 novembre 1956 (liste des États membres, un.org)

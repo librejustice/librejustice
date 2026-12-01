@@ -75,9 +75,35 @@ pub(super) const NEW_BRUNSWICK: Site = Site {
             Some((year, chapter)) => (format!("{year}, ch. {chapter}"), None),
             None => (format!("ch. {id}"), None),
         },
-        Kind::Regulation => (format!("Règl. du N.-B. {id}"), Some(format!("NB Reg {id}"))),
+        Kind::Regulation => match id.strip_prefix("Rule-") {
+            Some(rule) => (
+                format!("Règl. du N.-B. 82-73, règle {rule}"),
+                Some(format!("NB Reg 82-73, Rule {rule}")),
+            ),
+            None => (format!("Règl. du N.-B. {id}"), Some(format!("NB Reg {id}"))),
+        },
     },
 };
+
+/// New Brunswick's Rules of Court, one page a rule, print their titles in capitals: `PROCÈS AVEC
+/// JURY` reads `Procès avec jury`, the names their titles carry kept upright.
+fn rule_title(title: &str) -> String {
+    const NAMES: [&str; 4] = [
+        "Nouveau-Brunswick",
+        "Cour d’appel",
+        "Cour du Banc du Roi",
+        "Loi sur",
+    ];
+    let lower = title.to_lowercase();
+    let mut chars = lower.chars();
+    let mut out: String = chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    });
+    for name in NAMES {
+        out = out.replace(&name.to_lowercase(), name);
+    }
+    out
+}
 
 /// `A-2.1, r. 2` keys as `A-2.1-r2`, `A-3.001, r. 11 (2011)` as `A-3.001-r11-2011`.
 fn key(id: &str) -> Result<String> {
@@ -157,9 +183,15 @@ fn clean(articles: Vec<(String, ConsolidatedArticle)>) -> Vec<(String, Consolida
 }
 
 impl Site {
-    /// `Loi sur les abeilles (Québec), RLRQ, c. A-1`, `Général - Loi sur… (Nouveau-Brunswick), Règl. du N.-B. 84-20`.
-    fn title(&self, kind: Kind, id: &str, doc: &LimsDocument) -> String {
+    /// `Loi sur les abeilles (Québec), RLRQ, c. A-1`, `Général - Loi sur… (Nouveau-Brunswick), Règl. du N.-B. 84-20`,
+    /// `Procès avec jury - Règles de procédure du Nouveau-Brunswick, Règl. du N.-B. 82-73, règle 46`.
+    /// The text's name and its place, the key its citations link on.
+    fn named(&self, kind: Kind, id: &str, doc: &LimsDocument) -> String {
         let name = match (&doc.enabling, kind, self.province) {
+            (_, Kind::Regulation, "CA-NB") if id.starts_with("Rule-") => format!(
+                "{} - Règles de procédure du Nouveau-Brunswick",
+                rule_title(&doc.title)
+            ),
             (Some(act), Kind::Regulation, "CA-NB") => format!("{} - {act}", doc.title),
             _ => doc.title.clone(),
         };
@@ -167,7 +199,7 @@ impl Site {
             true => String::new(),
             false => format!(" ({})", self.place),
         };
-        format!("{name}{place}, {}", (self.citation)(kind, id).0)
+        format!("{name}{place}")
     }
 
     fn aliases(
@@ -187,6 +219,7 @@ impl Site {
     }
 
     fn doc(&self, text: &Text, uid: &str, french: &LimsDocument, read_on: NaiveDate) -> CorpusDoc {
+        let named = self.named(text.kind, &text.id, french);
         let ended = french.ended.as_deref().filter(|_| french.repealed);
         let articles = french
             .articles
@@ -218,8 +251,8 @@ impl Site {
             text_uid: uid.to_string(),
             source: self.source.to_string(),
             jurisdiction: "CA".to_string(),
-            title: self.title(text.kind, &text.id, french),
-            title_key: None,
+            title: format!("{named}, {}", (self.citation)(text.kind, &text.id).0),
+            title_key: Some(named),
             nature: match text.kind {
                 Kind::Act if french.title.starts_with("Code ") => "code",
                 Kind::Act => "loi",
@@ -430,7 +463,7 @@ pub(super) async fn sync(
 }
 
 /// The English of each version the French text cut, one state standing for the whole text.
-async fn hang_english(
+pub(super) async fn hang_english(
     repo: &DecisionRepository<'_>,
     uid: &str,
     articles: Vec<ConsolidatedArticle>,
@@ -482,5 +515,26 @@ mod tests {
         assert_eq!(stem("A-2.1, r. 2"), "A-2.1,_r._2");
         assert_eq!(stem("2011, c.23"), "2011,_c.23");
         assert_eq!(stem("A-3.001, r. 11 (2011)"), "A-3.001,_r._11_2011_");
+    }
+
+    #[test]
+    fn a_rule_of_court_reads_its_capitals_in_sentence_case_as_a_rule_of_nb_reg_82_73() {
+        let doc = LimsDocument {
+            title: "APPELS EN MATIÈRE CIVILE DEVANT LA COUR D’APPEL".to_string(),
+            enabling: None,
+            enacted: None,
+            asof: None,
+            repealed: false,
+            ended: None,
+            articles: Vec::new(),
+        };
+        assert_eq!(
+            NEW_BRUNSWICK.named(Kind::Regulation, "Rule-62", &doc),
+            "Appels en matière civile devant la Cour d’appel - Règles de procédure du Nouveau-Brunswick"
+        );
+        assert_eq!(
+            (NEW_BRUNSWICK.citation)(Kind::Regulation, "Rule-62").0,
+            "Règl. du N.-B. 82-73, règle 62"
+        );
     }
 }

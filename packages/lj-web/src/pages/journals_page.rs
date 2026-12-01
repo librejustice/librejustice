@@ -39,7 +39,6 @@ use crate::pages::law_page::data::{sendable, PageError};
 
 /// Annonces par page sur les pages de crawl.
 const PAGE_SIZE: u32 = 20;
-const BASE: &str = "https://librejustice.fr";
 
 // ── /{juris}/journal-search : la page moteur ─────────────────────────────────────────
 
@@ -155,15 +154,15 @@ fn CatalogueLoaded(catalogue: AnnonceCatalogueResponse) -> impl IntoView {
     let total = group_thousands(numbers, catalogue.total);
     let description = (ui.index_description)(&total);
     let jsonld = breadcrumb_jsonld(&[
-        (shell.home, format!("{BASE}/")),
-        (shell.notices, format!("{BASE}/fr/journal-search")),
-        (ui.by_department, format!("{BASE}/journal-index/fr")),
+        (shell.home, crate::site::web_url("/")),
+        (shell.notices, crate::site::web_url("/fr/journal-search")),
+        (ui.by_department, crate::site::web_url("/journal-index/fr")),
     ]);
 
     view! {
         <Title text=ui.index_title />
         <Meta name="description" content=description />
-        <crate::seo::Canonical href=format!("{BASE}/journal-index/fr") />
+        <crate::seo::Canonical href=crate::site::web_url("/journal-index/fr") />
         <leptos_meta::Script type_="application/ld+json">{jsonld}</leptos_meta::Script>
 
         <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-4 py-12 sm:px-6 lg:px-8">
@@ -331,15 +330,15 @@ fn DepartementLoaded(code: String, numero: u32, page: JournalSearchResponse) -> 
     let title = (ui.department_title)(&nom, numero);
     let description = (ui.department_description)(&group_thousands(numbers, page.total), &nom);
     let canonical = if numero > 1 {
-        format!("{BASE}{base_path}?page={numero}")
+        crate::site::web_url(&format!("{base_path}?page={numero}"))
     } else {
-        format!("{BASE}{base_path}")
+        crate::site::web_url(&base_path)
     };
     let filtre = format!("?fond={JOURNAL_FOND_MARCHE}&zone={code}");
     let jsonld = breadcrumb_jsonld(&[
-        (shell.home, format!("{BASE}/")),
-        (shell.notices, format!("{BASE}/fr/journal-search")),
-        (&nom, format!("{BASE}{base_path}")),
+        (shell.home, crate::site::web_url("/")),
+        (shell.notices, crate::site::web_url("/fr/journal-search")),
+        (&nom, crate::site::web_url(&base_path)),
     ]);
     let taille = i64::from(PAGE_SIZE);
     let total_pages = ((page.total + taille - 1) / taille).max(1) as u32;
@@ -348,8 +347,8 @@ fn DepartementLoaded(code: String, numero: u32, page: JournalSearchResponse) -> 
         <Title text=title />
         <Meta name="description" content=description />
         <crate::seo::Canonical href=canonical />
-        <Link rel="alternate" type_="application/rss+xml" href=format!("{BASE}/journal-search.rss{filtre}") />
-        <Link rel="alternate" type_="text/calendar" href=format!("{BASE}/journal-search.ics{filtre}") />
+        <Link rel="alternate" type_="application/rss+xml" href=crate::site::web_url(&format!("/journal-search.rss{filtre}")) />
+        <Link rel="alternate" type_="text/calendar" href=crate::site::web_url(&format!("/journal-search.ics{filtre}")) />
         <leptos_meta::Script type_="application/ld+json">{jsonld}</leptos_meta::Script>
 
         <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-4 py-12 sm:px-6 lg:px-8">
@@ -575,7 +574,7 @@ fn MarcheLoaded(fiche: AnnonceDetailResponse) -> impl IntoView {
         (false, Some(d), Some(dep)) => (ui.description_open)(dep, &qui, d),
         _ => (ui.description_other)(&qui),
     };
-    let url = format!("{BASE}/notice/fr/{}", hit.uid);
+    let url = crate::site::web_url(&format!("/notice/fr/{}", hit.uid));
     #[cfg(feature = "hydrate")]
     {
         let document = url.clone();
@@ -589,13 +588,13 @@ fn MarcheLoaded(fiche: AnnonceDetailResponse) -> impl IntoView {
     // (catalogue → département).
     let jsonld = {
         let mut items = vec![
-            (crate::i18n::use_ui().shell.home, format!("{BASE}/")),
-            (ui.public_markets, format!("{BASE}/journal-index/fr")),
+            (crate::i18n::use_ui().shell.home, crate::site::web_url("/")),
+            (ui.public_markets, crate::site::web_url("/journal-index/fr")),
         ];
         if let Some(z) = departement {
             items.push((
                 z.label.as_str(),
-                format!("{BASE}/journal-index/fr/{}", z.key),
+                crate::site::web_url(&format!("/journal-index/fr/{}", z.key)),
             ));
         }
         items.push((&hit.titre, url.clone()));

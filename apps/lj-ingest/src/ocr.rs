@@ -7,7 +7,7 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use lj_bucket::Bucket;
 use lj_llm::mistral::{ocr_layout_with_retry, MistralClient, MistralError};
 use lj_store::repository::DecisionRepository;
@@ -124,7 +124,7 @@ pub async fn redraw(
         tokio::task::spawn_blocking(move || lj_sources::pdf::pages_extract(&pdf, &numbers))
             .await
             .map_err(|e| anyhow!("pages task: {e}"))??;
-    let blank = blank_pages(&subset, suspects.len()).await?;
+    let blank = blank_pages(&subset, suspects.len(), 1.0).await?;
     Ok(Some(
         (1..)
             .zip(suspects)
@@ -337,6 +337,22 @@ impl Ocr {
         Self::tenants(repo, "").await
     }
 
+    /// [`Self::tenants`], warning when the pool holds none: a daily step then reads what needs no
+    /// OCR and leaves its scans for a later run.
+    pub async fn tenants_or_warn(
+        repo: &DecisionRepository<'_>,
+        prefix: &str,
+    ) -> Result<Option<Self>> {
+        let ocr = Self::tenants(repo, prefix).await?;
+        if ocr.is_none() {
+            tracing::warn!(
+                tenants = prefix,
+                "ocr: no Vibe key in the pool, the scans left for a later run"
+            );
+        }
+        Ok(ocr)
+    }
+
     /// The pool's keys whose tenant starts with `prefix`, `None` when it holds none.
     pub async fn tenants(repo: &DecisionRepository<'_>, prefix: &str) -> Result<Option<Self>> {
         let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -353,12 +369,17 @@ impl Ocr {
         if keys.is_empty() {
             return Ok(None);
         }
+        let settings = crate::config::Settings::from_env()?;
+        let tag = settings
+            .mistral_call_tag
+            .context("LIBREJUSTICE_MISTRAL_CALL_TAG is unset")?;
         let accounts = keys
             .into_iter()
             .map(|(name, keys)| {
                 Ok(Account {
                     name,
-                    client: MistralClient::new(keys, "mistral-ocr-latest".to_string())?,
+                    client: MistralClient::new(keys, "mistral-ocr-latest".to_string())?
+                        .tagged(&settings.egress_proxy, &tag)?,
                 })
             })
             .collect::<Result<_>>()?;
@@ -408,6 +429,13 @@ impl Ocr {
         self.accounts.iter().all(|a| a.client.live_key_count() == 0)
     }
 
+    /// True once a key of the pool was refused.
+    pub fn refused(&self) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.client.live_key_count() < a.client.key_count())
+    }
+
     /// Parks in the base, until the monthly reset, the keys refused since the last call.
     pub async fn park_spent(&self, repo: &DecisionRepository<'_>) -> Result<()> {
         for account in &self.accounts {
@@ -434,7 +462,19 @@ impl Ocr {
         pages: usize,
         label: &str,
     ) -> Result<Vec<Result<Value, Invented>>> {
-        let mut blank = blank_pages(pdf, pages).await?;
+        self.layout_pages_above(pdf, pages, label, 1.0).await
+    }
+
+    /// [`Self::layout_pages`], a page blank above `share` of its height left unsent: a footer
+    /// written on every page of a scan does not make it read.
+    pub async fn layout_pages_above(
+        &self,
+        pdf: &[u8],
+        pages: usize,
+        label: &str,
+        share: f64,
+    ) -> Result<Vec<Result<Value, Invented>>> {
+        let mut blank = blank_pages(pdf, pages, share).await?;
         let sent: Vec<u32> = (1..=pages as u32)
             .filter(|n| !blank.contains_key(n))
             .collect();
@@ -655,9 +695,9 @@ impl Ocr {
     }
 }
 
-/// The pages of `pdf`, counted from 1, under [`BLANK_INK`], each as the page the OCR returns with
-/// no text, sized as its raster.
-async fn blank_pages(pdf: &[u8], pages: usize) -> Result<BTreeMap<u32, Value>> {
+/// The pages of `pdf`, counted from 1, under [`BLANK_INK`] above `share` of their height, each as
+/// the page the OCR returns with no text, sized as its raster.
+async fn blank_pages(pdf: &[u8], pages: usize, share: f64) -> Result<BTreeMap<u32, Value>> {
     let mut child = tokio::process::Command::new("pdftoppm")
         .args(["-r", "75", "-gray", "-"])
         .stdin(Stdio::piped())
@@ -681,7 +721,9 @@ async fn blank_pages(pdf: &[u8], pages: usize) -> Result<BTreeMap<u32, Value>> {
     Ok(rasters
         .into_iter()
         .enumerate()
-        .filter(|(_, (_, _, grey))| blank(grey))
+        .filter(|(_, (width, height, grey))| {
+            blank(&grey[..width * (*height as f64 * share) as usize])
+        })
         .map(|(i, (width, height, _))| {
             let page = serde_json::json!({
                 "index": i,
@@ -761,23 +803,57 @@ async fn keep_pages(
 
 /// Keeps Mistral's `answer` at `key`, its JSON compressed by zstd.
 pub async fn keep(bucket: &Bucket, key: &str, answer: &impl Serialize) -> Result<()> {
-    let json = serde_json::to_vec(answer)?;
-    let packed = zstd::encode_all(json.as_slice(), zstd::DEFAULT_COMPRESSION_LEVEL)?;
-    bucket.put(key, packed).await?;
+    bucket.put_zstd(key, &serde_json::to_vec(answer)?).await?;
     Ok(())
 }
 
 /// The answer [`keep`] left at `key`, `None` when there is none.
 pub async fn kept<T: DeserializeOwned>(bucket: &Bucket, key: &str) -> Result<Option<T>> {
-    let Some(packed) = bucket.get(key).await? else {
+    let Some(json) = bucket.get_zstd(key).await? else {
         return Ok(None);
     };
-    Ok(Some(serde_json::from_slice(&zstd::decode_all(&*packed)?)?))
+    Ok(Some(serde_json::from_slice(&json)?))
 }
 
 /// The text of a document's pages, each page's [`markdown`] joined by a line break.
 pub fn text(pages: &[Value]) -> String {
     pages.iter().map(markdown).collect::<Vec<_>>().join("\n")
+}
+
+/// [`text`] with each page's running head, which the OCR sets apart from the page's markdown,
+/// above it.
+pub fn text_with_heads(pages: &[Value]) -> String {
+    pages
+        .iter()
+        .map(|page| {
+            let head = first_head(page["header"].as_str().unwrap_or_default());
+            if head.is_empty() {
+                markdown(page)
+            } else {
+                format!("{head}\n\n{}", markdown(page))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A scan's running head up to its second page number: the OCR sets a spread's two heads above
+/// the text of both pages, where the second would end a report opening on the first.
+fn first_head(header: &str) -> String {
+    let page = |w: &str| w.len() <= 4 && w.bytes().all(|b| b.is_ascii_digit());
+    let numbers = |line: &str| {
+        let mut words = line.split_whitespace();
+        words.next().is_some_and(page) || words.next_back().is_some_and(page)
+    };
+    let mut numbered = false;
+    let mut kept = Vec::new();
+    for line in header.trim().lines() {
+        if numbers(line) && std::mem::replace(&mut numbered, true) {
+            break;
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
 }
 
 /// The page's markdown, each table in place of the link the OCR leaves to it.
@@ -794,7 +870,8 @@ pub fn markdown(page: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        blank, invented, invented_page, markdown, pick, rasters, Window, MINUTE, PAGES_PER_MINUTE,
+        blank, first_head, invented, invented_page, markdown, pick, rasters, Window, MINUTE,
+        PAGES_PER_MINUTE,
     };
     use std::time::{Duration, Instant};
 
@@ -910,5 +987,20 @@ mod tests {
         assert!(pages.iter().all(|&(w, h, _)| (w, h) == (100, 100)));
         let blanks: Vec<bool> = pages.iter().map(|(_, _, grey)| blank(grey)).collect();
         assert_eq!(blanks, [true, false, true]);
+    }
+
+    /// A spread's running head keeps its first page's number and drops the second's, which the
+    /// OCR sets above the text of both pages.
+    #[test]
+    fn a_spread_keeps_the_running_head_of_its_first_page() {
+        assert_eq!(
+            first_head("184\nFamilienrecht. N° 34.\nErbrecht. N° 35.\n185"),
+            "184\nFamilienrecht. N° 34.\nErbrecht. N° 35."
+        );
+        assert_eq!(first_head("166\nIV. Bundesgesetz. No 44 167"), "166");
+        assert_eq!(
+            first_head("IV. Bundesgesetz. No 44. 165"),
+            "IV. Bundesgesetz. No 44. 165"
+        );
     }
 }

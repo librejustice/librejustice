@@ -334,6 +334,10 @@ pub struct GazetteFilter {
     pub query: GazetteQuery,
     pub classes: Option<Vec<i16>>,
     pub depts: Option<Vec<i16>>,
+    /// The earliest publication date kept, inclusive.
+    pub date_from: Option<NaiveDate>,
+    /// The latest publication date kept, inclusive.
+    pub date_to: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +411,23 @@ impl GazetteFilter {
         clauses
     }
 
+    /// Whether a date narrows the search, which the counts by class and department cannot answer.
+    fn dated(&self) -> bool {
+        self.date_from.is_some() || self.date_to.is_some()
+    }
+
+    /// The dates' predicates over the table.
+    fn dates(&self, params: &mut Params) -> Vec<String> {
+        let mut clauses = Vec::new();
+        for (bound, op) in [(self.date_from, ">="), (self.date_to, "<=")] {
+            if let Some(date) = bound {
+                params.push(Box::new(date));
+                clauses.push(format!("n.date {op} ${}", params.len()));
+            }
+        }
+        clauses
+    }
+
     /// Every word of `q` in one text field of the source.
     fn words(&self, q: &str, params: &mut Params) -> String {
         params.push(Box::new(q.to_string()));
@@ -426,13 +447,31 @@ impl GazetteFilter {
         format!("paradedb.boolean(should => ARRAY[{}])", matches.join(", "))
     }
 
-    /// The words of `q` and the axes, `without` one, as one index query: an aggregate takes no SQL clause.
-    fn indexed(&self, q: &str, without: Option<GazetteAxis>, params: &mut Params) -> String {
-        let mut must = vec![self.words(q, params)];
+    /// The words of `q`, every notice without them, the axes, `without` one, and the dates, as
+    /// one index query: an aggregate takes no SQL clause.
+    fn indexed(
+        &self,
+        q: Option<&str>,
+        without: Option<GazetteAxis>,
+        params: &mut Params,
+    ) -> String {
+        let mut must = vec![match q {
+            Some(q) => self.words(q, params),
+            None => "paradedb.all()".to_string(),
+        }];
         for (column, codes) in self.narrowed(without) {
             params.push(Box::new(codes.clone()));
             must.push(format!(
                 "paradedb.term_set('{column}', ${}::smallint[])", // sql-splice-ok: a column of `column`
+                params.len()
+            ));
+        }
+        if self.dated() {
+            params.push(Box::new(self.date_from));
+            params.push(Box::new(self.date_to));
+            must.push(format!(
+                "paradedb.range('date', daterange(${}::date, ${}::date, '[]'))",
+                params.len() - 1,
                 params.len()
             ));
         }
@@ -459,6 +498,7 @@ impl GazetteFilter {
             }
         };
         clauses.extend(query);
+        clauses.extend(self.dates(params));
         clauses
     }
 
@@ -628,7 +668,7 @@ impl DecisionRepository<'_> {
         }
         let mut params = Params::new();
         let sql = match f.query {
-            GazetteQuery::All => format!(
+            GazetteQuery::All if !f.dated() => format!(
                 "SELECT coalesce(sum(n.n), 0)::bigint FROM {}_count n {}",
                 f.table(),
                 where_of(&f.axes(None, &mut params))
@@ -644,11 +684,17 @@ impl DecisionRepository<'_> {
 
     /// The matching notices counted by class and by department, each axis left free of its own filter.
     pub async fn gazette_facets(&self, f: &GazetteFilter) -> Result<GazetteFacets> {
-        let GazetteQuery::Text(q) = &f.query else {
-            return Ok(GazetteFacets {
-                classes: self.gazette_facet(f, GazetteAxis::Class).await?,
-                depts: self.gazette_facet(f, GazetteAxis::Dept).await?,
-            });
+        // A date over the whole table is counted by the index: three years of BODACC in 2 s,
+        // where grouping the notices takes 14.
+        let q = match &f.query {
+            GazetteQuery::Text(q) => Some(q.as_str()),
+            GazetteQuery::All if f.dated() => None,
+            _ => {
+                return Ok(GazetteFacets {
+                    classes: self.gazette_facet(f, GazetteAxis::Class).await?,
+                    depts: self.gazette_facet(f, GazetteAxis::Dept).await?,
+                })
+            }
         };
         let axes = [GazetteAxis::Class, GazetteAxis::Dept];
         let mut params = Params::new();
@@ -681,7 +727,7 @@ impl DecisionRepository<'_> {
         let column = f.column(axis);
         let mut params = Params::new();
         let sql = match f.query {
-            GazetteQuery::All => format!(
+            GazetteQuery::All if !f.dated() => format!(
                 "SELECT n.{column}, sum(n.n)::bigint FROM {}_count n {} GROUP BY 1",
                 f.table(),
                 where_of(&f.axes(Some(axis), &mut params))

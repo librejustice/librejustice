@@ -425,17 +425,34 @@ async fn the_bounds_keep_what_entered_into_force_between_them() {
     let search = |jurisdictions: &'static [&'static str], from: &'static str| {
         let repo = &repo;
         async move {
-            let mut hits: Vec<String> = repo
-                .search_articles(
+            let places = lj_store::repository::PlaceFilter::default();
+            let usage = repo
+                .article_usage_leg(
                     "nosocomiales",
-                    &[],
                     &home,
-                    &lj_store::repository::PlaceFilter::default(),
+                    &places,
                     None,
                     jurisdictions,
                     None,
                     None,
                     None,
+                    day(from),
+                )
+                .await
+                .unwrap();
+            let mut hits: Vec<String> = repo
+                .search_articles(
+                    "nosocomiales",
+                    &[],
+                    &home,
+                    &places,
+                    None,
+                    jurisdictions,
+                    None,
+                    None,
+                    None,
+                    &usage,
+                    &[],
                     None,
                     day(from),
                     10,

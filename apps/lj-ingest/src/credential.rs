@@ -5,7 +5,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use lj_llm::codex;
-use lj_llm::mistral::key_fingerprint;
+use lj_llm::mistral::{egress, key_fingerprint};
 use lj_llm::oauth;
 use lj_store::repository::{Credential, DecisionRepository, NewCredential};
 use serde_json::json;
@@ -32,6 +32,7 @@ pub async fn import(
     from: &str,
     tenants_var: Option<&str>,
     account: Option<&str>,
+    url: Option<&str>,
 ) -> Result<()> {
     let raw = std::env::var(from).with_context(|| format!("{from} absent"))?;
     let keys = split_keys(&raw);
@@ -51,7 +52,7 @@ pub async fn import(
     };
 
     with_repo!(conn, repo);
-    let (fresh, seen) = pour(&repo, provider, &keys, &tenants, account).await?;
+    let (fresh, seen) = pour(&repo, provider, &keys, &tenants, account, url).await?;
     println!("{provider}: {fresh} new, {seen} seen again");
     Ok(())
 }
@@ -74,7 +75,7 @@ pub async fn seed() -> Result<()> {
             println!("{provider}: pool empty and {var} empty");
             continue;
         }
-        let (fresh, _) = pour(&repo, provider, &keys, &[], None).await?;
+        let (fresh, _) = pour(&repo, provider, &keys, &[], None, None).await?;
         println!("{provider}: {fresh} key(s) loaded from {var}");
     }
     Ok(())
@@ -83,20 +84,27 @@ pub async fn seed() -> Result<()> {
 /// Renders the pool as the base holds it, never the secret.
 pub async fn list() -> Result<()> {
     with_repo!(conn, repo);
-    for provider in ["mistral", "mistral-vibe", "gemini", "openai"] {
+    for provider in [
+        "mistral",
+        "mistral-vibe",
+        "mistral-rerank",
+        "gemini",
+        "openai",
+    ] {
         for c in repo.all_credentials(provider).await? {
             let expiry = c
                 .expires_at
                 .map(|e| e.format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_else(|| "-".to_string());
             println!(
-                "{:<8} {:<28} {:<22} {:<8} {:<17} {}{}",
+                "{:<8} {:<28} {:<22} {:<8} {:<17} {}{}{}",
                 c.provider,
                 c.tenant,
                 c.account.as_deref().unwrap_or("-"),
                 c.kind,
                 expiry,
                 c.fingerprint,
+                c.url().map(|u| format!("  {u}")).unwrap_or_default(),
                 parked(&c).map(|p| format!("  {p}")).unwrap_or_default()
             );
         }
@@ -161,7 +169,7 @@ pub async fn probe(provider: &str, tenant: &str) -> Result<()> {
             json!({"model": "ministral-3b-2512", "inputs": "ping", "store": false,
                    "completion_args": {"max_tokens": 1, "temperature": 0}}),
         ),
-        "mistral-vibe" => (
+        "mistral-vibe" | "mistral-rerank" => (
             "https://api.mistral.ai/v1/chat/completions",
             json!({"model": "mistral-vibe-cli-latest", "max_tokens": 1, "temperature": 0,
                    "messages": [{"role": "user", "content": "ping"}]}),
@@ -178,9 +186,19 @@ pub async fn probe(provider: &str, tenant: &str) -> Result<()> {
     let key = credential
         .api_key()
         .ok_or_else(|| anyhow!("{} carries no API key", credential.fingerprint))?;
-    let status = reqwest::Client::new()
-        .post(url)
-        .bearer_auth(key)
+    let settings = crate::config::Settings::from_env()?;
+    let mut http = reqwest::Client::builder();
+    if provider != "mistral" {
+        http = http.proxy(egress(&settings.egress_proxy)?);
+    }
+    let mut request = http.build()?.post(url).bearer_auth(key);
+    if provider != "mistral" {
+        let tag = settings
+            .mistral_call_tag
+            .context("LIBREJUSTICE_MISTRAL_CALL_TAG is unset")?;
+        request = request.header(tag.name(), tag.value());
+    }
+    let status = request
         .json(&body)
         .timeout(std::time::Duration::from_secs(30))
         .send()
@@ -222,6 +240,7 @@ async fn pour(
     keys: &[&str],
     tenants: &[String],
     account: Option<&str>,
+    url: Option<&str>,
 ) -> Result<(usize, usize)> {
     let (mut fresh, mut seen) = (0usize, 0usize);
     for (rank, key) in keys.iter().enumerate() {
@@ -235,7 +254,10 @@ async fn pour(
                 provider,
                 tenant,
                 kind: "api_key",
-                secret: &json!({ "key": key }),
+                secret: &match url {
+                    Some(url) => json!({ "key": key, "url": url }),
+                    None => json!({ "key": key }),
+                },
                 expires_at: None,
                 account,
             })
@@ -350,43 +372,56 @@ pub async fn refresh() -> Result<()> {
     Ok(())
 }
 
-/// Live quota of every OpenAI account of a pool, windows and reset credits.
+/// Live quota of every OpenAI account of a pool, windows and reset credits. A seat that answers
+/// an error is named and the next one read; the run fails once every seat has been tried.
 pub async fn usage() -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent("librejustice-ingest")
         .build()?;
     with_repo!(conn, repo);
+    let mut unread = Vec::new();
     for c in repo.all_credentials("openai").await? {
         if c.kind != "oauth" {
             continue;
         }
-        let (token, account) = access(&c)?;
-        let usage = codex::usage(&http, token, account).await?;
+        if let Err(e) = seat_usage(&http, &c).await {
+            tracing::warn!(tenant = %c.tenant, fingerprint = %c.fingerprint, error = %format!("{e:#}"), "seat usage unread");
+            unread.push(c.tenant);
+        }
+    }
+    if !unread.is_empty() {
+        bail!("{} seat(s) unread: {}", unread.len(), unread.join(", "));
+    }
+    Ok(())
+}
+
+async fn seat_usage(http: &reqwest::Client, c: &Credential) -> Result<()> {
+    let (token, account) = access(c)?;
+    let usage = codex::usage(http, token, account).await?;
+    println!(
+        "{} ({}) on {account}",
+        c.tenant,
+        usage.plan_type.as_deref().unwrap_or("plan unknown")
+    );
+    if let Some(p) = parked(c) {
+        println!("  {p}");
+    }
+    for w in usage.windows() {
+        println!("  {}", window_line(w));
+    }
+    let credits = codex::reset_credits(http, token, account).await?;
+    println!("  {} reset credit(s)", credits.available_count);
+    for credit in &credits.credits {
         println!(
-            "{} ({}) on {account}",
-            c.tenant,
-            usage.plan_type.as_deref().unwrap_or("plan unknown")
+            "    {} {} {}",
+            credit.reset_type.as_deref().unwrap_or("type unknown"),
+            credit.status.as_deref().unwrap_or("status unknown"),
+            credit
+                .expires_at
+                .as_deref()
+                .map(|e| format!("expires on {e}"))
+                .unwrap_or_else(|| "no expiry".to_string())
         );
-        if let Some(p) = parked(&c) {
-            println!("  {p}");
-        }
-        for w in usage.windows() {
-            println!("  {}", window_line(w));
-        }
-        let credits = codex::reset_credits(&http, token, account).await?;
-        println!("  {} reset credit(s)", credits.available_count);
-        for credit in &credits.credits {
-            println!(
-                "    {} {} {}",
-                credit.reset_type.as_deref().unwrap_or("type unknown"),
-                credit.status.as_deref().unwrap_or("status unknown"),
-                credit
-                    .expires_at
-                    .as_deref()
-                    .map(|e| format!("expires on {e}"))
-                    .unwrap_or_else(|| "no expiry".to_string())
-            );
-        }
     }
     Ok(())
 }
@@ -457,12 +492,24 @@ pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
         }
         println!("forced, {} thrown away: {}", place.len(), place.join("; "));
     }
-    if before.credits_available() == 0 {
-        bail!("no reset credit available on {label}");
-    }
+    let credits = codex::reset_credits(&http, token, account).await?;
+    let credit = credits
+        .credits
+        .iter()
+        .filter(|c| c.status.as_deref() == Some("available"))
+        .min_by_key(|c| (c.expires_at.is_none(), c.expires_at.as_deref()))
+        .ok_or_else(|| anyhow!("no reset credit available on {label}"))?;
+    println!(
+        "burns the credit {}",
+        credit
+            .expires_at
+            .as_deref()
+            .map(|e| format!("expiring on {e}"))
+            .unwrap_or_else(|| "with no expiry".to_string())
+    );
 
     let redeem = format!("lj-{}-{}", credential.fingerprint, Utc::now().timestamp());
-    codex::consume_reset_credit(&http, token, account, &redeem).await?;
+    codex::consume_reset_credit(&http, token, account, &redeem, &credit.id).await?;
 
     println!("credit spent, the reset takes about 75 s to show");
     let after = poll_reset(&http, token, account, &before).await?;

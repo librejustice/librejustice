@@ -6,7 +6,7 @@ const LICENCE_OUVERTE: &str = "https://www.etalab.gouv.fr/licence-ouverte-open-l
 pub const SOURCES: SourcesUi = SourcesUi {
     title: "Gegevens & bronnen - LibreJustice",
     heading: "Gegevens & bronnen",
-    intro: "LibreJustice brengt openbare juridische gegevens samen: rechterlijke beslissingen, teksten (wetboeken, wetten, verdragen, Unierecht), aankondigingen van overheidsopdrachten en registers. Hieronder wordt elke bron beschreven met haar herkomst en haar voorwaarden voor hergebruik. LibreJustice wijzigt de inhoud niet en garandeert niet dat het corpus volledig of actueel is.",
+    intro: "LibreJustice brengt openbare juridische gegevens samen: rechterlijke beslissingen, teksten (wetboeken, wetten, verdragen, Unierecht), aankondigingen van overheidsopdrachten en registers. Hieronder wordt elke bron beschreven met haar herkomst en haar voorwaarden voor hergebruik. Tenzij anders vermeld, wordt elke bron dagelijks bijgewerkt. LibreJustice wijzigt de inhoud niet en garandeert niet dat het corpus volledig of actueel is.",
     reuse: "Voorwaarden voor hergebruik: ",
     case_law: "Rechtspraak",
     norms: "Regelgeving",
@@ -17,7 +17,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Judilibre, Cour de cassation",
         body: &[
             &[
-                Text("Beslissingen van de Franse rechterlijke orde (Cour de cassation, hoven van beroep, rechtbanken, handelsrechtbanken en conseils de prud'hommes), die de Cour de cassation als open data verspreidt via de API Judilibre en vóór publicatie pseudonimiseert. LibreJustice neemt de volledige stroom over en synchroniseert die elke dag opnieuw. De Franse open data van de rechtspraak worden geleidelijk uitgebreid: de strafzaken in eerste aanleg worden in 2027 verwacht ("),
+                Text("Beslissingen van de Franse rechterlijke orde (Cour de cassation, hoven van beroep, rechtbanken, handelsrechtbanken en conseils de prud'hommes), die de Cour de cassation als open data verspreidt via de API Judilibre en vóór publicatie pseudonimiseert. LibreJustice neemt ze allemaal over. De Franse open data van de rechtspraak worden geleidelijk uitgebreid: de strafzaken in eerste aanleg worden in 2027 verwacht ("),
                 Link("https://www.justice.gouv.fr/documentation/open-data-decisions-justice", "tijdpad van de openstelling"),
                 Text(")."),
             ],
@@ -33,7 +33,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Open data van de Franse administratieve rechtspraak, Conseil d'État",
         body: &[
             &[
-                Text("Beslissingen van de Franse administratieve rechtscolleges (Conseil d'État, administratieve hoven van beroep, administratieve rechtbanken), die de Conseil d'État verspreidt in ZIP-archieven met XML, elke dag bijgewerkt en vóór publicatie gepseudonimiseerd. LibreJustice synchroniseert ze elke dag opnieuw. De stroom levert de volledige tekst van de beslissingen, maar niet de analyses of de conclusies van de rapporteur public, die niet als open data worden verspreid. De analyses komen uit ArianeWeb, dat verderop wordt beschreven."),
+                Text("Beslissingen van de Franse administratieve rechtscolleges (Conseil d'État, administratieve hoven van beroep, administratieve rechtbanken), die de Conseil d'État verspreidt als open data, vóór publicatie gepseudonimiseerd. De open data leveren de volledige tekst van de beslissingen, maar niet de analyses of de conclusies van de rapporteur public, die niet als open data worden verspreid. De analyses komen uit ArianeWeb, dat verderop wordt beschreven."),
             ],
         ],
         reuse: &[
@@ -47,7 +47,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ArianeWeb, Conseil d'État",
         body: &[
             &[
-                Text("ArianeWeb is de rechtspraakdatabank van de Conseil d'État. LibreJustice neemt er de analyses over die voor zijn beslissingen zijn opgesteld (verzameling AJCE), het bestaan van conclusies van de rapporteur public en enkele beslissingen die via geen ander kanaal beschikbaar zijn. Ze worden aan de beslissingen gekoppeld en elke dag opnieuw gesynchroniseerd. De lijst van belangrijke beslissingen die de Conseil d'État publiceert, geeft de beslissingen die erop staan ook hun gangbare naam."),
+                Text("ArianeWeb is de rechtspraakdatabank van de Conseil d'État. LibreJustice neemt er de analyses over die voor zijn beslissingen zijn opgesteld (verzameling AJCE), het bestaan van conclusies van de rapporteur public en enkele beslissingen die via geen ander kanaal beschikbaar zijn. De lijst van belangrijke beslissingen die de Conseil d'État publiceert, geeft de beslissingen die erop staan ook hun gangbare naam."),
             ],
         ],
         reuse: &[
@@ -60,7 +60,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ConsiliaWeb, Conseil d'État",
         body: &[
             &[
-                Text("ConsiliaWeb is de databank van de adviezen van de Conseil d'État: de adviezen die hij aan de regering en het parlement geeft over wetsontwerpen, decreten en de vragen die hem worden voorgelegd. LibreJustice neemt elke dag de adviezen over die de databank publiceert, met de tekst van hun oorspronkelijke document, en rangschikt ze onder de Conseil d'État in zijn adviserende samenstelling."),
+                Text("ConsiliaWeb is de databank van de adviezen van de Conseil d'État: de adviezen die hij aan de regering en het parlement geeft over wetsontwerpen, decreten en de vragen die hem worden voorgelegd. LibreJustice neemt de adviezen over die de databank publiceert."),
             ],
         ],
         reuse: &[
@@ -73,7 +73,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Websites van de Franse administratieve rechtbanken en administratieve hoven van beroep",
         body: &[
             &[
-                Text("Elke administratieve rechtbank en elk administratief hof van beroep publiceert op zijn website, onder \"Dernières décisions\", beslissingen die pas later of helemaal niet in de open data terechtkomen. LibreJustice neemt elke beslissing over die als PDF is bijgevoegd, zoals het rechtscollege ze heeft gepubliceerd. Wanneer dezelfde beslissing in de open data verschijnt, neemt de tekst uit de open data het over. De gegevens worden dagelijks bijgewerkt."),
+                Text("Elke administratieve rechtbank en elk administratief hof van beroep publiceert op zijn website, onder \"Dernières décisions\", beslissingen die pas later of helemaal niet in de open data terechtkomen. LibreJustice neemt elke beslissing over zoals het rechtscollege ze heeft gepubliceerd."),
             ],
         ],
         reuse: &[
@@ -84,7 +84,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Website van de Conseil constitutionnel",
         body: &[
             &[
-                Text("De Conseil constitutionnel publiceert zijn beslissingen op zijn website enkele weken voordat ze in de verzameling CONSTIT van de DILA verschijnen. LibreJustice neemt elke dag de beslissingen over die de website aankondigt en die nog niet in die verzameling staan. Wanneer de DILA dezelfde beslissing verspreidt, neemt haar tekst het over."),
+                Text("De Conseil constitutionnel publiceert zijn beslissingen op zijn website enkele weken voordat ze in de verzameling CONSTIT van de DILA verschijnen. LibreJustice neemt de beslissingen over die de website aankondigt en die nog niet in die verzameling staan."),
             ],
         ],
         reuse: &[
@@ -97,7 +97,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "CNDA, Cour nationale du droit d'asile",
         body: &[
             &[
-                Text("De beslissingen van de CNDA staan niet in Judilibre en ook niet in de administratieve open data. LibreJustice neemt de beslissingen over die het Hof op zijn website publiceert, met de analyse die het erbij opstelt. De volledige tekst wordt uit het bijgevoegde document gehaald. De gegevens worden dagelijks bijgewerkt."),
+                Text("De beslissingen van de CNDA staan niet in Judilibre en ook niet in de administratieve open data. LibreJustice neemt de beslissingen over die het Hof op zijn website publiceert, met de analyse die het erbij opstelt."),
             ],
         ],
         reuse: &[
@@ -110,10 +110,10 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Défenseur des droits",
         body: &[
             &[
-                Text("De Défenseur des droits publiceert in zijn juridische databank zijn beslissingen en die van de instanties die hij in 2011 heeft opgevolgd: de HALDE, de CNDS, de Défenseur des enfants en de Médiateur de la République. LibreJustice neemt de beslissingen over met hun fiche. De volledige tekst wordt uit het bijgevoegde document gehaald. De gegevens worden dagelijks bijgewerkt."),
+                Text("De Défenseur des droits publiceert in zijn juridische databank zijn beslissingen en die van de instanties die hij in 2011 heeft opgevolgd: de HALDE, de CNDS, de Défenseur des enfants en de Médiateur de la République. LibreJustice neemt de beslissingen over met hun fiche."),
             ],
             &[
-                Text("Hij publiceert er ook de vonnissen en arresten in de zaken waarin hij is tussengekomen, door hemzelf gepseudonimiseerd. LibreJustice neemt die van de Franse rechtscolleges in eerste aanleg en in hoger beroep over, behalve zaken over een minderjarige, en koppelt ze aan de beslissing uit een andere bron wanneer die al bekend is."),
+                Text("Hij publiceert er ook de vonnissen en arresten in de zaken waarin hij is tussengekomen, door hemzelf gepseudonimiseerd. LibreJustice neemt die van de Franse rechtscolleges in eerste aanleg en in hoger beroep over, behalve zaken over een minderjarige."),
             ],
         ],
         reuse: &[
@@ -126,7 +126,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Autorité de la concurrence",
         body: &[
             &[
-                Text("De Autorité de la concurrence publiceert op data.gouv.fr de volledige tekst van haar beslissingen en van die van de Conseil de la concurrence sinds 1988. LibreJustice neemt er de beslissingen over mededingingsbeperkende praktijken, de voorlopige maatregelen en de concentratiebeslissingen over. De adviezen worden niet overgenomen. De gegevens worden wekelijks bijgewerkt, op het ritme van de dataset."),
+                Text("De Autorité de la concurrence publiceert op data.gouv.fr de volledige tekst van haar beslissingen en van die van de Conseil de la concurrence sinds 1988. LibreJustice neemt er de beslissingen over mededingingsbeperkende praktijken, de voorlopige maatregelen en de concentratiebeslissingen over. De adviezen worden niet overgenomen. De gegevens worden wekelijks bijgewerkt."),
             ],
         ],
         reuse: &[
@@ -138,7 +138,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Autorité des marchés financiers",
         body: &[
             &[
-                Text("De beslissingen van de Commission des sanctions van de AMF zijn via geen enkel ander kanaal beschikbaar. LibreJustice neemt de beslissingen over die de AMF op haar website publiceert. De volledige tekst wordt uit het bijgevoegde document gehaald. De gegevens worden dagelijks bijgewerkt."),
+                Text("De beslissingen van de Commission des sanctions van de AMF zijn via geen enkel ander kanaal beschikbaar. LibreJustice neemt de beslissingen over die de AMF op haar website publiceert."),
             ],
             &[
                 Text("Sinds 2017 kan een beslissing bepalen hoelang ze online blijft zonder te worden geanonimiseerd. LibreJustice verwijdert ze voordat die termijn afloopt en neemt daarna de geanonimiseerde versie over die de AMF vervolgens publiceert."),
@@ -150,11 +150,36 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text(". Bron: Autorité des marchés financiers, amf-france.org, dagelijks bijgewerkt. ©Autorité des marchés financiers, alle rechten voorbehouden."),
         ],
     },
+    cada: SourceCopy {
+        title: "Commission d'accès aux documents administratifs",
+        body: &[
+            &[
+                Text("De CADA publiceert op data.gouv.fr al haar adviezen en raadgevingen sinds 2013, en een selectie uit de jaren daarvoor, ongeveer twee jaar na hun zitting. Op haar website publiceert ze ook een selectie van haar recente adviezen. LibreJustice neemt beide over."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte"),
+            Text(" voor het bestand op data.gouv.fr; vrij herbruikbare overheidsinformatie in de zin van de code des relations entre le public et l'administration voor de adviezen van de website."),
+        ],
+    },
+    ccomptes: SourceCopy {
+        title: "Juridictions financières",
+        body: &[
+            &[
+                Text("De Cour des comptes publiceert op haar website, naast haar rapporten, de uitspraken van de Franse financiële rechtscolleges: vonnissen van de regionale en territoriale rekenkamers, arresten van de Cour des comptes, van de Cour d'appel financière sinds 2023 en van de Cour de discipline budgétaire et financière tot 2022. LibreJustice neemt deze uitspraken over, elk met datum, rechtscollege en een link naar de pagina."),
+            ],
+        ],
+        reuse: &[
+            Text("overname toegestaan met vermelding van www.ccomptes.fr als bron, met datum, titel en rechtsprekende formatie van elk document, zonder inhoud of strekking te wijzigen, volgens de "),
+            Link("https://www.ccomptes.fr/fr/mentions-legales", "wettelijke vermeldingen van de Cour des comptes"),
+            Text("."),
+        ],
+    },
     dila_case_law: SourceCopy {
         title: "DILA, rechtspraakverzamelingen",
         body: &[
             &[
-                Text("De Direction de l'information légale et administrative verspreidt ook verzamelingen van beslissingen. LibreJustice haalt daaruit JADE (administratieve rechtspraak, waaronder die van de Conseil d'État met zijn analyses), CONSTIT (beslissingen van de Conseil constitutionnel), CNIL (beraadslagingen van de CNIL, waaronder haar sancties) en de gerechtelijke verzamelingen CASS, INCA en CAPP. JADE, CONSTIT en CNIL worden elke dag opnieuw gesynchroniseerd. Een beslissing die via meerdere kanalen binnenkomt, heeft maar één fiche."),
+                Text("De Direction de l'information légale et administrative verspreidt ook verzamelingen van beslissingen. LibreJustice haalt daaruit JADE (administratieve rechtspraak, waaronder die van de Conseil d'État met zijn analyses), CONSTIT (beslissingen van de Conseil constitutionnel), CNIL (beraadslagingen van de CNIL, waaronder haar sancties) en de gerechtelijke verzamelingen CASS, INCA en CAPP."),
             ],
         ],
         reuse: &[
@@ -166,12 +191,51 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "HUDOC, Europees Hof voor de Rechten van de Mens",
         body: &[
             &[
-                Text("Arresten en beslissingen van het Europees Hof voor de Rechten van de Mens, die het Hof verspreidt in zijn databank HUDOC. LibreJustice neemt de Franse en de Engelse versie over en synchroniseert ze elke dag opnieuw."),
+                Text("Arresten en beslissingen van het Europees Hof voor de Rechten van de Mens, die het Hof verspreidt in zijn databank HUDOC. LibreJustice neemt de Franse en de Engelse versie over."),
             ],
         ],
         reuse: &[
             Text("het Hof staat toe dat zijn teksten met bronvermelding kosteloos worden gereproduceerd voor privégebruik, informatie en onderwijs. Voor ander gebruik is zijn schriftelijke toestemming nodig ("),
             Link("https://www.echr.coe.int/fr/copyright-and-disclaimer", "voorwaarden van het Hof"),
+            Text(")."),
+        ],
+    },
+    hudoc_esc: SourceCopy {
+        title: "HUDOC, Europees Comité voor Sociale Rechten",
+        body: &[
+            &[
+                Text("Beslissingen van het Europees Comité voor Sociale Rechten over collectieve klachten, over ontvankelijkheid, gegrondheid en onmiddellijke maatregelen, die de Raad van Europa verspreidt in zijn databank HUDOC. LibreJustice neemt de Franse en de Engelse versie over, met de afwijkende meningen."),
+            ],
+        ],
+        reuse: &[
+            Text("de Raad van Europa staat toe dat de inhoud van zijn websites met bronvermelding kosteloos wordt gereproduceerd voor privégebruik, informatie en onderwijs. Voor ander gebruik is zijn schriftelijke toestemming nodig ("),
+            Link("https://www.coe.int/fr/web/portal/copyright-licensing-permissions", "voorwaarden van de Raad van Europa"),
+            Text(")."),
+        ],
+    },
+    undl: SourceCopy {
+        title: "Digitale bibliotheek van de Verenigde Naties",
+        body: &[
+            &[
+                Text("Standpunten en beslissingen van de acht VN-comités die individuele klachten behandelen, van het Mensenrechtencomité tot het Comité inzake gedwongen verdwijningen, en adviezen van de Werkgroep inzake willekeurige detentie, verspreid in de digitale bibliotheek van de Verenigde Naties. LibreJustice neemt de Franse en de Engelse versie over."),
+            ],
+        ],
+        reuse: &[
+            Text("de documenten met een VN-documentsymbool behoren tot het publieke domein ("),
+            Link("https://undocs.org/ST/AI/189/Add.9/Rev.2", "administratieve instructie ST/AI/189/Add.9/Rev.2"),
+            Text(")."),
+        ],
+    },
+    icj: SourceCopy {
+        title: "Internationaal Gerechtshof",
+        body: &[
+            &[
+                Text("Arresten, adviezen en beschikkingen van het Internationaal Gerechtshof sinds 1948, met de afwijkende en afzonderlijke meningen en verklaringen van zijn rechters, gepubliceerd op de website van het Hof. LibreJustice neemt de Franse en de Engelse versie over, zonder de beschikkingen die termijnen vaststellen of verlengen."),
+            ],
+        ],
+        reuse: &[
+            Text("de informatie op de website van het Hof mag niet voor commerciële doeleinden worden gereproduceerd of gebruikt ("),
+            Link("https://www.icj-cij.org/disclaimer", "gebruiksvoorwaarden"),
             Text(")."),
         ],
     },
@@ -190,7 +254,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "DILA, juridische databanken van de Franse Staat",
         body: &[
             &[
-                Text("De Direction de l'information légale et administrative verspreidt de databanken van het Franse recht als open data. LibreJustice haalt daaruit LEGI (geconsolideerde wetboeken en wetten, met versies per artikel: elk artikel is te lezen in de geldende versie of op een datum in het verleden), het JORF (Journal officiel, waaronder de verdragen die bij decreet zijn bekendgemaakt), KALI (nationale collectieve arbeidsovereenkomsten) en CIRCULAIRES (omzendbrieven en instructies van de ministeries). Die verzamelingen worden elke dag opnieuw gesynchroniseerd op basis van de incrementele updates van de DILA."),
+                Text("De Direction de l'information légale et administrative verspreidt de databanken van het Franse recht als open data. LibreJustice haalt daaruit LEGI (geconsolideerde wetboeken en wetten, met versies per artikel: elk artikel is te lezen in de geldende versie of op een datum in het verleden), het JORF (Journal officiel, waaronder de verdragen die bij decreet zijn bekendgemaakt), KALI (nationale collectieve arbeidsovereenkomsten) en CIRCULAIRES (omzendbrieven en instructies van de ministeries)."),
             ],
         ],
         reuse: &[
@@ -202,7 +266,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "EUR-Lex, Unierecht en Hof van Justitie",
         body: &[
             &[
-                Text("Het Publicatiebureau van de Europese Unie verspreidt het Unierecht en de rechtspraak van de rechtscolleges van de Unie. LibreJustice haalt daaruit de verordeningen en richtlijnen en, voor de geconsolideerde handelingen, hun opeenvolgende versies: elk artikel is te lezen op de gevraagde datum. Ook de arresten, beschikkingen en conclusies van de advocaten-generaal van het Hof van Justitie van de Europese Unie worden overgenomen, in de procestaal, in het Frans en in het Engels. Beide verzamelingen worden elke dag opnieuw gesynchroniseerd."),
+                Text("Het Publicatiebureau van de Europese Unie verspreidt het Unierecht en de rechtspraak van de rechtscolleges van de Unie. LibreJustice haalt daaruit de verordeningen en richtlijnen en, voor de geconsolideerde handelingen, hun opeenvolgende versies: elk artikel is te lezen op de gevraagde datum. Ook de arresten, beschikkingen en conclusies van de advocaten-generaal van het Hof van Justitie van de Europese Unie worden overgenomen, in de procestaal, in het Frans en in het Engels."),
             ],
         ],
         reuse: &[
@@ -210,6 +274,227 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Link("https://eur-lex.europa.eu/content/legal-notice/legal-notice.html", "juridische mededeling van EUR-Lex"),
             Text(". De geconsolideerde teksten vallen onder de licentie CC BY 4.0."),
         ],
+    },
+    service_public: SourceCopy {
+        title: "Service-Public, praktische fiches",
+        body: &[
+            &[
+                Text("LibreJustice neemt de fiches « Vos droits » over van Service-Public, de website van de Franse overheid."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte 2.0"),
+            Text(", met vermelding van de bron en de datum van de laatste bijwerking."),
+        ],
+    },
+    fedlex: SourceCopy {
+        title: "Fedlex, Zwitsers federaal recht",
+        body: &[
+            &[
+                Text("Fedlex is het publicatieplatform van het federale recht, beheerd door de Bondskanselarij. LibreJustice neemt er de geldende akten van de Systematische Rechtsverzameling over, in het Frans, met hun opeenvolgende versies, en de akten van de Officiële Verzameling die ze hebben gepubliceerd of gewijzigd."),
+            ],
+        ],
+        reuse: &[
+            Text("Wetten en andere officiële akten worden niet beschermd door het Zwitserse auteursrecht (art. 5 LDA)."),
+        ],
+    },
+    swiss_cantons: SourceCopy {
+        title: "Zwitserse kantonnale wetgeving",
+        body: &[
+            &[
+                Text("LibreJustice neemt de geldende akten van de Zwitserse kantons over met hun versies: die van negentien kantons uit LexWork, die van Vaud uit BLV en die van Genève, Zürich, Ticino, Neuchâtel, Schwyz en Jura uit de kopieën van LexFind."),
+            ],
+        ],
+        reuse: &[
+            Text("Officiële akten worden niet beschermd door het Zwitserse auteursrecht (art. 5 LDA)."),
+        ],
+    },
+    justel: SourceCopy {
+        title: "Justel en Belgisch Staatsblad, Belgisch recht",
+        body: &[
+            &[
+                Text("Justel, de wetgevingsdatabank van de FOD Justitie, en het Belgisch Staatsblad publiceren het recht van de federale overheid, de gewesten en de gemeenschappen. LibreJustice neemt er de federale, Brusselse en gemeenschapsakten over, met hun versies en hun bekendmaking in het Staatsblad."),
+            ],
+        ],
+        reuse: &[
+            Text("Officiële akten van de overheid geven geen aanleiding tot auteursrecht (art. XI.172, § 2, van het Wetboek van economisch recht)."),
+        ],
+    },
+    vlaamse_codex: SourceCopy {
+        title: "Vlaamse Codex, Vlaams recht",
+        body: &[
+            &[
+                Text("LibreJustice neemt de akten van het Vlaamse Gewest en de Vlaamse Gemeenschap over die de Vlaamse Codex publiceert."),
+            ],
+        ],
+        reuse: &[
+            Text("Modellicentie Gratis Hergebruik v1.0 van de Vlaamse overheid, met bronvermelding."),
+        ],
+    },
+    gallilex_dglex: SourceCopy {
+        title: "Gallilex en DGLex, Franse en Duitstalige Gemeenschap",
+        body: &[
+            &[
+                Text("LibreJustice neemt de akten van de Franse Gemeenschap die Justel niet bevat over uit "),
+                Link("https://gallilex.cfwb.be/", "Gallilex"),
+                Text(", en de Duitse tekst van die van de Duitstalige Gemeenschap uit "),
+                Link("https://ostbelgienlive.be/", "DGLex"),
+                Text("."),
+            ],
+        ],
+        reuse: &[
+            Text("Officiële akten van de overheid geven geen aanleiding tot auteursrecht (art. XI.172, § 2, van het Wetboek van economisch recht)."),
+        ],
+    },
+    legilux: SourceCopy {
+        title: "Legilux, Luxemburgs recht",
+        body: &[
+            &[
+                Text("Legilux is het officiële portaal van het Luxemburgse recht. LibreJustice neemt er de geldende akten over, die welke alleen het Mémorial publiceert en de arresten van het Grondwettelijk Hof."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/licenses/by/4.0/deed.fr", "CC BY 4.0"),
+            Text("."),
+        ],
+    },
+    wetten_overheid: SourceCopy {
+        title: "wetten.overheid.nl, Nederlands recht",
+        body: &[
+            &[
+                Text("wetten.overheid.nl publiceert het geconsolideerde Nederlandse recht, het Basiswettenbestand. LibreJustice neemt er de regelingen uit over."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/publicdomain/zero/1.0/deed.fr", "CC0 1.0"),
+            Text("."),
+        ],
+    },
+    justice_laws: SourceCopy {
+        title: "Justice Laws, Canadees federaal recht",
+        body: &[
+            &[
+                Text("De Justice Laws Website van het Canadese ministerie van Justitie publiceert de geconsolideerde federale wetten en reglementen. LibreJustice neemt elke wet en elk reglement over, in het Frans en in het Engels, met hun eerdere versies."),
+            ],
+        ],
+        reuse: &[
+            Text("Open Government Licence (Canada). Het Décret sur la reproduction de la législation fédérale et des décisions des tribunaux de constitution fédérale (TR/97-5) staat toe de federale wetten en reglementen kosteloos en zonder toestemming te reproduceren, op voorwaarde dat de reproductie juist is en niet als officiële versie wordt voorgesteld."),
+        ],
+    },
+    canada_treaties: SourceCopy {
+        title: "Verdragen van Canada",
+        body: &[
+            &[
+                Text("Global Affairs Canada publiceert de bilaterale en multilaterale verdragen van Canada. LibreJustice neemt er de Franse tekst van over."),
+            ],
+        ],
+        reuse: &[],
+    },
+    canadian_provinces: SourceCopy {
+        title: "Wetten van de Canadese provincies en territoria",
+        body: &[
+            &[
+                Text("LibreJustice neemt de wetten en reglementen over van "),
+                Link("https://www.ontario.ca/lois", "Ontario"),
+                Text(", "),
+                Link("https://www.bclaws.gov.bc.ca/", "Brits-Columbia"),
+                Text(", "),
+                Link("https://kings-printer.alberta.ca/", "Alberta"),
+                Text(", "),
+                Link("https://lois.gnb.ca/", "New Brunswick"),
+                Text(" en "),
+                Link("https://laws.yukon.ca/", "Yukon"),
+                Text(", in het Frans waar een versie bestaat."),
+            ],
+        ],
+        reuse: &[
+            Text("Vrije reproductie volgens de voorwaarden van elke provincie; King's Printer Licence voor Brits-Columbia."),
+        ],
+    },
+    algeria_journal: SourceCopy {
+        title: "Staatsblad van de Republiek Algerije",
+        body: &[
+            &[
+                Text("Het Secretariaat-generaal van de Regering publiceert het staatsblad in het Frans en in het Arabisch, de authentieke versie. LibreJustice neemt de nummers sinds 1962 in beide versies over, opgesplitst in akten."),
+            ],
+        ],
+        reuse: &[],
+    },
+    benin_laws: SourceCopy {
+        title: "Nationale Assemblee en Secretariaat-generaal van de Regering, Beninees recht",
+        body: &[
+            &[
+                Text("LibreJustice neemt de wetten van Benin over die het "),
+                Link("https://documentation-anbenin.org/", "documentatiecentrum van de Nationale Assemblee"),
+                Text(" publiceert en de wetten en ordonnanties die het "),
+                Link("https://sgg.gouv.bj/", "Secretariaat-generaal van de Regering"),
+                Text(" publiceert."),
+            ],
+        ],
+        reuse: &[],
+    },
+    cnlegis: SourceCopy {
+        title: "CNLEGIS, Malagassisch recht",
+        body: &[
+            &[
+                Text("Het CNLEGIS publiceert de wetgevende en reglementaire teksten van Madagaskar. LibreJustice neemt er de wetten, ordonnanties, decreten en besluiten over, in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    adala: SourceCopy {
+        title: "Adala, Marokkaans recht",
+        body: &[
+            &[
+                Text("Adala, het juridische portaal van het Marokkaanse ministerie van Justitie, publiceert de wetgevende en reglementaire teksten. LibreJustice neemt er de teksten over in het Frans, met hun Arabische versie waar die bestaat."),
+            ],
+        ],
+        reuse: &[],
+    },
+    morocco_bulletin: SourceCopy {
+        title: "Staatsblad van het Koninkrijk Marokko",
+        body: &[
+            &[
+                Text("Het Secretariaat-generaal van de Regering publiceert het Bulletin officiel in het Arabisch en in zijn officiële Franse vertaling. LibreJustice neemt de Franse uitgave sinds 1949 over, opgesplitst in akten."),
+            ],
+        ],
+        reuse: &[],
+    },
+    senegallii: SourceCopy {
+        title: "SenegalLII, Senegalees recht",
+        body: &[
+            &[
+                Text("SenegalLII publiceert de wetgeving van Senegal. LibreJustice neemt er de teksten over."),
+            ],
+        ],
+        reuse: &[],
+    },
+    togo_journal: SourceCopy {
+        title: "Staatsblad van de Republiek Togo",
+        body: &[
+            &[
+                Text("De website van het staatsblad van Togo publiceert zijn nummers met hun tekst en hun inhoudstafel. LibreJustice neemt de nummers over, opgesplitst in akten."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_codes: SourceCopy {
+        title: "Ministerie van Justitie, Tunesische wetboeken",
+        body: &[
+            &[
+                Text("Het Tunesische ministerie van Justitie publiceert de geldende wetboeken. LibreJustice neemt er acht wetboeken uit over, in het Frans en in het Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_journal: SourceCopy {
+        title: "Staatsblad van de Republiek Tunesië",
+        body: &[
+            &[
+                Text("jort.tn publiceert het staatsblad van de Republiek Tunesië sinds 1957 in Franse vertaling en in het Arabisch, de authentieke versie. LibreJustice neemt de Franse uitgave over, en de Arabische uitgave van de nummers die jort.tn niet in het Frans publiceert, opgesplitst in akten."),
+            ],
+        ],
+        reuse: &[],
     },
     curia: SourceCopy {
         title: "Curia, website van het Hof van Justitie van de Europese Unie",
@@ -228,7 +513,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Europese Commissie, mededingingszaken",
         body: &[
             &[
-                Text("De Europese Commissie publiceert haar beslissingen over kartels en misbruik van machtspositie, concentraties, staatssteun, digitale markten en buitenlandse subsidies. LibreJustice neemt elke gepubliceerde beslissing over met haar document, in de oorspronkelijke taal, in het Frans en in het Engels. De gegevens worden dagelijks bijgewerkt."),
+                Text("De Europese Commissie publiceert haar beslissingen over kartels en misbruik van machtspositie, concentraties, staatssteun, digitale markten en buitenlandse subsidies. LibreJustice neemt elke gepubliceerde beslissing over met haar document, in de oorspronkelijke taal, in het Frans en in het Engels."),
             ],
         ],
         reuse: &[
@@ -242,10 +527,10 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "JuriCAF, Association des hautes juridictions de cassation francophones",
         body: &[
             &[
-                Text("JuriCAF is de rechtspraakdatabank van de AHJUCAF, gevoed door de aangesloten hooggerechtshoven. LibreJustice neemt er de beslissingen over die geen enkele officiële bron online verspreidt: hooggerechtshoven van een dertigtal landen en regionale Afrikaanse rechtscolleges (OHADA, UEMOA, CEMAC, CEDEAO, Afrikaans Hof voor de Rechten van de Mens en de Volkeren). De gegevens worden dagelijks bijgewerkt."),
+                Text("JuriCAF is de rechtspraakdatabank van de AHJUCAF, gevoed door de aangesloten hooggerechtshoven. LibreJustice neemt er de beslissingen over die geen enkele officiële bron online verspreidt: hooggerechtshoven van een dertigtal landen en regionale Afrikaanse rechtscolleges (OHADA, UEMOA, CEMAC, CEDEAO, Afrikaans Hof voor de Rechten van de Mens en de Volkeren)."),
             ],
             &[
-                Text("Wanneer JuriCAF alleen de referentie van een beslissing geeft, haalt LibreJustice de tekst uit een kopie van de beslissing zoals het rechtscollege ze heeft gewezen. De arresten van het Hooggerechtshof van Madagaskar en de Marokkaanse beslissingen in het Arabisch, gepubliceerd door jurisprudence.ma, komen uit de kopieën die het Internet Archive bewaart. De arresten en vonnissen van de rechtscolleges van Burkina Faso en Congo worden overgenomen zoals het rechtscollege ze heeft gewezen."),
+                Text("De arresten van het Hooggerechtshof van Madagaskar en de Marokkaanse beslissingen in het Arabisch, gepubliceerd door jurisprudence.ma, komen uit de kopieën die het Internet Archive bewaart."),
             ],
         ],
         reuse: &[
@@ -293,7 +578,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Juportal, Belgische rechtspraak",
         body: &[
             &[
-                Text("Juportal is de openbare databank van de Belgische rechtspraak, beheerd door de FOD Justitie. LibreJustice neemt er de beslissingen over die in het Frans zijn gewezen: Hof van Cassatie, Grondwettelijk Hof, Raad van State, hoven van beroep, arbeidshoven en rechtbanken. De gegevens worden dagelijks bijgewerkt."),
+                Text("Juportal is de openbare databank van de Belgische rechtspraak, beheerd door de FOD Justitie. LibreJustice neemt er de beslissingen over die in het Frans en in het Nederlands zijn gewezen: Hof van Cassatie, Grondwettelijk Hof, Raad van State, hoven van beroep, arbeidshoven en rechtbanken."),
             ],
         ],
         reuse: &[
@@ -304,7 +589,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Rechtspraak.nl, Nederlandse rechtspraak",
         body: &[
             &[
-                Text("Rechtspraak.nl is de website van de Nederlandse rechterlijke macht, die de gepseudonimiseerde uitspraken van de gerechten als open data publiceert. LibreJustice neemt er de uitspraken over van de Hoge Raad, de Raad van State, de Centrale Raad van Beroep, het College van Beroep voor het bedrijfsleven, de gerechtshoven en de rechtbanken. De gegevens worden dagelijks bijgewerkt."),
+                Text("Rechtspraak.nl is de website van de Nederlandse rechterlijke macht, die de gepseudonimiseerde uitspraken van de gerechten als open data publiceert. LibreJustice neemt er de uitspraken over van de Hoge Raad, de Raad van State, de Centrale Raad van Beroep, het College van Beroep voor het bedrijfsleven, de gerechtshoven en de rechtbanken."),
             ],
         ],
         reuse: &[
@@ -315,7 +600,18 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "RvV, Raad voor Vreemdelingenbetwistingen (België)",
         body: &[
             &[
-                Text("De Raad voor Vreemdelingenbetwistingen is het Belgische administratieve rechtscollege voor het verblijf van vreemdelingen en voor asiel. Hij publiceert zijn arresten geanonimiseerd op zijn website. LibreJustice neemt er de arresten in het Frans, het Nederlands en het Duits over en haalt de tekst uit de gepubliceerde PDF. De gegevens worden dagelijks bijgewerkt."),
+                Text("De Raad voor Vreemdelingenbetwistingen is het Belgische administratieve rechtscollege voor het verblijf van vreemdelingen en voor asiel. Hij publiceert zijn arresten geanonimiseerd op zijn website. LibreJustice neemt er de arresten in het Frans, het Nederlands en het Duits over en haalt de tekst uit de gepubliceerde PDF."),
+            ],
+        ],
+        reuse: &[
+            Text("Officiële akten van de overheid geven geen aanleiding tot auteursrecht (art. XI.172, § 2, van het Wetboek van economisch recht)."),
+        ],
+    },
+    raadvst_consetat: SourceCopy {
+        title: "Raad van State (België)",
+        body: &[
+            &[
+                Text("De Raad van State is het hoogste administratieve rechtscollege van België. Hij publiceert zijn arresten op zijn website, in het Frans, het Nederlands en het Duits, met hun vertalingen. LibreJustice neemt er de arresten over en haalt de tekst uit de gepubliceerde PDF."),
             ],
         ],
         reuse: &[
@@ -326,7 +622,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "data.public.lu, Luxemburgse rechtspraak",
         body: &[
             &[
-                Text("De Administration judiciaire van het Groothertogdom Luxemburg publiceert elke week de gepseudonimiseerde beslissingen van de rechtscolleges van de rechterlijke orde op data.public.lu, het Luxemburgse portaal voor open data. LibreJustice neemt er de beslissingen over van de Cour de cassation, de Cour d'appel, de arrondissementsrechtbanken van Luxemburg en Diekirch, de vredegerechten en de Conseil supérieur de la sécurité sociale. De gegevens worden dagelijks bijgewerkt."),
+                Text("De Administration judiciaire van het Groothertogdom Luxemburg publiceert elke week de gepseudonimiseerde beslissingen van de rechtscolleges van de rechterlijke orde op data.public.lu, het Luxemburgse portaal voor open data. LibreJustice neemt er de beslissingen over van de Cour de cassation, de Cour d'appel, de arrondissementsrechtbanken van Luxemburg en Diekirch, de vredegerechten en de Conseil supérieur de la sécurité sociale."),
             ],
         ],
         reuse: &[
@@ -336,15 +632,27 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text("."),
         ],
     },
-    supreme_court_canada: SourceCopy {
-        title: "Hooggerechtshof van Canada",
+    canadian_court_sites: SourceCopy {
+        title: "Websites van Canadese rechtscolleges",
         body: &[
             &[
-                Text("De website van het Hooggerechtshof van Canada verspreidt de arresten die het sinds 1970 heeft gewezen, in het Frans en in het Engels. LibreJustice neemt de Franse versie over. De gegevens worden dagelijks bijgewerkt."),
+                Text("Het "),
+                Link("https://decisions.scc-csc.ca/scc-csc/scc-csc/fr/nav_date.do", "Hooggerechtshof van Canada"),
+                Text(", het "),
+                Link("https://decisions.fca-caf.gc.ca/fca-caf/decisions/fr/nav_date.do", "Federaal Hof van Beroep"),
+                Text(", het "),
+                Link("https://decisions.fct-cf.gc.ca/fc-cf/decisions/fr/nav_date.do", "Federaal Hof"),
+                Text(", het "),
+                Link("https://decision.tcc-cci.gc.ca/tcc-cci/decisions/fr/nav_date.do", "Belastinghof van Canada"),
+                Text(" en het "),
+                Link("https://decisions.cmac-cacm.ca/cmac-cacm/cmac-cacm/fr/nav_date.do", "Hof van Beroep voor de krijgsraad van Canada"),
+                Text(" publiceren hun beslissingen op hun website, in het Frans en in het Engels, het "),
+                Link("https://coadecisions.ontariocourts.ca/coa/coa/en/nav_date.do", "Court of Appeal for Ontario"),
+                Text(" in het Engels. LibreJustice neemt er de recente beslissingen over."),
             ],
         ],
         reuse: &[
-            Text("Het Décret sur la reproduction de la législation fédérale et des décisions des tribunaux de constitution fédérale (TR/97-5) staat toe ze kosteloos en zonder toestemming te reproduceren, op voorwaarde dat de reproductie juist is en niet als officiële versie wordt voorgesteld."),
+            Text("Het Décret sur la reproduction de la législation fédérale et des décisions des tribunaux de constitution fédérale (TR/97-5) staat toe de beslissingen van de federale rechtscolleges kosteloos en zonder toestemming te reproduceren, op voorwaarde dat de reproductie juist is en niet als officiële versie wordt voorgesteld."),
         ],
     },
     a2aj: SourceCopy {
@@ -360,23 +668,93 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text("."),
         ],
     },
-    african_court_sites: SourceCopy {
-        title: "Websites van Afrikaanse rechtscolleges",
+    algeria_courts: SourceCopy {
+        title: "Cour constitutionnelle (Algerije)",
         body: &[
             &[
-                Text("Verschillende rechtscolleges publiceren hun beslissingen op hun eigen website: de "),
-                Link("https://courconstitutionnelle.bj/fr/decisions", "Cour constitutionnelle du Bénin"),
-                Text(", de "),
-                Link("https://www.conseil-constitutionnel.ci/decisions", "Conseil constitutionnel de Côte d'Ivoire"),
-                Text(", de "),
-                Link("https://www.conseil-constitutionnel.dj/decisions/", "Conseil constitutionnel de Djibouti"),
-                Text(", de "),
-                Link("https://www.hcc.gov.mg/", "Haute Cour constitutionnelle de Madagascar"),
-                Text(", de "),
-                Link("https://jurisprudence.justice.gov.mg/", "Cour de cassation de Madagascar"),
-                Text(" en het "),
-                Link("https://www.african-court.org/ajudata/latest-decisions/judgments", "Afrikaans Hof voor de Rechten van de Mens en de Volkeren"),
-                Text(". LibreJustice neemt er de beslissingen in het Frans over, zoals het rechtscollege ze heeft gepubliceerd."),
+                Text("De Cour constitutionnelle van Algerije publiceert op haar website haar beslissingen en adviezen sinds 2021, en die van de Conseil constitutionnel, haar voorganger, sinds 1989. LibreJustice neemt de in het Frans gepubliceerde beslissingen en adviezen over."),
+            ],
+        ],
+        reuse: &[],
+    },
+    benin_courts: SourceCopy {
+        title: "Cour constitutionnelle (Benin)",
+        body: &[
+            &[
+                Text("De Cour constitutionnelle van Benin publiceert haar beslissingen op haar website. LibreJustice neemt ze over in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    cote_divoire_courts: SourceCopy {
+        title: "Rechtscolleges van Ivoorkust",
+        body: &[
+            &[
+                Text("De "),
+                Link("https://www.conseil-constitutionnel.ci/decisions", "Conseil constitutionnel"),
+                Text(" en de "),
+                Link("https://eservices.courdecassation.ci/search/stoppages?matter=civ_com", "Cour de cassation"),
+                Text(" van Ivoorkust publiceren hun beslissingen op hun website. Het "),
+                Link("https://www.cndj.ci/jurisprudences", "Centre national de documentation juridique"),
+                Text(" stelt verzamelingen vrij beschikbaar van beslissingen die van 2017 tot 2019 in Abidjan zijn gewezen door de cour d'appel en de tribunal de commerce. LibreJustice neemt deze beslissingen over in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    djibouti_courts: SourceCopy {
+        title: "Conseil constitutionnel (Djibouti)",
+        body: &[
+            &[
+                Text("De Conseil constitutionnel van Djibouti publiceert zijn beslissingen op zijn website. LibreJustice neemt ze over in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    madagascar_courts: SourceCopy {
+        title: "Rechtscolleges van Madagaskar",
+        body: &[
+            &[
+                Text("De "),
+                Link("https://www.hcc.gov.mg/", "Haute Cour constitutionnelle"),
+                Text(" en de "),
+                Link("https://jurisprudence.justice.gov.mg/", "Cour de cassation"),
+                Text(" van Madagaskar publiceren hun beslissingen op hun website. LibreJustice neemt ze over in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    morocco_courts: SourceCopy {
+        title: "Cour constitutionnelle (Marokko)",
+        body: &[
+            &[
+                Text("De Cour constitutionnelle van Marokko publiceert op haar website haar beslissingen sinds 2017, die van de Conseil constitutionnel van 1994 tot 2017 en die van de constitutionele kamer van de Cour suprême van 1963 tot 1994. LibreJustice neemt ze over in het Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_courts: SourceCopy {
+        title: "Cour de cassation (Tunesië)",
+        body: &[
+            &[
+                Text("De Cour de cassation van Tunesië publiceert op haar website haar arresten sinds 1991. LibreJustice neemt ze over in het Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    ccja: SourceCopy {
+        title: "OHADA, Gemeenschappelijk Hof van Justitie en Arbitrage",
+        body: &[
+            &[
+                Text("De OHADA publiceert de beslissingen van haar Gemeenschappelijk Hof van Justitie en Arbitrage in haar digitale bibliotheek. LibreJustice neemt ze over in het Frans."),
+            ],
+        ],
+        reuse: &[],
+    },
+    african_court: SourceCopy {
+        title: "Afrikaans Hof voor de Rechten van de Mens en de Volkeren",
+        body: &[
+            &[
+                Text("Het Afrikaans Hof voor de Rechten van de Mens en de Volkeren publiceert zijn arresten en adviezen op zijn website. LibreJustice neemt ze over in het Frans."),
             ],
         ],
         reuse: &[],
@@ -387,7 +765,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
             &[
                 Text("Het "),
                 Link("https://www.journalofficiel.dj/", "Staatsblad van de Republiek Djibouti"),
-                Text(" publiceert zijn nummers sinds 1900 online. LibreJustice neemt elke tekst over met het nummer waarin hij verscheen, en rekent de beslissingen van de Conseil constitutionnel tot de rechtspraak. De gegevens worden dagelijks bijgewerkt."),
+                Text(" publiceert zijn nummers sinds 1900 online. LibreJustice neemt elke tekst over en rekent de beslissingen van de Conseil constitutionnel tot de rechtspraak."),
             ],
         ],
         reuse: &[],
@@ -396,7 +774,29 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Legalis, digitaal recht",
         body: &[
             &[
-                Text("Legalis publiceert sinds 1995 rechterlijke beslissingen over digitaal recht, die het zelf pseudonimiseert. LibreJustice neemt de tekst van de beslissingen over en koppelt die aan de beslissing uit een andere bron wanneer die al bekend is. De gegevens worden dagelijks bijgewerkt."),
+                Text("Legalis publiceert sinds 1995 rechterlijke beslissingen over digitaal recht, die het zelf pseudonimiseert. LibreJustice neemt de beslissingen over."),
+            ],
+        ],
+        reuse: &[],
+    },
+    gallica: SourceCopy {
+        title: "Gallica, Recueil des arrêts du Conseil d'État",
+        body: &[
+            &[
+                Text("Gallica, de digitale bibliotheek van de Bibliothèque nationale de France, verspreidt de banden van het Recueil des arrêts du Conseil d'État, het zogeheten Recueil Lebon, van 1848 tot 1954. LibreJustice deelt de tekst die Gallica op de pagina's heeft herkend op in beslissingen van de Conseil d'État en het Tribunal des conflits, met hun nummer, datum, kamer en pagina in het Recueil."),
+            ],
+        ],
+        reuse: &[
+            Text("bronvermelding « Source gallica.bnf.fr / BnF » ("),
+            Link("https://gallica.bnf.fr/edit/und/conditions-dutilisation-des-contenus-de-gallica", "gebruiksvoorwaarden van Gallica"),
+            Text(")."),
+        ],
+    },
+    rgd: SourceCopy {
+        title: "Revue générale du droit",
+        body: &[
+            &[
+                Text("De Revue générale du droit publiceert online beslissingen van de Conseil d'État en het Tribunal des conflits, van de negentiende eeuw tot vandaag, onder de naam waaronder ze worden aangehaald. LibreJustice neemt de tekst en die naam over."),
             ],
         ],
         reuse: &[],
@@ -417,7 +817,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BOSS, standpunten van de administratie over sociale bijdragen",
         body: &[
             &[
-                Text("Het Bulletin officiel de la sécurité sociale bevat de standpunten van de administratie over de sociale bijdragen en heffingen, die tegenstelbaar zijn aan de administratie. LibreJustice neemt er elke rubriek paragraaf per paragraaf over, met de vroegere versies die de website bewaart: elke paragraaf is te lezen in de geldende versie of op een datum in het verleden. De gegevens worden dagelijks bijgewerkt."),
+                Text("Het Bulletin officiel de la sécurité sociale bevat de standpunten van de administratie over de sociale bijdragen en heffingen, die tegenstelbaar zijn aan de administratie. LibreJustice neemt er elke rubriek paragraaf per paragraaf over, met de vroegere versies die de website bewaart: elke paragraaf is te lezen in de geldende versie of op een datum in het verleden."),
             ],
         ],
         reuse: &[
@@ -433,7 +833,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
             &[
                 Text("De ministeries publiceren hun omzendbrieven, instructies en nota's op de websites die worden aangewezen door "),
                 Local("/norm/fr/code-des-relations-entre-le-public-et-l-administration/d312-11", "artikel D. 312-11 van de code des relations entre le public et l'administration"),
-                Text(". LibreJustice neemt de officiële bulletins over van de ministeries van Ecologie, Justitie, Defensie, Landbouw, Volksgezondheid en Arbeid, Cultuur, Buitenlandse Zaken, Onderwijs, Hoger Onderwijs, Sport, Binnenlandse Zaken en Economie, alsook de omzendbrieven van het openbaar ambt. Elke tekst wordt overgenomen met zijn datums, zijn NOR-nummer als hij er een heeft en de link naar zijn publicatie. De gegevens worden dagelijks bijgewerkt."),
+                Text(". LibreJustice neemt de officiële bulletins over van de ministeries van Ecologie, Justitie, Defensie, Landbouw, Volksgezondheid en Arbeid, Cultuur, Buitenlandse Zaken, Onderwijs, Hoger Onderwijs, Sport, Binnenlandse Zaken en Economie, alsook de omzendbrieven van het openbaar ambt."),
             ],
         ],
         reuse: &[
@@ -446,13 +846,27 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ACPR, officieel register",
         body: &[
             &[
-                Text("De Autorité de contrôle prudentiel et de résolution publiceert haar handelingen in haar officiële register. LibreJustice neemt al die handelingen over. De instructies, aanbevelingen, standpunten, toelichtingen en richtsnoeren worden ook bij de regelgeving opgenomen, met hun tekst gelezen uit de gepubliceerde PDF. De gegevens worden dagelijks bijgewerkt."),
+                Text("De Autorité de contrôle prudentiel et de résolution publiceert haar handelingen in haar officiële register. LibreJustice neemt al die handelingen over. De instructies, aanbevelingen, standpunten, toelichtingen en richtsnoeren worden ook bij de regelgeving opgenomen."),
             ],
         ],
         reuse: &[
             Text("vrij herbruikbare overheidsinformatie ("),
             Local("/norm/fr/code-des-relations-entre-le-public-et-l-administration/l321-1", "artikel L. 321-1 van de code des relations entre le public et l'administration"),
             Text(")."),
+        ],
+    },
+    cnil: SourceCopy {
+        title: "CNIL, website cnil.fr",
+        body: &[
+            &[
+                Text("De Commission nationale de l'informatique et des libertés publiceert op haar website haar praktische fiches, handleidingen, vragen en antwoorden, de antwoorden van CNIL Direct, modelbrieven en nieuwsberichten. LibreJustice neemt al die pagina's over. De fiches, handleidingen en antwoorden worden ook bij de regelgeving opgenomen, naast de besluiten van de CNIL."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/licenses/by-nd/4.0/deed.nl", "CC BY-ND 4.0"),
+            Text(", volgens de "),
+            Link("https://www.cnil.fr/fr/mentions-legales", "juridische vermeldingen van de CNIL"),
+            Text("; elke overgenomen pagina vermeldt haar adres en de dag waarop ze werd gelezen."),
         ],
     },
     jafbase: SourceCopy {
@@ -483,7 +897,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Cairn",
         body: &[
             &[
-                Text("De annotaties in Le Droit Ouvrier en de Revue critique de droit international privé worden gekoppeld aan de beslissingen die ze bespreken, op basis van de metadata die Cairn publiceert. De artikelen blijven op Cairn, sommige alleen voor abonnees, en LibreJustice neemt alleen de link over."),
+                Text("De annotaties in Le Droit Ouvrier en de Revue critique de droit international privé worden gekoppeld aan de beslissingen die ze bespreken. De artikelen blijven op Cairn, sommige alleen voor abonnees, en LibreJustice neemt alleen de link over."),
             ],
         ],
         reuse: &[
@@ -498,7 +912,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
                 Link("https://dsf.hypotheses.org/", "Droit du travail et de la protection sociale"),
                 Text(" en "),
                 Link("https://m2dsplille.hypotheses.org/", "Droit de la protection sociale"),
-                Text(", van de Université de Lille, worden op dezelfde manier gekoppeld, op basis van de metadata die OpenEdition publiceert."),
+                Text(", van de Université de Lille, worden op dezelfde manier gekoppeld."),
             ],
         ],
         reuse: &[
@@ -509,7 +923,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Actualité juridique du dommage corporel",
         body: &[
             &[
-                Text("De commentaren in dit tijdschrift van de Université Lumière Lyon 2 worden gekoppeld aan de beslissingen die ze bespreken, op basis van de pagina van elk artikel."),
+                Text("De commentaren in dit tijdschrift van de Université Lumière Lyon 2 worden gekoppeld aan de beslissingen die ze bespreken."),
             ],
         ],
         reuse: &[
@@ -520,7 +934,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BOAMP",
         body: &[
             &[
-                Text("Aankondigingen van lopende overheidsopdrachten en aankondigingen van gegunde opdrachten uit het Bulletin officiel des annonces des marchés publics, die elke dag worden opgehaald."),
+                Text("Aankondigingen van lopende overheidsopdrachten en aankondigingen van gegunde opdrachten uit het Bulletin officiel des annonces des marchés publics."),
             ],
         ],
         reuse: &[
@@ -532,7 +946,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "TED",
         body: &[
             &[
-                Text("De Franse aankondigingen van TED, het supplement bij het Publicatieblad van de Europese Unie, die elke dag worden opgehaald."),
+                Text("De Franse aankondigingen van TED, het supplement bij het Publicatieblad van de Europese Unie."),
             ],
         ],
         reuse: &[
@@ -557,7 +971,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Platformen van de aanbestedende overheden",
         body: &[
             &[
-                Text("LibreJustice volgt ook de elektronische platformen van de aanbestedende overheden, waarop veel opdrachten volgens de procédure adaptée (een Franse vereenvoudigde procedure) verschijnen die niet in het BOAMP staan. Een opdracht die via meerdere kanalen wordt gezien, krijgt één fiche, die verwijst naar het dossier op het platform van de aanbestedende overheid."),
+                Text("LibreJustice volgt ook de elektronische platformen van de aanbestedende overheden, waarop veel opdrachten volgens de procédure adaptée (een Franse vereenvoudigde procedure) verschijnen die niet in het BOAMP staan. Elke opdracht verwijst naar het dossier op het platform van de aanbestedende overheid."),
             ],
         ],
         reuse: &[],
@@ -602,7 +1016,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "API Recherche d'entreprises",
         body: &[
             &[
-                Text("De openbare dienst die de Annuaire des entreprises voedt. Wanneer de fiche van een onderneming wordt getoond, haalt ze daar de actuele identificatiegegevens, de bestuurders en de financiële gegevens op."),
+                Text("De openbare dienst die de Annuaire des entreprises voedt. De fiche van een onderneming haalt daar de actuele identificatiegegevens, de bestuurders en de financiële gegevens op."),
             ],
         ],
         reuse: &[],
@@ -611,7 +1025,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BODACC",
         body: &[
             &[
-                Text("Het Bulletin officiel des annonces civiles et commerciales, uitgegeven door de DILA, maakt de inschrijvingen, wijzigingen, verkopen en insolventieprocedures van ondernemingen bekend. De fiche van een onderneming toont die bekendmakingen in chronologische volgorde, opgehaald op het moment dat de fiche wordt getoond."),
+                Text("Het Bulletin officiel des annonces civiles et commerciales, uitgegeven door de DILA, maakt de inschrijvingen, wijzigingen, verkopen en insolventieprocedures van ondernemingen bekend. De fiche van een onderneming toont die bekendmakingen in chronologische volgorde."),
             ],
         ],
         reuse: &[

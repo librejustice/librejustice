@@ -542,6 +542,26 @@ impl DecisionRepository<'_> {
             .get(0))
     }
 
+    /// The ECLIs among `eclis` a live decision holds through a provenance of another source than
+    /// `source`.
+    pub async fn eclis_held_elsewhere(
+        &self,
+        eclis: &[String],
+        source: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT d.ecli FROM decisions d
+                 JOIN decision_sources s ON s.decision_id = d.id
+                 WHERE d.ecli = ANY($1) AND d.deleted_at IS NULL
+                   AND s.source <> $2 AND s.deleted_at IS NULL",
+                &[&eclis, &source],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// Held until the session ends: one Rechtspraak sync at a time fetches and loads.
     pub async fn rechtspraak_lock(&self) -> Result<bool> {
         Ok(self
@@ -597,6 +617,26 @@ impl DecisionRepository<'_> {
             .into_iter()
             .map(|r| (r.get(0), r.get(1), r.get(2)))
             .collect())
+    }
+
+    /// The Federal Court's own documents on entscheidsuche whose decision carries one of these
+    /// dockets, by index id.
+    #[tracing::instrument(name = "db.federal_court_documents", skip_all, fields(db.system = "postgresql", n = dockets.len()))]
+    pub async fn federal_court_documents(&self, dockets: &[String]) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT substr(s.source_uid, length('entscheidsuche/') + 1) \
+                 FROM decisions d JOIN decision_sources s ON s.decision_id = d.id \
+                 WHERE d.deleted_at IS NULL AND d.kind = 'decision' \
+                   AND d.jurisdiction_code = 'ch_cour_supreme' \
+                   AND lj_docket_keys(d.docket_numbers) && lj_docket_keys($1) \
+                   AND s.source = 'entscheidsuche' AND s.deleted_at IS NULL \
+                   AND s.source_uid LIKE 'entscheidsuche/CH\\_BGer\\_%'",
+                &[&dockets],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
     }
 
     /// The decision of each of these provenances the base holds, and whether it has a summary.
@@ -685,6 +725,120 @@ impl DecisionRepository<'_> {
         Ok(())
     }
 
+    /// The text each of these provenances serves: `(source_uid, full_text)`.
+    #[tracing::instrument(name = "db.provenance_texts", skip_all, fields(db.system = "postgresql", n = uids.len()))]
+    pub async fn provenance_texts(&self, uids: &[String]) -> Result<Vec<(String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT s.source_uid, t.full_text FROM decision_sources s \
+                 JOIN decision_text t ON t.decision_id = s.decision_id AND t.source_uid = s.source_uid \
+                 WHERE s.source_uid = ANY($1)",
+                &[&uids],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// Moves a provenance, its text row and its passages to the language `lang` its text is in; the
+    /// row takes over another source's row of that language, or else drops its summary.
+    #[tracing::instrument(name = "db.relabel_provenance", skip(self), fields(db.system = "postgresql"))]
+    pub async fn relabel_provenance(
+        &self,
+        from: &str,
+        to: &str,
+        code: &str,
+        lang: &str,
+    ) -> Result<bool> {
+        self.conn.batch_execute("BEGIN").await?;
+        let res = async {
+            let Some(row) = self
+                .conn
+                .query_opt(
+                    "SELECT s.decision_id, t.id, t.lang FROM decision_sources s \
+                     LEFT JOIN decision_text t \
+                       ON t.decision_id = s.decision_id AND t.source_uid = s.source_uid \
+                     WHERE s.source_uid = $1 \
+                       AND NOT EXISTS (SELECT 1 FROM decision_sources x WHERE x.source_uid = $2) \
+                     FOR UPDATE OF s",
+                    &[&from, &to],
+                )
+                .await?
+            else {
+                return Ok(false);
+            };
+            let decision: i64 = row.get(0);
+            let text: Option<i64> = row.get(1);
+            let was: Option<String> = row.get(2);
+            self.conn
+                .execute(
+                    "UPDATE decision_sources SET source_uid = $2, lang = $3, \
+                     source_fields = jsonb_set(source_fields, ARRAY['lang'], to_jsonb($3::text)) \
+                     WHERE source_uid = $1",
+                    &[&from, &to, &code],
+                )
+                .await?;
+            let (Some(text), Some(was)) = (text, was) else {
+                return Ok(true);
+            };
+            let took = self
+                .conn
+                .execute(
+                    "UPDATE decision_text o SET source_uid = $2, full_text = m.full_text, \
+                     annex_start = m.annex_start, \
+                     text_status = CASE WHEN d.lang = $3 THEN 'authentic' ELSE 'official' END \
+                     FROM decision_text m, decisions d \
+                     WHERE m.id = $1 AND o.decision_id = m.decision_id AND o.lang = $3 \
+                       AND o.id <> m.id AND d.id = m.decision_id",
+                    &[&text, &to, &lang],
+                )
+                .await?;
+            if took == 1 {
+                self.conn
+                    .execute("DELETE FROM decision_text WHERE id = $1", &[&text])
+                    .await?;
+            } else {
+                self.conn
+                    .execute(
+                        "UPDATE decision_text t SET source_uid = $2, lang = $3, \
+                         text_status = CASE WHEN d.lang = $3 THEN 'authentic' ELSE 'official' END, \
+                         summary = NULL, summary_engine = NULL, summary_prompt_version = NULL, \
+                         summary_body_start = NULL, summary_body_end = NULL \
+                         FROM decisions d WHERE t.id = $1 AND d.id = t.decision_id",
+                        &[&text, &to, &lang],
+                    )
+                    .await?;
+            }
+            self.conn
+                .execute(
+                    "UPDATE decision_chunks SET lang = $3 WHERE decision_id = $1 AND lang = $2",
+                    &[&decision, &was, &lang],
+                )
+                .await?;
+            self.conn
+                .execute(
+                    "UPDATE decision_text SET counted = TRUE \
+                     WHERE id = (SELECT min(x.id) FROM decision_text x WHERE x.decision_id = $1) \
+                       AND NOT EXISTS (SELECT 1 FROM decision_text x \
+                                       WHERE x.decision_id = $1 AND x.counted)",
+                    &[&decision],
+                )
+                .await?;
+            Ok(true)
+        }
+        .await;
+        match res {
+            Ok(done) => {
+                self.conn.batch_execute("COMMIT").await?;
+                Ok(done)
+            }
+            Err(e) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+                Err(e)
+            }
+        }
+    }
+
     /// Held until the session ends: one sync of a court's own site at a time fetches and loads.
     pub async fn court_site_lock(&self, source: &str) -> Result<bool> {
         Ok(self
@@ -727,11 +881,11 @@ impl DecisionRepository<'_> {
             .get(0))
     }
 
-    /// Held until the session ends: one Supreme Court of Canada sync at a time fetches and loads.
-    pub async fn scc_csc_lock(&self) -> Result<bool> {
+    /// Held until the session ends: one Decisia sync at a time fetches and loads.
+    pub async fn decisia_lock(&self) -> Result<bool> {
         Ok(self
             .conn
-            .query_one("SELECT pg_try_advisory_lock(hashtext('scc_csc_sync'))", &[])
+            .query_one("SELECT pg_try_advisory_lock(hashtext('decisia_sync'))", &[])
             .await?
             .get(0))
     }
@@ -741,6 +895,27 @@ impl DecisionRepository<'_> {
         Ok(self
             .conn
             .query_one("SELECT pg_try_advisory_lock(hashtext('cce_sync'))", &[])
+            .await?
+            .get(0))
+    }
+
+    /// Held until the session ends: shard `k` of `n` of a stock, beside its other shards, never
+    /// beside a run holding `lock` alone, as [`Self::cce_lock`] and [`Self::juportal_lock`] do.
+    pub async fn shard_lock(&self, lock: &str, k: i64, n: i64) -> Result<bool> {
+        let shared: bool = self
+            .conn
+            .query_one("SELECT pg_try_advisory_lock_shared(hashtext($1))", &[&lock])
+            .await?
+            .get(0);
+        if !shared {
+            return Ok(false);
+        }
+        Ok(self
+            .conn
+            .query_one(
+                "SELECT pg_try_advisory_lock(hashtext($1))",
+                &[&format!("{lock} {k}/{n}")],
+            )
             .await?
             .get(0))
     }

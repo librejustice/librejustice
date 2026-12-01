@@ -1,4 +1,5 @@
-//! Summaries through a ChatGPT subscription seat, on the codex responses route.
+//! Summaries through a ChatGPT subscription seat, on the codex responses route,
+//! reached at ChatGPT itself or through a relay that holds the seats.
 //!
 //! The ceiling is neither requests nor tokens but value spent in a rolling
 //! window, counted per SEAT and not per workspace: seats sharing an
@@ -13,7 +14,7 @@
 //! prefix only for a stable routing key: under `prompt_cache_key`, never under a
 //! fresh `session_id`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -24,7 +25,8 @@ use serde_json::{json, Value};
 use crate::ratelimit::{now_unix, Ledger, Quota, Reservation};
 use crate::{codex, oauth};
 
-const BASE: &str = "https://chatgpt.com/backend-api/codex/responses";
+/// ChatGPT's own route; a seat naming no other is spent there.
+pub const DEFAULT_URL: &str = "https://chatgpt.com/backend-api/codex";
 
 /// Longest wait a caller is asked to hold rather than being handed back its job.
 /// Above the minute a throttle parks every seat for when a batch opens all at once.
@@ -47,15 +49,68 @@ const THROTTLE_PARK_S: f64 = 60.0;
 /// could not be read.
 const CAP_CHECK_S: f64 = 30.0;
 
+/// What a relay answers once none of its accounts has a window left. It names a
+/// 20 s wait and shows no reset, so the seat rests longer than any caller waits.
+const RELAY_SPENT: &str = "usage limit";
+const RELAY_SPENT_PARK_S: f64 = 900.0;
+
+/// Park of a key the door refuses: no renewal can mend it within the run.
+const KEY_REFUSED_PARK_S: f64 = 3600.0;
+
+/// A relay's calls go out this far apart, five a second, the rate its owner grants
+/// us beside its other users.
+const RELAY_GAP_S: f64 = 0.2;
+
+/// Calls a relay holds for us at once, all our processes together: what its owner
+/// grants us beside its other users.
+const RELAY_IN_FLIGHT: usize = 3;
+
+/// A call counted on its seat until it ends, however it ends.
+struct Outstanding<'a>(&'a AtomicUsize);
+
+impl<'a> Outstanding<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Outstanding<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What the store hands over for one seat.
 #[derive(Debug, Clone)]
 pub struct LunaSeat {
     pub fingerprint: String,
-    pub account_id: String,
-    pub access_token: String,
-    pub refresh_token: String,
+    /// Base of the responses route, [`DEFAULT_URL`] or a relay's.
+    pub url: String,
+    pub login: Login,
     /// Share of each window the seat may fill, its owner keeping the rest.
     pub cap_percent: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Login {
+    /// A ChatGPT account's tokens, spent on the workspace `account_id` names.
+    Seat {
+        account_id: String,
+        access_token: String,
+        refresh_token: String,
+    },
+    /// A relay's key: the relay picks the account and renews its tokens.
+    Key(String),
+}
+
+impl Login {
+    fn bearer(&self) -> &str {
+        match self {
+            Self::Seat { access_token, .. } => access_token,
+            Self::Key(key) => key,
+        }
+    }
 }
 
 /// A refreshed seat, for the caller to persist: OpenAI rotates the refresh token
@@ -92,21 +147,23 @@ impl std::fmt::Display for LunaError {
 
 impl std::error::Error for LunaError {}
 
-struct Tokens {
-    access: String,
-    refresh: String,
-}
-
 pub struct LunaClient {
     http: ClientWithMiddleware,
     /// The token exchange sits on `auth.openai.com` and takes no span of ours.
     plain: reqwest::Client,
-    /// Same index as `fingerprints`, rotated in place on a 401.
-    tokens: Vec<Mutex<Tokens>>,
+    /// Same index as `fingerprints`, a seat's tokens rotated in place on a 401.
+    logins: Vec<Mutex<Login>>,
     fingerprints: Vec<String>,
-    accounts: Vec<String>,
+    /// Same index as `fingerprints`: the responses route of each seat.
+    urls: Vec<String>,
     /// Same index as `fingerprints`: unix instant before which the seat is mute.
     parked_until: Mutex<Vec<f64>>,
+    /// Same index as `fingerprints`: the seat is a relay's key.
+    relays: Vec<bool>,
+    /// Same index as `fingerprints`: unix instant a relay's next call may leave.
+    next_turn: Mutex<Vec<f64>>,
+    /// Same index as `fingerprints`: calls sent or waiting their turn.
+    in_flight: Vec<AtomicUsize>,
     ledger: Ledger,
     refusals: AtomicU64,
     rotations: Mutex<Vec<Rotation>>,
@@ -143,6 +200,15 @@ impl LunaClient {
         if seats.is_empty() {
             anyhow::bail!("aucun siège luna");
         }
+        if let Some(seat) = seats
+            .iter()
+            .find(|s| matches!(s.login, Login::Key(_)) && s.cap_percent.is_some())
+        {
+            anyhow::bail!(
+                "{}: a relay shows no window, so no cap can hold on it",
+                seat.fingerprint
+            );
+        }
         let n = seats.len();
         let plain = reqwest::Client::builder()
             .timeout(Duration::from_secs(600))
@@ -152,18 +218,19 @@ impl LunaClient {
                 .with(TracingMiddleware::<SpanBackendWithUrl>::new())
                 .build(),
             plain,
-            tokens: seats
-                .iter()
-                .map(|s| {
-                    Mutex::new(Tokens {
-                        access: s.access_token.clone(),
-                        refresh: s.refresh_token.clone(),
-                    })
-                })
-                .collect(),
+            logins: seats.iter().map(|s| Mutex::new(s.login.clone())).collect(),
             fingerprints: seats.iter().map(|s| s.fingerprint.clone()).collect(),
-            accounts: seats.iter().map(|s| s.account_id.clone()).collect(),
+            urls: seats
+                .iter()
+                .map(|s| format!("{}/responses", s.url.trim_end_matches('/')))
+                .collect(),
             parked_until: Mutex::new(vec![0.0; n]),
+            relays: seats
+                .iter()
+                .map(|s| matches!(s.login, Login::Key(_)))
+                .collect(),
+            next_turn: Mutex::new(vec![0.0; n]),
+            in_flight: (0..n).map(|_| AtomicUsize::new(0)).collect(),
             ledger: Ledger::learned(n, SEED_RATE_PER_MIN, SEED_LATENCY_S, SEED_TOKENS_PER_MIN),
             refusals: AtomicU64::new(0),
             rotations: Mutex::new(Vec::new()),
@@ -238,17 +305,35 @@ impl LunaClient {
             .parked_until
             .lock()
             .expect("mutex sièges non empoisonné");
+        let turns = self.next_turn.lock().expect("mutex tours non empoisonné");
         let n = self.fingerprints.len();
         let mut order = Vec::with_capacity(n);
         let mut soonest = f64::MAX;
         for i in 0..n {
-            if parked[i] <= now {
+            let full =
+                self.relays[i] && self.in_flight[i].load(Ordering::Relaxed) >= RELAY_IN_FLIGHT;
+            let back = parked[i]
+                .max(turns[i])
+                .max(if full { now + RELAY_GAP_S } else { 0.0 });
+            if back <= now {
                 order.push(i);
             } else {
-                soonest = soonest.min(parked[i]);
+                soonest = soonest.min(back);
             }
         }
         (order, soonest)
+    }
+
+    /// The instant a call on `seat` may leave, booked: a relay's calls [`RELAY_GAP_S`]
+    /// apart, a seat's at once.
+    fn take_turn(&self, seat: usize, now: f64) -> f64 {
+        if !self.relays[seat] {
+            return now;
+        }
+        let mut turns = self.next_turn.lock().expect("mutex tours non empoisonné");
+        let at = turns[seat].max(now);
+        turns[seat] = at + RELAY_GAP_S;
+        at
     }
 
     /// Parks every capped seat whose window has reached its cap, until that window
@@ -297,12 +382,23 @@ impl LunaClient {
     }
 
     async fn usage(&self, seat: usize) -> anyhow::Result<codex::Usage> {
-        let access = self.tokens[seat]
+        let login = self.login(seat);
+        let Login::Seat {
+            account_id,
+            access_token,
+            ..
+        } = &login
+        else {
+            anyhow::bail!("a relay key reads no window");
+        };
+        codex::usage(&self.plain, access_token, account_id).await
+    }
+
+    fn login(&self, seat: usize) -> Login {
+        self.logins[seat]
             .lock()
             .expect("mutex jetons non empoisonné")
-            .access
-            .clone();
-        codex::usage(&self.plain, &access, &self.accounts[seat]).await
+            .clone()
     }
 
     fn park(&self, seat: usize, delay_s: f64) {
@@ -358,6 +454,12 @@ impl LunaClient {
         let body = Self::body(model, effort, instructions, user);
         let (status, headers, text) = self.post(seat, &body).await?;
         if status == 401 {
+            if matches!(self.login(seat), Login::Key(_)) {
+                tracing::warn!(seat = %self.fingerprints[seat], body = %truncate(&text), "luna_key_refused");
+                self.park(seat, KEY_REFUSED_PARK_S);
+                reservation.refused(Quota::default(), now_unix());
+                return Err(LunaError::Busy(0.0));
+            }
             self.refresh(seat).await?;
             let (status, headers, text) = self.post(seat, &body).await?;
             return self.settle(reservation, seat, status, &headers, &text);
@@ -405,6 +507,18 @@ impl LunaClient {
             reservation.refused(Quota::default(), now_unix());
             return Err(LunaError::Busy(0.0));
         }
+        if status == 503 {
+            self.refusals.fetch_add(1, Ordering::Relaxed);
+            let delay = if text.contains(RELAY_SPENT) {
+                RELAY_SPENT_PARK_S
+            } else {
+                retry_after(headers).unwrap_or(THROTTLE_PARK_S)
+            };
+            tracing::warn!(seat = %self.fingerprints[seat], body = %truncate(text), "luna_unavailable");
+            self.park(seat, delay);
+            reservation.refused(Quota::default(), now_unix());
+            return Err(LunaError::Busy(0.0));
+        }
         if status != 200 {
             reservation.refused(Quota::default(), now_unix());
             tracing::warn!(
@@ -437,16 +551,18 @@ impl LunaClient {
         seat: usize,
         body: &Value,
     ) -> Result<(u16, reqwest::header::HeaderMap, String), LunaError> {
-        let access = self.tokens[seat]
-            .lock()
-            .expect("mutex jetons non empoisonné")
-            .access
-            .clone();
-        let response = self
-            .http
-            .post(BASE)
-            .bearer_auth(access)
-            .header("chatgpt-account-id", &self.accounts[seat])
+        let _outstanding = Outstanding::new(&self.in_flight[seat]);
+        let now = now_unix();
+        let at = self.take_turn(seat, now);
+        if at > now {
+            tokio::time::sleep(Duration::from_secs_f64(at - now)).await;
+        }
+        let login = self.login(seat);
+        let mut request = self.http.post(&self.urls[seat]).bearer_auth(login.bearer());
+        if let Login::Seat { account_id, .. } = &login {
+            request = request.header("chatgpt-account-id", account_id);
+        }
+        let response = request
             .header("OpenAI-Beta", "responses=experimental")
             .header("originator", "codex_cli_rs")
             .header("session_id", session_id())
@@ -467,11 +583,12 @@ impl LunaClient {
     /// Trades the refresh token of one seat. The old one dies in the exchange, so
     /// the new pair is queued for the store before the next call goes out.
     async fn refresh(&self, seat: usize) -> Result<(), LunaError> {
-        let old = self.tokens[seat]
-            .lock()
-            .expect("mutex jetons non empoisonné")
-            .refresh
-            .clone();
+        let Login::Seat {
+            refresh_token: old, ..
+        } = self.login(seat)
+        else {
+            return Err(LunaError::Status(401));
+        };
         let fresh = oauth::refresh(&self.plain, oauth::CODEX_CLIENT_ID, &old)
             .await
             .map_err(|e| LunaError::Transport(e.to_string()))?;
@@ -479,12 +596,16 @@ impl LunaClient {
             return Err(LunaError::Body("refresh sans access_token".to_string()));
         };
         let refresh = fresh.refresh_token.unwrap_or(old);
+        if let Login::Seat {
+            access_token,
+            refresh_token,
+            ..
+        } = &mut *self.logins[seat]
+            .lock()
+            .expect("mutex jetons non empoisonné")
         {
-            let mut t = self.tokens[seat]
-                .lock()
-                .expect("mutex jetons non empoisonné");
-            t.access = access.clone();
-            t.refresh = refresh.clone();
+            *access_token = access.clone();
+            *refresh_token = refresh.clone();
         }
         self.rotations
             .lock()
@@ -643,6 +764,40 @@ mod tests {
     #[test]
     fn un_flux_sans_evenement_utile_est_une_erreur() {
         assert!(parse_events("data: {\"type\":\"response.created\"}\n").is_err());
+    }
+
+    #[test]
+    fn a_relay_takes_five_calls_a_second_three_at_once_and_a_seat_takes_them_all() {
+        let seat = |fingerprint: &str, login: Login| LunaSeat {
+            fingerprint: fingerprint.to_owned(),
+            url: DEFAULT_URL.to_owned(),
+            login,
+            cap_percent: None,
+        };
+        let client = LunaClient::new(vec![
+            seat(
+                "seat",
+                Login::Seat {
+                    account_id: "a".to_owned(),
+                    access_token: "t".to_owned(),
+                    refresh_token: "r".to_owned(),
+                },
+            ),
+            seat("relay", Login::Key("k".to_owned())),
+        ])
+        .expect("client");
+        let now = 1_000.0;
+        let relay: Vec<f64> = (0..10).map(|_| client.take_turn(1, now)).collect();
+        assert!((relay[9] - relay[0] - 9.0 * RELAY_GAP_S).abs() < 1e-9);
+        assert_eq!(client.live_order(now).0, vec![0]);
+        assert!((0..10).all(|_| client.take_turn(0, now) == now));
+        let later = now + 10.0;
+        let held: Vec<_> = (0..RELAY_IN_FLIGHT)
+            .map(|_| Outstanding::new(&client.in_flight[1]))
+            .collect();
+        assert_eq!(client.live_order(later).0, vec![0]);
+        drop(held);
+        assert_eq!(client.live_order(later).0, vec![0, 1]);
     }
 
     #[test]

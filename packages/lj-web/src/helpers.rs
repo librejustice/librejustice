@@ -40,6 +40,14 @@ pub fn format_juridiction(jur: JurisdictionType) -> &'static str {
         JurisdictionType::Ddd => "Défenseur des droits",
         JurisdictionType::Adlc => "Autorité de la concurrence",
         JurisdictionType::Amf => "Autorité des marchés financiers",
+        JurisdictionType::Cada => "Commission d'accès aux documents administratifs",
+        JurisdictionType::Ccomptes => "Cour des comptes",
+        JurisdictionType::Caf => "Cour d'appel financière",
+        JurisdictionType::Crtc => "Chambre régionale ou territoriale des comptes",
+        JurisdictionType::Cdbf => "Cour de discipline budgétaire et financière",
+        JurisdictionType::Ceds => "Comité européen des droits sociaux",
+        JurisdictionType::Onu => "Organes des droits de l'homme des Nations unies",
+        JurisdictionType::Cij => "Cour internationale de justice",
         JurisdictionType::Comeu => "Commission européenne",
         JurisdictionType::CourSupreme => "Cour suprême",
         JurisdictionType::CourCassation => "Cour de cassation",
@@ -151,14 +159,6 @@ fn strip_trailing_refere(s: &str) -> &str {
 /// long du type.
 pub fn format_decision_jurisdiction(jur: JurisdictionType, name: Option<&str>) -> String {
     sanitize_jurisdiction_name(name).unwrap_or_else(|| format_juridiction(jur).to_string())
-}
-
-/// Variante courte : nom nettoye (sinon libelle long du type) abrege par la
-/// table de citation partagee (`lj_dtos::abbreviate_jurisdiction_name`).
-pub fn format_short_decision_jurisdiction(jur: JurisdictionType, name: Option<&str>) -> String {
-    let name =
-        sanitize_jurisdiction_name(name).unwrap_or_else(|| format_juridiction(jur).to_string());
-    lj_dtos::abbreviate_jurisdiction_name(&name)
 }
 
 /// Décompose un uid d'entité namespacé (`siren:552043002`) en

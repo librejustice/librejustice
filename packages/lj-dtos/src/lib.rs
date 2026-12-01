@@ -22,9 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod schema;
 
-pub use schema::{
-    abbreviate_jurisdiction_name, Domain, JurisdictionLevel, JurisdictionType, Solution,
-};
+pub use schema::{Domain, JurisdictionLevel, JurisdictionType, Solution};
 
 // ── Enums propres à l'API (canal, mode de recherche, tri) ────────────────────
 
@@ -152,6 +150,11 @@ pub struct CorpusStatsResponse {
 /// Cap on `query`, in Unicode characters. The HTTP route, the MCP handlers, the
 /// `maxLength` the MCP schema announces and the front must all agree on it.
 pub const QUERY_MAX_CHARS: usize = 512;
+
+/// First and last day of `date_from` and `date_to`, the span the BM25 index
+/// holds as i64 nanoseconds. The API refuses a date outside, the front never sends one.
+pub const SEARCH_DATE_MIN: &str = "1678-01-01";
+pub const SEARCH_DATE_MAX: &str = "2262-01-01";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -428,6 +431,9 @@ pub struct SearchHit {
     /// half open: the court's words in a collage. Absent for an opening alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_body: Option<std::ops::Range<usize>>,
+    /// The language `summary` is written in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_lang: Option<String>,
     /// Page de la décision chez son éditeur officiel, dérivée de la provenance
     /// autoritaire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -611,6 +617,7 @@ pub struct DecisionDetail {
     pub jurisdiction_type: JurisdictionType,
     /// Titre lisible machine/stable « <juridiction>, <date ISO>, <n° rôle> ».
     pub title: String,
+    pub citation: String,
     /// Nom sous lequel la décision est citée (« Danthony »), quand le
     /// référentiel activé le porte. Absent du corps de la décision, la
     /// pseudonymisation l'ayant retiré.
@@ -956,12 +963,17 @@ pub fn source_label(code: &str) -> &str {
         "dila-capp" => "DILA — cours d'appel",
         "cedh" => "CEDH — HUDOC",
         "cjue" => "CJUE — EUR-Lex",
+        "hudoc-esc" => "Comité européen des droits sociaux, HUDOC",
+        "undl" => "Nations unies, Bibliothèque numérique",
+        "icj" => "Cour internationale de justice",
         "cnda" => "Cour nationale du droit d'asile",
         "dila-cnil" => "DILA — CNIL (délibérations)",
         "ddd" => "Défenseur des droits",
         "ddd-jurisprudence" => "Défenseur des droits, décisions de justice",
         "adlc" => "Autorité de la concurrence",
         "amf" => "Autorité des marchés financiers",
+        "cada" => "Commission d'accès aux documents administratifs",
+        "ccomptes" => "Cour des comptes (juridictions financières)",
         "comeu" => "Commission européenne",
         "ariane-dce" | "ariane-web" => "ArianeWeb (Conseil d'État)",
         "consiliaweb" => "ConsiliaWeb (Conseil d'État)",
@@ -971,17 +983,28 @@ pub fn source_label(code: &str) -> &str {
         "juportal" => "Juportal",
         "rechtspraak" => "Rechtspraak (Pays-Bas)",
         "justice-lu" => "Justice luxembourgeoise (data.public.lu)",
+        "legilux" => "Legilux (Journal officiel du Luxembourg)",
         "scc-csc" => "Cour suprême du Canada",
+        "fca-caf" => "Cour d'appel fédérale",
+        "fc-cf" => "Cour fédérale",
+        "tcc-cci" => "Cour canadienne de l'impôt",
+        "cmac-cacm" => "Cour d'appel de la cour martiale du Canada",
+        "onca" => "Cour d'appel de l'Ontario",
         "cce" => "Conseil du contentieux des étrangers (Belgique)",
+        "raadvst-consetat" => "Conseil d'État (Belgique)",
         "opencaselaw" => "OpenCaseLaw",
         "a2aj" => "A2AJ (Canada)",
         "legalis" => "Legalis",
+        "rgd" => "Revue générale du droit",
+        "gallica" => "Recueil Lebon, Gallica",
         "juradm-site" => "Site de la juridiction",
         "cc-site" => "Site du Conseil constitutionnel",
         "cc-bj" => "Cour constitutionnelle du Bénin",
         "cc-ci" => "Conseil constitutionnel de Côte d'Ivoire",
         "cc-dj" => "Conseil constitutionnel de Djibouti",
+        "cc-dz" => "Cour constitutionnelle d'Algérie",
         "cc-ma" => "Cour constitutionnelle du Maroc",
+        "cassation-tn" => "Cour de cassation de Tunisie",
         "hcc-mg" => "Haute Cour constitutionnelle de Madagascar",
         "jurisprudence-mg" => "Cour de cassation de Madagascar",
         "african-court" => "Cour africaine des droits de l'homme et des peuples",
@@ -1005,11 +1028,16 @@ pub fn source_anchor(code: &str) -> Option<&'static str> {
         "ariane-dce" | "ariane-web" => "arianeweb",
         "consiliaweb" => "consiliaweb",
         "cedh" => "hudoc",
+        "hudoc-esc" => "hudoc-esc",
+        "undl" => "undl",
+        "icj" => "icj",
         "cjue" => "eur-lex",
         "cnda" => "cnda",
         "ddd" | "ddd-jurisprudence" => "ddd",
         "adlc" => "adlc",
         "amf" => "amf",
+        "cada" => "cada",
+        "ccomptes" => "ccomptes",
         "comeu" => "comeu",
         "juricaf" => "juricaf",
         "entscheidsuche" => "entscheidsuche",
@@ -1017,15 +1045,28 @@ pub fn source_anchor(code: &str) -> Option<&'static str> {
         "juportal" => "juportal",
         "rechtspraak" => "rechtspraak",
         "justice-lu" => "justice-lu",
-        "scc-csc" => "cour-supreme-canada",
+        "legilux" => "legilux",
+        "scc-csc" | "fca-caf" | "fc-cf" | "tcc-cci" | "cmac-cacm" | "onca" => {
+            "sites-juridictions-canadiennes"
+        }
         "cce" => "cce",
+        "raadvst-consetat" => "conseil-etat-belgique",
         "opencaselaw" => "opencaselaw",
         "a2aj" => "a2aj",
         "legalis" => "legalis",
+        "rgd" => "rgd",
+        "gallica" => "gallica",
         "juradm-site" => "sites-juridictions-administratives",
         "cc-site" => "site-conseil-constitutionnel",
-        "cc-bj" | "cc-ci" | "cc-dj" | "cc-ma" | "hcc-mg" | "jurisprudence-mg" | "african-court"
-        | "ccja" | "cassation-ci" | "cndj-ci" => "sites-juridictions-africaines",
+        "cc-dz" => "algeria-courts",
+        "cc-bj" => "benin-courts",
+        "cc-ci" | "cassation-ci" | "cndj-ci" => "cote-divoire-courts",
+        "cc-dj" => "djibouti-courts",
+        "hcc-mg" | "jurisprudence-mg" => "madagascar-courts",
+        "cc-ma" => "morocco-courts",
+        "cassation-tn" => "tunisia-courts",
+        "ccja" => "ccja",
+        "african-court" => "african-court",
         "journalofficiel-dj" => "journal-officiel-djibouti",
         "contribution" => "contribution",
         _ => return None,
@@ -1068,10 +1109,6 @@ pub fn format_date_fr(value: &str) -> String {
     }
 }
 
-/// Origine canonique du site (permaliens d'audit, URLs absolues). Source unique
-/// partagée backend ↔ front : `lj-web` aligne sa `CANONICAL_BASE` dessus.
-pub const SITE_BASE: &str = "https://librejustice.fr";
-
 /// The page of a decision, under the jurisdiction segment of its court.
 pub fn decision_path(
     jurisdiction_type: JurisdictionType,
@@ -1101,14 +1138,15 @@ pub fn court_words(summary: &str, quote: &std::ops::Range<usize>) -> String {
         .collect()
 }
 
-/// Permalien canonique LibreJustice d'une décision.
+/// A decision's LibreJustice permalink, on the pages' origin `web`.
 pub fn decision_permalink(
+    web: &str,
     jurisdiction_type: JurisdictionType,
     jurisdiction_code: Option<&str>,
     id: &str,
 ) -> String {
     format!(
-        "{SITE_BASE}{}",
+        "{web}{}",
         decision_path(jurisdiction_type, jurisdiction_code, id)
     )
 }
@@ -1135,9 +1173,9 @@ impl ProvenanceField {
 }
 
 /// A decision's provenance rows, in the order shown: the source, the ECLI, the
-/// official page, the LibreJustice permalink. The web block and the exports
-/// share them, each wording and rendering its own.
-pub fn provenance_rows(detail: &DecisionDetail) -> Vec<(ProvenanceField, String)> {
+/// official page, the LibreJustice permalink on the pages' origin `web`. The web
+/// block and the exports share them, each wording and rendering its own.
+pub fn provenance_rows(detail: &DecisionDetail, web: &str) -> Vec<(ProvenanceField, String)> {
     let mut rows: Vec<(ProvenanceField, String)> = Vec::new();
     if let Some(src) = detail.source.as_deref().filter(|s| !s.is_empty()) {
         rows.push((ProvenanceField::Source, source_label(src).to_string()));
@@ -1151,6 +1189,7 @@ pub fn provenance_rows(detail: &DecisionDetail) -> Vec<(ProvenanceField, String)
     rows.push((
         ProvenanceField::Permalink,
         decision_permalink(
+            web,
             detail.jurisdiction_type,
             detail.jurisdiction_code.as_deref(),
             &detail.id,
@@ -1195,6 +1234,9 @@ pub struct SimilarDecisionHit {
     /// Where the body of `summary` sits, after its opening, in codepoint offsets, half open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_body: Option<std::ops::Range<usize>>,
+    /// The language `summary` is written in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_lang: Option<String>,
 }
 
 /// Rail « similaires » en deux volets : décisions de principe (référence,
@@ -1272,6 +1314,9 @@ pub struct ReaderJurisdiction {
 
 /// The cookie holding the code of the jurisdiction a reader chose.
 pub const READER_JURISDICTION_COOKIE: &str = "lj-jurisdiction";
+
+/// The cookie holding the language a reader chose.
+pub const READER_LANG_COOKIE: &str = "lj-lang";
 
 /// The words a reader types to delete their account, one per language of the interface.
 pub const ACCOUNT_DELETE_WORDS: [&str; 3] = ["SUPPRIMER", "LÖSCHEN", "VERWIJDEREN"];
@@ -1507,6 +1552,9 @@ pub struct LawArticleResponse {
     /// explicite — le renvoi navigue dans le même temps que la lecture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texte_spans: Vec<CitationSpan>,
+    /// Language of `texte` (ISO 639-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// Corps dans la langue d'origine, affiché en regard du FR si présent
     /// (couche vérification/vérité ; souvent absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1727,6 +1775,9 @@ pub struct LawCodeSummary {
     /// Corps monolithique d'un texte sans articles (circulaires…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// Language of `body` and of the articles' text (ISO 639-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// État de diffusion du texte (`VIGUEUR`/`ABROGE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -1764,6 +1815,9 @@ pub struct LawCodeSummary {
     /// The notice of its publication, labelled by its issue, else its journal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LinkedTextRef>,
+    /// The texts read with it: the other part of its code, the old or the new code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<LinkedTextRef>,
 }
 
 /// The blocks of a JO text outside its articles, and the issue that carried it.
@@ -1924,6 +1978,10 @@ pub struct ArticleSearchHit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub titre_path: Option<String>,
     pub snippet: String,
+    /// Language of `snippet` (ISO 639-1): the version's own text's, or that of the text held
+    /// beside it the search matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -2118,6 +2176,21 @@ pub struct JurisdictionHubDecision {
     pub public_id: String,
     pub title: String,
     pub date_lecture: String,
+    /// The summary its reader is served, which opens on what the decision is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// The language `summary` is written in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_lang: Option<String>,
+}
+
+/// A month of a court's year that holds decisions: the page its newest day starts on, and that day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JurisdictionYearMonth {
+    pub month: u32,
+    pub page: u32,
+    pub latest: String,
 }
 
 /// Réponse de `/internal/juridictions/{code}/{annee}` : page paginée des décisions
@@ -2137,6 +2210,8 @@ pub struct JurisdictionYearResponse {
     pub total: i64,
     pub page: u32,
     pub page_size: u32,
+    /// Newest first.
+    pub months: Vec<JurisdictionYearMonth>,
     pub decisions: Vec<JurisdictionHubDecision>,
 }
 
@@ -2375,6 +2450,9 @@ pub struct LawSectionResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<LawSectionRef>,
     pub items: Vec<LawSectionItem>,
+    /// Language of the items' labels and text (ISO 639-1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// Nombre d'articles dont le corps a été retiré parce que la division
     /// dépasse [`INLINE_READING_MAX`] ou [`INLINE_READING_MAX_BYTES`] : les
     /// items restent, avec leur numéro et leur lien, sans leur texte.
@@ -2670,6 +2748,14 @@ pub fn instrument_with_de(name: &str) -> Option<String> {
     })
 }
 
+/// A recital, the visas or an annex, whose number says what it is: its label takes no « Article ».
+pub fn num_names_its_unit(num: &str) -> bool {
+    matches!(
+        num.split(' ').next(),
+        Some("Considérant" | "Visas" | "Annexe")
+    )
+}
+
 /// What Légifrance writes as a `date_debut` when an entry into force is deferred
 /// to a date it has not fixed: a flag, never a bound, so never ordered as a date.
 pub const DATE_A_DETERMINER: &str = "2222-02-22";
@@ -2918,6 +3004,11 @@ pub struct EntityRegistreResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegistreEntrepriseDto {
     pub siege_adresse: Option<String>,
+    pub siege_siret: Option<String>,
+    /// Intra-community VAT numbers, several for a body registered per activity.
+    pub tva: Vec<String>,
+    pub etablissements: Option<i64>,
+    pub etablissements_ouverts: Option<i64>,
     /// Code NAF/APE de l'activité principale (ex. `62.01Z`).
     pub activite_naf: Option<String>,
     pub date_creation: Option<String>,
@@ -3037,7 +3128,9 @@ pub struct JournalSearchRequest {
     /// several; the filter overlaps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zone: Vec<String>,
-    /// Suffixes d'uid `nature_marche:*` (`TRAVAUX`, `SERVICES`…).
+    /// The kind of notice, each fond its own: a market's nature, `nature_marche:*` suffixes
+    /// (`TRAVAUX`), a BODACC family (`creation`), a JOAFE notice type, an official journal
+    /// act's nature (`DECRET`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub famille: Vec<String>,
     /// Divisions CPV — suffixes d'uid `cpv:*` (`45`, `72`…).
@@ -3054,6 +3147,12 @@ pub struct JournalSearchRequest {
     /// Inclut les annonces closes (défaut : la fenêtre vivante seule).
     #[serde(default)]
     pub closes: bool,
+    /// The earliest publication date kept, inclusive, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_from: Option<String>,
+    /// The latest publication date kept, inclusive, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_to: Option<String>,
     /// The place whose journals are read, `FR`, or one journal under it, `FR.JORF`,
     /// `BE.MB-VLG`. Every place when absent; the registers answer under `FR` alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3088,6 +3187,8 @@ impl Default for JournalSearchRequest {
             metier: Vec::new(),
             echeance_jours: None,
             closes: false,
+            date_from: None,
+            date_to: None,
             jurisdiction: None,
             home: None,
             sort: default_journal_sort(),
@@ -3126,8 +3227,8 @@ pub struct JournalHit {
     /// Empty when no source located it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<FacetTag>,
-    /// Famille d'avis du fond : nature du marché (`nature_marche:*`), famille
-    /// BODACC (procédure collective, création, radiation…).
+    /// The kind of notice in its fond: a market's nature, a BODACC family, an official
+    /// journal act's nature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub famille: Option<FacetTag>,
     /// Division CPV — axe propre au fond `marche`, absent partout ailleurs.
@@ -3438,6 +3539,76 @@ pub struct OpenSourceResponse {
     pub components: Vec<OpenSourceComponent>,
 }
 
+// ── Bodily-injury survey ────────────────────────────────────────────────────
+
+/// The heads of damage the survey's page plots, in the order of its tabs.
+pub const QUANTUM_HEADS: [&str; 5] = ["DFP", "SE", "PEP", "PET", "DFT"];
+
+/// Response of `/internal/quantum/{poste}`: one head's rows on the table, and the
+/// survey's totals over every head of [`QUANTUM_HEADS`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuantumHeadResponse {
+    pub poste: String,
+    pub heads: Vec<QuantumHeadCount>,
+    pub total_rows: u32,
+    pub total_decisions: u32,
+    pub first_year: i16,
+    pub last_year: i16,
+    pub decisions: Vec<QuantumDecision>,
+    pub points: Vec<QuantumPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuantumHeadCount {
+    pub poste: String,
+    pub rows: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuantumDecision {
+    pub id: String,
+    pub court: String,
+    pub date: String,
+    /// `tj`, `ca`, `ta`, `caa`, `ce` or `cc`.
+    pub level: String,
+}
+
+/// One sum on the table. `value`, in euros, is the point value for the DFP, the
+/// full daily tariff for the DFT, the amount awarded for the other heads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuantumPoint {
+    /// Index in [`QuantumHeadResponse::decisions`].
+    pub decision: u32,
+    pub value: f64,
+    /// The amount awarded, when `value` is a price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    /// The DFT tariff as the decision writes it, by the month.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age: Option<i16>,
+    /// `F` or `M`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sex: Option<String>,
+    /// The permanent deficit rate, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
+    /// On the expert's scale of 1 to 7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cotation: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regimes: Vec<String>,
+    /// 1000 a ground-truth record, 500 two agreeing model readings, 1 the deterministic pass.
+    pub reading: i16,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3629,6 +3800,7 @@ mod tests {
             summary: None,
             summary_quote: None,
             summary_body: None,
+            summary_lang: None,
             official_url: Some(
                 "https://www.legifrance.gouv.fr/ceta/id/CETATEXT000050414461".into(),
             ),
@@ -3688,6 +3860,7 @@ mod tests {
             expired: false,
             texte: Some("Le contrat…".into()),
             texte_spans: vec![],
+            lang: None,
             texte_original: None,
             lang_original: None,
             translation: "officiel".into(),

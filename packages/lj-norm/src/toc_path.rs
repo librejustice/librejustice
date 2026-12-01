@@ -58,11 +58,51 @@ pub struct TocPaths {
 }
 
 impl TocPaths {
-    /// Index in `nodes` of the section at `path`.
+    /// Index in `nodes` of the section at `path`, its numbers spelt as a label
+    /// writes them (`titre-ier`), and under a part the text does not have
+    /// (`partie-reglementaire/livre-iii` where the text starts at its books).
     pub fn find(&self, path: &str) -> Option<usize> {
-        self.nodes
+        let at = |p: &str| self.nodes.iter().position(|n| n.path.as_deref() == Some(p));
+        if let Some(i) = at(path) {
+            return Some(i);
+        }
+        let spelt = segment_spelling(path);
+        if let Some(i) = at(&spelt) {
+            return Some(i);
+        }
+        let (part, below) = spelt.split_once('/')?;
+        let parted = self
+            .nodes
             .iter()
-            .position(|n| n.path.as_deref() == Some(path))
+            .any(|n| n.depth == 1 && n.path.as_deref().is_some_and(|p| PARTS.contains(&p)));
+        (PARTS.contains(&part) && !parted)
+            .then(|| at(below))
+            .flatten()
+    }
+
+    /// The deepest section `path` reaches and the segments one level below it,
+    /// the first level when it reaches none.
+    pub fn nearest(&self, path: &str) -> (Option<&str>, Vec<&str>) {
+        let spelt = segment_spelling(path);
+        let addressed = || self.nodes.iter().filter_map(|n| n.path.as_deref());
+        let mut reached = None;
+        for (end, _) in spelt
+            .match_indices('/')
+            .chain(std::iter::once((spelt.len(), "")))
+        {
+            match addressed().find(|p| *p == &spelt[..end]) {
+                Some(p) => reached = Some(p),
+                None => break,
+            }
+        }
+        let below = addressed()
+            .filter_map(|p| match reached {
+                Some(r) => p.strip_prefix(r)?.strip_prefix('/'),
+                None => Some(p),
+            })
+            .filter(|rest| !rest.contains('/'))
+            .collect();
+        (reached, below)
     }
 
     /// The node at `index` and its descendants, a contiguous run of `nodes`.
@@ -354,24 +394,7 @@ static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
 fn segment(label: &str) -> Segment {
     if let Some(c) = NUMBERED.captures(label) {
         let kind = lj_fold::slug(&c[1], '-');
-        let raw = lj_fold::slug(&c[2], '-');
-        let number = match raw.as_str() {
-            "premier" | "premiere" => "i".to_string(),
-            r => r
-                .strip_suffix("er")
-                .or_else(|| r.strip_suffix("re"))
-                .filter(|n| {
-                    !n.is_empty()
-                        && n.chars()
-                            .all(|ch| ch.is_ascii_digit() || "ivxlcdm".contains(ch))
-                })
-                .or_else(|| {
-                    r.strip_suffix('e')
-                        .filter(|n| !n.is_empty() && n.chars().all(|ch| ch.is_ascii_digit()))
-                })
-                .unwrap_or(r)
-                .to_string(),
-        };
+        let number = ordinal(&lj_fold::slug(&c[2], '-'));
         let mut base = format!("{kind}-{number}");
         if let Some(latin) = c.get(3) {
             base.push('-');
@@ -395,6 +418,56 @@ fn segment(label: &str) -> Segment {
     }
 }
 
+/// « Ier », « premier » and « 1er » are `i` and `1`.
+fn ordinal(raw: &str) -> String {
+    match raw {
+        "premier" | "premiere" => "i".to_string(),
+        r => r
+            .strip_suffix("er")
+            .or_else(|| r.strip_suffix("re"))
+            .filter(|n| {
+                !n.is_empty()
+                    && n.chars()
+                        .all(|ch| ch.is_ascii_digit() || "ivxlcdm".contains(ch))
+            })
+            .or_else(|| {
+                r.strip_suffix('e')
+                    .filter(|n| !n.is_empty() && n.chars().all(|ch| ch.is_ascii_digit()))
+            })
+            .unwrap_or(r)
+            .to_string(),
+    }
+}
+
+static SPELT_SEGMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(partie|livre|titre|sous-titre|chapitre|sous-chapitre|section|sous-section|paragraphe|sous-paragraphe|annexe|tome|division)-(premiere?|[0-9]+(?:er|re|e)|[ivxlcdm]+(?:er|re))(-.+)?$",
+    )
+    .expect("spelt segment regex")
+});
+
+/// `titre-ier/chapitre-premier` is `titre-i/chapitre-i`.
+fn segment_spelling(path: &str) -> String {
+    path.split('/')
+        .map(|seg| match SPELT_SEGMENT.captures(seg) {
+            Some(c) => format!(
+                "{}-{}{}",
+                &c[1],
+                ordinal(&c[2]),
+                c.get(3).map_or("", |m| m.as_str())
+            ),
+            None => seg.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+const PARTS: [&str; 3] = [
+    "partie-legislative",
+    "partie-reglementaire",
+    "partie-arretes",
+];
+
 /// Two sibling labels with the same key are one division: the numbering read
 /// as the segment reads it (« Chapitre Ier » is « Chapitre premier »), the
 /// words folded and taken in the singular (« III OBLIGATIONS » is « III.
@@ -406,6 +479,9 @@ fn merge_key(label: &str) -> String {
         (None, true) => seg.base,
         (None, false) => lj_fold::slug(label, '-'),
     };
+    if words.is_empty() {
+        return label.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
     words
         .split('-')
         .map(|w| match w.strip_suffix(['s', 'x']) {
@@ -481,6 +557,32 @@ mod tests {
         ] {
             assert_eq!(segment(label).base, seg, "{label}");
         }
+    }
+
+    #[test]
+    fn a_label_the_slug_cannot_spell_is_a_division_of_its_own_numbered_by_its_place() {
+        let rows = [
+            s(1, "الباب الأول: حق الملكية"),
+            s(2, "الفصل الأول: أحكام عامة"),
+            a(3, "1"),
+            s(2, "الفصل الثاني: نطاق حق الملكية"),
+            a(3, "2"),
+            s(1, "الباب الثاني: الحقوق العينية التبعية"),
+            s(2, "الفصل الأول: أحكام عامة"),
+            a(3, "3"),
+            s(2, "الفصل الأول:  أحكام عامة"),
+            a(3, "4"),
+        ];
+        assert_eq!(
+            paths(&rows),
+            vec![
+                some("section"),
+                some("section/section"),
+                some("section/section-2"),
+                some("section-2"),
+                some("section-2/section"),
+            ]
+        );
     }
 
     #[test]
@@ -629,5 +731,73 @@ mod tests {
         let out = toc_paths(&rows, &keys(&rows));
         assert!(out.nodes[0].ordinal);
         assert_eq!(out.nodes[0].path, some("annexe-2"));
+    }
+
+    #[test]
+    fn a_path_reads_the_numbers_a_label_spells() {
+        let rows = [
+            s(1, "Titre Ier : Dispositions générales"),
+            s(2, "Chapitre Ier : Champ d'application"),
+            s(3, "Section 1 : Principes"),
+            a(4, "l1"),
+        ];
+        let out = toc_paths(&rows, &keys(&rows));
+        let section = out.find("titre-i/chapitre-i/section-1");
+        assert!(section.is_some());
+        for spelt in [
+            "titre-ier/chapitre-ier/section-1",
+            "titre-premier/chapitre-i/section-1er",
+            "titre-i/chapitre-ier/section-1re",
+        ] {
+            assert_eq!(out.find(spelt), section, "{spelt}");
+        }
+        assert_eq!(out.find("titre-ier/chapitre-ii"), None);
+    }
+
+    #[test]
+    fn a_part_the_text_does_not_have_is_read_through() {
+        let books = [
+            s(1, "Livre III : L'accès"),
+            s(2, "Titre IV : Réutilisation"),
+            a(3, "r341-1"),
+        ];
+        let out = toc_paths(&books, &keys(&books));
+        let title = out.find("livre-iii/titre-iv");
+        assert!(title.is_some());
+        assert_eq!(out.find("partie-reglementaire/livre-iii/titre-iv"), title);
+        assert_eq!(out.find("partie-legislative/livre-iii/titre-iv"), title);
+
+        let parts = [
+            s(1, "Partie législative"),
+            s(2, "Livre III : L'accès"),
+            a(3, "l341-1"),
+            s(1, "Partie réglementaire"),
+            s(2, "Livre IV : Les recours"),
+            a(3, "r411-1"),
+        ];
+        let out = toc_paths(&parts, &keys(&parts));
+        assert!(out.find("partie-legislative/livre-iii").is_some());
+        assert_eq!(out.find("partie-reglementaire/livre-iii"), None);
+    }
+
+    #[test]
+    fn a_path_off_the_tree_names_what_it_reached() {
+        let rows = [
+            s(1, "Livre II : Des sociétés"),
+            s(2, "Titre III : Dispositions communes"),
+            s(3, "Chapitre IV : De l'alerte"),
+            a(4, "l234-1"),
+            s(3, "Chapitre VI : De la fusion"),
+            a(4, "l236-1"),
+        ];
+        let out = toc_paths(&rows, &keys(&rows));
+        assert_eq!(
+            out.nearest("livre-ii/titre-iii/chapitre-v"),
+            (
+                Some("livre-ii/titre-iii"),
+                vec!["chapitre-iv", "chapitre-vi"]
+            )
+        );
+        assert_eq!(out.nearest("livre-ix"), (None, vec!["livre-ii"]));
     }
 }

@@ -42,7 +42,7 @@ pub const NOTICES: NoticesUi = NoticesUi {
     follow_department: "Suivre ce département",
     follow_text: "Deux flux, sans compte ni inscription : les nouveautés dans votre lecteur, les échéances dans votre agenda.",
     calendar: "Calendrier des échéances (ICS)",
-    merged: "Cette annonce a été fusionnée : voir la fiche à jour",
+    merged: "Voir la fiche à jour de cette annonce",
     description_awarded,
     description_open,
     description_other,

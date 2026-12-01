@@ -12,7 +12,7 @@ pub fn DecisionProvenance(detail: DecisionDetail) -> impl IntoView {
         .and_then(lj_dtos::source_anchor)
         .map(|anchor| format!("/sources#{anchor}"));
     let ui = &crate::i18n::use_ui().provenance;
-    let rows = lj_dtos::provenance_rows(&detail)
+    let rows = lj_dtos::provenance_rows(&detail, crate::site::web())
         .into_iter()
         .map(|(field, value)| match field {
             ProvenanceField::Source => (ui.source, value, Look::Source),

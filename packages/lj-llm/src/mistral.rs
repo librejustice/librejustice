@@ -24,6 +24,48 @@ const MAX_RETRIES: u32 = 5;
 /// Back-off des pannes de service (5xx, transport) : ~2 s doublées à chaque cran.
 const RETRY_BASE_S: f64 = 2.0;
 const RETRYABLE_STATUSES: &[u16] = &[429, 500, 502, 503, 504];
+/// A header every call of a pool carries, read from the settings as `name: value`.
+#[derive(Clone, Debug)]
+pub struct CallTag(reqwest::header::HeaderName, reqwest::header::HeaderValue);
+
+impl CallTag {
+    pub fn name(&self) -> &reqwest::header::HeaderName {
+        &self.0
+    }
+
+    pub fn value(&self) -> &reqwest::header::HeaderValue {
+        &self.1
+    }
+
+    pub fn parse(line: &str) -> Result<Self> {
+        let (name, value) = line
+            .split_once(':')
+            .context("mistral: a call tag reads `name: value`")?;
+        Ok(Self(
+            name.trim().parse().context("mistral: call tag name")?,
+            value.trim().parse().context("mistral: call tag value")?,
+        ))
+    }
+}
+
+/// The proxy a tagged pool's calls leave through, refused when empty.
+pub fn egress(egress_proxy: &str) -> Result<reqwest::Proxy> {
+    if egress_proxy.is_empty() {
+        anyhow::bail!("a tagged pool goes out through LIBREJUSTICE_EGRESS_PROXY, which is empty");
+    }
+    reqwest::Proxy::all(egress_proxy).context("mistral: egress proxy")
+}
+
+fn http_client(builder: reqwest::ClientBuilder) -> Result<ClientWithMiddleware> {
+    Ok(ClientBuilder::new(
+        builder
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .context("mistral: client HTTP")?,
+    )
+    .with(TracingMiddleware::<SpanBackendWithUrl>::new())
+    .build())
+}
 
 /// No retry inside: the caller decides (OCR: [`ocr_layout_with_retry`]).
 pub struct MistralClient {
@@ -32,6 +74,8 @@ pub struct MistralClient {
     /// Même index que `keys`.
     fingerprints: Vec<String>,
     model: String,
+    /// Sent with every call.
+    tag: Option<CallTag>,
     idx: std::sync::atomic::AtomicUsize,
     /// Indices des clés refusées (401, 402), sautées par le round-robin.
     dead: std::sync::Mutex<std::collections::HashSet<usize>>,
@@ -47,14 +91,7 @@ impl MistralClient {
         if keys.is_empty() {
             anyhow::bail!("MistralClient: keys must be non-empty");
         }
-        let http = ClientBuilder::new(
-            reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(60))
-                .build()
-                .context("mistral: client HTTP")?,
-        )
-        .with(TracingMiddleware::<SpanBackendWithUrl>::new())
-        .build();
+        let http = http_client(reqwest::Client::builder())?;
         // Deux instances ne démarrent pas sur la même clé.
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -67,10 +104,29 @@ impl MistralClient {
             fingerprints: keys.iter().map(|k| key_fingerprint(k)).collect(),
             keys,
             model,
+            tag: None,
             dead: std::sync::Mutex::new(std::collections::HashSet::new()),
             unreported: std::sync::Mutex::new(Vec::new()),
             ledger,
         })
+    }
+
+    /// Every call carries `tag` and leaves through `egress_proxy`.
+    pub fn tagged(mut self, egress_proxy: &str, tag: &CallTag) -> Result<Self> {
+        self.http = http_client(reqwest::Client::builder().proxy(egress(egress_proxy)?))?;
+        self.tag = Some(tag.clone());
+        Ok(self)
+    }
+
+    fn request(&self, url: &str, key_idx: usize) -> reqwest_middleware::RequestBuilder {
+        let request = self
+            .http
+            .post(url)
+            .header("Authorization", format!("Bearer {}", self.keys[key_idx]));
+        match &self.tag {
+            Some(CallTag(name, value)) => request.header(name.clone(), value.clone()),
+            None => request,
+        }
     }
 
     /// Départ round-robin, refusées retirées ; le registre prend la première qui
@@ -152,25 +208,30 @@ impl MistralClient {
         self.complete(
             self.chat_payload(system, user, max_tokens),
             system.len() + user.len(),
-            true,
         )
         .await
     }
 
     /// Same, without the wait: a caller holding one queue over several pools needs
-    /// its job back rather than parked behind this bucket.
+    /// its job back rather than parked behind this bucket. The reply says what it billed.
     pub async fn chat_now(
         &self,
         system: &str,
         user: &str,
         max_tokens: Option<u32>,
-    ) -> Result<String, MistralError> {
-        self.complete(
-            self.chat_payload(system, user, max_tokens),
-            system.len() + user.len(),
-            false,
-        )
-        .await
+    ) -> Result<Reply, MistralError> {
+        let (body, _) = self
+            .post_raw(
+                MISTRAL_URL,
+                self.chat_payload(system, user, max_tokens),
+                system.len() + user.len(),
+                false,
+            )
+            .await?;
+        Ok(Reply {
+            text: message_text(&body),
+            billed: billed_tokens(Some(&body)),
+        })
     }
 
     fn chat_payload(&self, system: &str, user: &str, max_tokens: Option<u32>) -> serde_json::Value {
@@ -191,10 +252,9 @@ impl MistralClient {
         &self,
         payload: serde_json::Value,
         prompt_chars: usize,
-        wait: bool,
     ) -> Result<String, MistralError> {
         let (body, _) = self
-            .post_raw(MISTRAL_URL, payload, prompt_chars, wait)
+            .post_raw(MISTRAL_URL, payload, prompt_chars, true)
             .await?;
         Ok(message_text(&body))
     }
@@ -248,9 +308,7 @@ impl MistralClient {
         };
         let key_idx = reservation.key_idx();
         let response = self
-            .http
-            .post(url)
-            .header("Authorization", format!("Bearer {}", self.keys[key_idx]))
+            .request(url, key_idx)
             .json(&payload)
             .send()
             .await
@@ -326,6 +384,13 @@ fn message_text(body: &serde_json::Value) -> String {
 /// Empreinte xxh3-64 hex d'une clé API.
 pub fn key_fingerprint(key: &str) -> String {
     format!("{:016x}", xxhash_rust::xxh3::xxh3_64(key.as_bytes()))
+}
+
+/// A served chat call: its text, and the tokens it billed when the body says.
+#[derive(Debug)]
+pub struct Reply {
+    pub text: String,
+    pub billed: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -459,6 +524,29 @@ mod tests {
 
     fn keys() -> Vec<String> {
         vec!["a".into(), "b".into(), "c".into()]
+    }
+
+    #[test]
+    fn only_a_tagged_pool_tags_its_calls() {
+        let tag = CallTag::parse("x-pool: {\"a\":\"b\"}").unwrap();
+        let sent = |c: &MistralClient| {
+            c.request(OCR_URL, 0)
+                .build()
+                .unwrap()
+                .headers()
+                .get("x-pool")
+                .cloned()
+        };
+        assert_eq!(sent(&MistralClient::new(keys(), "m".into()).unwrap()), None);
+        let tagged = MistralClient::new(keys(), "m".into())
+            .unwrap()
+            .tagged("http://127.0.0.1:8888", &tag)
+            .unwrap();
+        assert_eq!(sent(&tagged).unwrap(), "{\"a\":\"b\"}");
+        assert!(MistralClient::new(keys(), "m".into())
+            .unwrap()
+            .tagged("", &tag)
+            .is_err());
     }
 
     #[test]

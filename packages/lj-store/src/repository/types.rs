@@ -447,6 +447,8 @@ pub struct ArticleSearchRow {
     /// unknown, and dates a text member.
     pub text_date: Option<NaiveDate>,
     pub texte: Option<String>,
+    /// The language of `texte`, a version's own or one held beside it.
+    pub language: Option<String>,
     pub score: f32,
 }
 
@@ -529,6 +531,20 @@ pub struct TreatyTitle {
     pub title: String,
     pub keywords: Vec<String>,
     pub date: Option<NaiveDate>,
+}
+
+/// An `INTL` text as a state collection's treaty is matched to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreatyRecord {
+    pub text_uid: String,
+    pub title: String,
+    pub title_key: String,
+    pub nature: String,
+    pub date_texte: Option<NaiveDate>,
+    /// Whether another source gave it articles, a publication decree's signatures not counting.
+    pub articles: bool,
+    /// Its `number` aliases.
+    pub numbers: Vec<String>,
 }
 
 /// The texts a search read from some places drops, each found through its
@@ -1065,13 +1081,15 @@ pub struct JurisdictionHubRow {
     pub decision_count: i64,
 }
 
-/// Une décision d'une page hub juridiction×année : le strict nécessaire pour un
-/// lien crawlable (`search_title` = ancre).
+/// A decision of a court×year page: its crawlable link, `search_title` the anchor, and the
+/// summary that says what it is about.
 #[derive(Debug, Clone)]
 pub struct HubDecisionRow {
     pub public_id: String,
     pub title: String,
     pub date_lecture: String,
+    pub summary: Option<String>,
+    pub summary_lang: Option<String>,
 }
 
 /// Un texte d'une page hub fond×année du catalogue des normes : le strict

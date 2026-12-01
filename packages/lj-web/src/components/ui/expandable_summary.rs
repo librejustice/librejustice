@@ -7,7 +7,9 @@ pub fn ExpandableSummary(
     excerpt: String,
     full: String,
     #[prop(optional)] clamp: &'static str,
+    #[prop(default = None)] lang: Option<String>,
 ) -> impl IntoView {
+    let dir = super::text_direction(lang.as_deref());
     let ui = &crate::i18n::use_ui().decision;
     let unfolded = RwSignal::new(false);
     let shows_full = RwSignal::new(false);
@@ -29,10 +31,12 @@ pub fn ExpandableSummary(
         <button
             type="button"
             node_ref=node
+            lang=lang
+            dir=dir
             aria-expanded=move || unfolded.get().to_string()
             title=move || if unfolded.get() { ui.fold_summary } else { ui.read_whole_summary }
             on:click=toggle
-            class="block w-full cursor-pointer overflow-hidden text-left text-sm leading-snug text-[var(--color-ink-muted)] underline decoration-[var(--color-accent)]/30 underline-offset-[3px] transition-colors hover:text-[var(--color-ink)] hover:decoration-[var(--color-accent)]"
+            class="block w-full cursor-pointer overflow-hidden text-start text-sm leading-snug text-[var(--color-ink-muted)] underline decoration-[var(--color-accent)]/30 underline-offset-[3px] transition-colors hover:text-[var(--color-ink)] hover:decoration-[var(--color-accent)]"
         >
             <span class=move || if shows_full.get() || clamp.is_empty() { "block" } else { clamp }>
                 {move || if shows_full.get() { full.clone() } else { excerpt.clone() }}

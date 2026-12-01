@@ -173,6 +173,16 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "comeu"
     } else if source_uid.starts_with("amf/") {
         "amf"
+    } else if source_uid.starts_with("cada/") {
+        "cada"
+    } else if source_uid.starts_with("ccomptes/") {
+        "ccomptes"
+    } else if source_uid.starts_with("hudoc-esc/") {
+        "hudoc-esc"
+    } else if source_uid.starts_with("undl/") {
+        "undl"
+    } else if source_uid.starts_with("icj/") {
+        "icj"
     } else if source_uid.starts_with("ariane-dce/") {
         "ariane-dce"
     } else if source_uid.starts_with("ariane-web/") {
@@ -187,10 +197,17 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "legimonaco"
     } else if source_uid.starts_with("justice-lu/") {
         "justice-lu"
-    } else if source_uid.starts_with("scc-csc/") {
-        "scc-csc"
+    } else if source_uid.starts_with("legilux/") {
+        "legilux"
+    } else if let Some(site) = source_uid
+        .split_once('/')
+        .and_then(|(source, _)| lj_core::official_url::decisia_site(source))
+    {
+        site.source
     } else if source_uid.starts_with("cce/") {
         "cce"
+    } else if source_uid.starts_with("raadvst-consetat/") {
+        "raadvst-consetat"
     } else if source_uid.starts_with("opencaselaw/") {
         "opencaselaw"
     } else if source_uid.starts_with("a2aj/") {
@@ -201,8 +218,14 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "rechtspraak"
     } else if source_uid.starts_with("juradm-site/") {
         "juradm-site"
+    } else if source_uid.starts_with("rgd/") {
+        "rgd"
+    } else if source_uid.starts_with("gallica/") {
+        "gallica"
     } else if source_uid.starts_with("cc-site/") {
         "cc-site"
+    } else if source_uid.starts_with("cc-commentary/") {
+        "cc-commentary"
     } else if source_uid.starts_with("consiliaweb/") {
         "consiliaweb"
     } else if source_uid.starts_with("hal/") {
@@ -217,8 +240,12 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "cc-ci"
     } else if source_uid.starts_with("cc-dj/") {
         "cc-dj"
+    } else if source_uid.starts_with("cc-dz/") {
+        "cc-dz"
     } else if source_uid.starts_with("cc-ma/") {
         "cc-ma"
+    } else if source_uid.starts_with("cassation-tn/") {
+        "cassation-tn"
     } else if source_uid.starts_with("ccja/") {
         "ccja"
     } else if source_uid.starts_with("cassation-ci/") {
@@ -330,7 +357,7 @@ mod tests {
             .filter_map(|l| l.split('\'').next())
             .filter(|s| *s != "opendata")
             .collect::<Vec<_>>();
-        assert_eq!(ranked.len(), 42);
+        assert_eq!(ranked.len(), 57);
         for source in ranked {
             assert_eq!(source_from_source_uid(&format!("{source}/x")), source);
         }

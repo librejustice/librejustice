@@ -1,17 +1,39 @@
 //! Which article versions `embed-norms` embeds: a searched norm with a text, once per checksum,
-//! and again when its text is rewritten under the same checksum.
+//! and again when its text is rewritten under the same checksum, those without passages first;
+//! never a parliamentary question.
 //! Against an empty Postgres with ParadeDB and VectorChord, `LIBREJUSTICE_TEST_DB_URL`.
 
 use chrono::NaiveDate;
-use lj_pg::db::build_pool;
+use lj_pg::db::{build_pool, Connection};
 use lj_store::migrator::{apply_migrations, MigrationIntent};
 use lj_store::repository::{
-    ArticleTextDrift, ArticleTextWrite, DecisionRepository, Fraicheur, LegalArticleRow,
+    ArticleTextDrift, ArticleTextWrite, BodyWrite, DecisionRepository, Fraicheur, LegalArticleRow,
     LegalTextRow, NormPassageWrite,
 };
+use tokio::sync::OnceCell;
+
+static MIGRATED: OnceCell<()> = OnceCell::const_new();
 
 fn url() -> String {
     std::env::var("LIBREJUSTICE_TEST_DB_URL").expect("LIBREJUSTICE_TEST_DB_URL")
+}
+
+async fn base() -> (deadpool_postgres::Pool, Connection) {
+    MIGRATED
+        .get_or_init(|| async {
+            let pool = build_pool(&url(), 1).unwrap();
+            let conn = pool.get().await.unwrap();
+            conn.batch_execute("SET statement_timeout = 0")
+                .await
+                .unwrap();
+            apply_migrations(&conn, MigrationIntent::Apply)
+                .await
+                .unwrap();
+        })
+        .await;
+    let pool = build_pool(&url(), 1).unwrap();
+    let conn = pool.get().await.unwrap();
+    (pool, conn)
 }
 
 fn day() -> NaiveDate {
@@ -53,14 +75,7 @@ fn passages(article_id: i64, checksum: i64, n: usize) -> NormPassageWrite {
 #[tokio::test]
 #[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
 async fn a_norm_version_is_embedded_once_per_text() {
-    let pool = build_pool(&url(), 1).unwrap();
-    let conn = pool.get().await.unwrap();
-    conn.batch_execute("SET statement_timeout = 0")
-        .await
-        .unwrap();
-    apply_migrations(&conn, MigrationIntent::Apply)
-        .await
-        .unwrap();
+    let (_pool, conn) = base().await;
     let repo = DecisionRepository::new(&conn);
     repo.upsert_legal_text(&LegalTextRow {
         text_uid: "JORFTEXTQUEUE1".to_string(),
@@ -108,9 +123,12 @@ async fn a_norm_version_is_embedded_once_per_text() {
     let queue = || {
         let repo = &repo;
         async move {
-            let mut queue = repo.norm_embed_queue().await.unwrap();
-            queue.retain(|id| ours.contains(id));
+            let queue = repo.norm_embed_queue(false).await.unwrap();
             queue
+                .into_iter()
+                .map(|q| q.article_id)
+                .filter(|id| ours.contains(id))
+                .collect::<Vec<_>>()
         }
     };
     assert_eq!(
@@ -153,4 +171,81 @@ async fn a_norm_version_is_embedded_once_per_text() {
         [one.max(two), one.min(two)],
         "a text rewritten under its checksum"
     );
+
+    let (older, newer) = (one.min(two), one.max(two));
+    repo.replace_norm_passages(&[passages(newer, 99, 1)])
+        .await
+        .unwrap();
+    conn.execute(
+        "DELETE FROM legal_article_passage WHERE article_id = $1",
+        &[&older],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        queue().await,
+        [older, newer],
+        "a version without passages before one cut from another checksum"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+async fn a_parliamentary_question_is_not_embedded() {
+    let (_pool, conn) = base().await;
+    let repo = DecisionRepository::new(&conn);
+    for (uid, nature, slug) in [
+        ("QANR5L17QE9999", "QUESTION_ECRITE", "question-ecrite-9999"),
+        ("JORFTEXTQUEUE2", "DECRET", "file-2"),
+    ] {
+        repo.upsert_legal_text(&LegalTextRow {
+            text_uid: uid.to_string(),
+            jurisdiction: "FR".to_string(),
+            title: format!("{nature} {uid}"),
+            title_key: uid.to_lowercase(),
+            nature: nature.to_string(),
+            last_modified: None,
+            date_texte: Some(day()),
+            date_publi: Some(day()),
+            eli: None,
+            nor: None,
+            instrument_key: None,
+            status: Some("VIGUEUR".to_string()),
+        })
+        .await
+        .unwrap();
+        repo.write_text_bodies(
+            "queue",
+            &[(uid.to_string(), format!("Le texte de {uid}."))],
+            BodyWrite::Replace,
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE legal_text SET slug = $2 WHERE text_uid = $1",
+            &[&uid, &slug],
+        )
+        .await
+        .unwrap();
+    }
+    let queued: Vec<String> = {
+        let ids: Vec<i64> = repo
+            .norm_embed_queue(false)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|q| q.article_id)
+            .collect();
+        conn.query(
+            "SELECT text_uid FROM legal_article WHERE id = ANY($1) AND num_key = 'body'",
+            &[&ids],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect()
+    };
+    assert!(queued.contains(&"JORFTEXTQUEUE2".to_string()));
+    assert!(!queued.contains(&"QANR5L17QE9999".to_string()));
 }

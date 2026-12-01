@@ -3,8 +3,8 @@
 //! - Détail : `Resource::new_blocking` ⇒ le SSR attend la résolution avant
 //!   d'émettre le HTML, donc `<Title>`/`<Meta>`/JSON-LD sont dans le document
 //!   initial (crawlables).
-//! - Similaires : `Resource` non bloquante + `<Suspense>` ⇒ streamées après le
-//!   shell (SsrMode::PartiallyBlocked posé par la substrate dans `app.rs`).
+//! - Similar decisions: fetched by the browser once the panel nears the screen, never on the
+//!   server, so a crawler costs no neighbour query.
 //! - Statut HTTP + `Cache-Control` (SSR) posés sur la réponse document via
 //!   `ResponseOptions` (200 → 7 j CDN, 404/400 → 5 min, 5xx → no-store).
 
@@ -28,11 +28,10 @@ use crate::components::decision::{
 use crate::components::own_page_description;
 use crate::i18n::use_reader_lang;
 use crate::seo::decision::{build_json_ld, meta_description, seo_title};
-use crate::seo::{canonical_url, OG_IMAGE};
+use crate::seo::{canonical_url, og_image};
 
 use data::{
-    decision_id, fetch_detail, fetch_parties, fetch_similar, sendable, PageError, PartiesResult,
-    SimilarResult,
+    decision_id, fetch_detail, fetch_parties, sendable, PageError, PartiesResult, SimilarResult,
 };
 use reference::build_decision_references;
 use sections::{resolve_decision_sections, toc_hit_counts, toc_sections};
@@ -51,10 +50,6 @@ pub fn DecisionPage() -> impl IntoView {
         move || (id.get(), lang.get()),
         |(id, lang)| sendable(fetch_detail(id, lang)),
     );
-    let similar = Resource::new(
-        move || (id.get(), lang.get()),
-        |(id, lang)| sendable(fetch_similar(id, lang)),
-    );
     let parties = Resource::new(move || id.get(), |id| sendable(fetch_parties(id)));
 
     view! {
@@ -65,7 +60,7 @@ pub fn DecisionPage() -> impl IntoView {
                         set_cache_control(200, detail.summary.is_some());
                         Either::Left(
                             view! {
-                                <DecisionLoaded detail=detail similar=similar parties=parties />
+                                <DecisionLoaded detail=detail parties=parties />
                             },
                         )
                     }
@@ -109,6 +104,31 @@ fn set_cache_control(status: u16, summary_present: bool) {
 #[cfg(not(feature = "ssr"))]
 fn set_cache_control(_status: u16, _summary_present: bool) {}
 
+/// Asks for the neighbours once the panel comes within 1,500 px of the screen, so they are there
+/// when a reader scrolls to them.
+#[cfg(feature = "hydrate")]
+fn fetch_similar_when_near(
+    panel: NodeRef<leptos::html::Div>,
+    id: String,
+    similar: RwSignal<Option<SimilarResult>>,
+) {
+    let lang = use_reader_lang().get();
+    leptos_use::use_intersection_observer_with_options(
+        panel,
+        move |entries, observer| {
+            if !entries.iter().any(|e| e.is_intersecting()) {
+                return;
+            }
+            observer.disconnect();
+            let id = id.clone();
+            leptos::task::spawn_local(async move {
+                similar.set(Some(data::fetch_similar(id, lang).await));
+            });
+        },
+        leptos_use::UseIntersectionObserverOptions::default().root_margin("1500px 0px"),
+    );
+}
+
 /// Page d'erreur (id invalide / 404 / autre). Pose `robots noindex`.
 #[component]
 fn DecisionError(err: PageError) -> impl IntoView {
@@ -142,7 +162,6 @@ fn DecisionError(err: PageError) -> impl IntoView {
 #[component]
 fn DecisionLoaded(
     detail: lj_dtos::DecisionDetail,
-    similar: Resource<SimilarResult>,
     parties: Resource<PartiesResult>,
 ) -> impl IntoView {
     let ui = crate::i18n::use_ui();
@@ -171,14 +190,14 @@ fn DecisionLoaded(
             .clone()
             .unwrap_or_else(|| code.clone());
         let mut items = vec![
-            (ui.shell.home, "https://librejustice.fr/".to_string()),
+            (ui.shell.home, crate::site::web_url("/")),
             (
                 ui.decision.courts,
-                format!("https://librejustice.fr/decision-index/{juris}"),
+                crate::site::web_url(&format!("/decision-index/{juris}")),
             ),
             (
                 label.as_str(),
-                format!("https://librejustice.fr/decision-index/{juris}/{code}"),
+                crate::site::web_url(&format!("/decision-index/{juris}/{code}")),
             ),
         ];
         let year = detail
@@ -189,7 +208,7 @@ fn DecisionLoaded(
         if let Some(y) = &year {
             items.push((
                 y.as_str(),
-                format!("https://librejustice.fr/decision-index/{juris}/{code}/{y}"),
+                crate::site::web_url(&format!("/decision-index/{juris}/{code}/{y}")),
             ));
         }
         items.push((title.as_str(), url.clone()));
@@ -326,27 +345,43 @@ fn DecisionLoaded(
             </div>
         }
     });
+    let similar = RwSignal::new(None::<SimilarResult>);
+    let similar_panel = NodeRef::<leptos::html::Div>::new();
+    #[cfg(feature = "hydrate")]
+    fetch_similar_when_near(similar_panel, detail.id.clone(), similar);
     let similar_view = view! {
         <div class="flex flex-col gap-8">
             {references_side}
-            <div class="contents" data-usage=UiAction::DecisionSimilar.as_str()>
-                <Suspense fallback=move || {
-                view! { <DecisionSimilar principe=vec![] espece=vec![] loading=true /> }
-            }>
-                {move || {
-                    Suspend::new(async move {
-                        let resolved = similar.await;
-                        view! {
-                            <DecisionSimilar
-                                principe=resolved.principe
-                                espece=resolved.espece
-                                abstained=resolved.abstained
-                                error=resolved.error
-                            />
+            <div
+                node_ref=similar_panel
+                class="grid"
+                data-usage=UiAction::DecisionSimilar.as_str()
+                aria-busy=move || similar.with(Option::is_none).to_string()
+            >
+                // On a wide screen, a full panel's skeleton keeps its height after the load, so
+                // a shorter panel moves nothing below it.
+                <div aria-hidden="true" class="invisible max-lg:hidden [grid-area:1/1]">
+                    <DecisionSimilar principe=vec![] espece=vec![] loading=true />
+                </div>
+                <div class="[grid-area:1/1]">
+                    {move || match similar.get() {
+                        None => {
+                            view! { <DecisionSimilar principe=vec![] espece=vec![] loading=true /> }
+                                .into_any()
                         }
-                    })
-                }}
-                </Suspense>
+                        Some(resolved) => {
+                            view! {
+                                <DecisionSimilar
+                                    principe=resolved.principe
+                                    espece=resolved.espece
+                                    abstained=resolved.abstained
+                                    error=resolved.error
+                                />
+                            }
+                                .into_any()
+                        }
+                    }}
+                </div>
             </div>
         </div>
     }
@@ -362,9 +397,9 @@ fn DecisionLoaded(
         <Meta property="og:url" content=url.clone() />
         <Meta
             property="og:locale"
-            content=crate::i18n::use_reader_lang().get().og_locale()
+            content=crate::i18n::use_og_locale()
         />
-        <Meta property="og:image" content=OG_IMAGE />
+        <Meta property="og:image" content=og_image() />
         <Meta property="og:image:width" content="1200" />
         <Meta property="og:image:height" content="630" />
         <Meta name="twitter:card" content="summary_large_image" />

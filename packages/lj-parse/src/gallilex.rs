@@ -34,6 +34,8 @@ static MONITEUR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)>Date de Moniteur</div>\s*<div[^>]*>\s*<time datetime="(\d{4}-\d{2}-\d{2})"#)
         .unwrap()
 });
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").unwrap());
+static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\[([^\[\]]*)\]$").unwrap());
 static PDF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"<a href="([^"]+\.pdf)"[^>]*>Consulter le texte"#).unwrap());
 
@@ -73,14 +75,29 @@ pub struct GallilexPage {
     pub pdf: String,
 }
 
+/// A heading's title without the editorial notes Gallilex closes it with in brackets, `[Non publié
+/// au Moniteur belge]`, `[Ancien intitulé: …]`, save a renamed act's, which holds its current title.
+fn current_title(heading: &str) -> String {
+    let mut title = html_escape::decode_html_entities(&TAG.replace_all(heading, " "))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    while let Some(note) = NOTE.captures(&title) {
+        let renamed = note[1]
+            .strip_prefix("Intitulé modifié")
+            .and_then(|n| n.split_once(':'))
+            .map(|(_, current)| current.trim().to_string());
+        let cut = note.get(0).map_or(title.len(), |m| m.start());
+        title = renamed.unwrap_or_else(|| title[..cut].to_string());
+    }
+    title
+}
+
 pub fn gallilex_page(html: &str) -> Result<GallilexPage, String> {
     let title = TITLE.captures(html).ok_or("no title")?;
     Ok(GallilexPage {
         document: DOCUMENT.captures(html).ok_or("no document number")?[1].to_string(),
-        title: html_escape::decode_html_entities(&title[2])
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
+        title: current_title(&title[2]),
         adopted: title[1].to_string(),
         published: MONITEUR.captures(html).map(|c| c[1].to_string()),
         pdf: PDF.captures(html).ok_or("no pdf")?[1].to_string(),
@@ -211,6 +228,22 @@ mod tests {
             ]
         );
         assert_eq!(updated.as_deref(), Some("2026-07-07"));
+    }
+
+    #[test]
+    fn a_title_drops_its_editorial_notes_and_a_renamed_act_takes_its_current_title() {
+        assert_eq!(
+            current_title("Décret du 4 avril 2024 relatif au financement de la recherche<br> <br> [Ancien intitulé: Décret relatif au financement de la recherche dans les établissements d'enseignement supérieur]"),
+            "Décret du 4 avril 2024 relatif au financement de la recherche"
+        );
+        assert_eq!(
+            current_title("Arrêté ministériel du 12 juillet 1977 exécutant l'arrêté royal du 12 février 1976 [Non publié au Moniteur belge]"),
+            "Arrêté ministériel du 12 juillet 1977 exécutant l'arrêté royal du 12 février 1976"
+        );
+        assert_eq!(
+            current_title("Décret du 11 juillet 2002 relatif à l'Institut interréseaux de la Formation professionnelle continue (IFPC) [Intitulé modifié par D du 17/06/2021 : Décret relatif à la formation en cours de carrière dans l'enseignement spécialisé]"),
+            "Décret relatif à la formation en cours de carrière dans l'enseignement spécialisé"
+        );
     }
 
     #[test]

@@ -3569,6 +3569,8 @@ dependencies = [
  "futures",
  "lj-workspace-hack",
  "object_store",
+ "percent-encoding",
+ "zstd",
 ]
 
 [[package]]
@@ -3600,6 +3602,15 @@ dependencies = [
 [[package]]
 name = "lj-crawlers"
 version = "0.1.0"
+
+[[package]]
+name = "lj-derive"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "lj-norm",
+ "regex",
+]
 
 [[package]]
 name = "lj-draw"
@@ -3716,6 +3727,7 @@ dependencies = [
  "lj-bucket",
  "lj-chunk",
  "lj-core",
+ "lj-derive",
  "lj-dtos",
  "lj-extract",
  "lj-extract-rows",
@@ -3971,6 +3983,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "bzip2",
  "chrono",
  "csv",
  "flate2",
@@ -4047,6 +4060,7 @@ dependencies = [
  "lj-vocab",
  "lj-workspace-hack",
  "pgvector",
+ "serde",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",

@@ -408,6 +408,16 @@ pub fn justice_laws_index(xml: &str) -> Result<Vec<JusticeLawsInstrument>, Strin
     Ok(out)
 }
 
+/// The day an instrument was made, `YYYY-MM-DD`: an Act's assent, a regulation's registration.
+/// A revised Act or a consolidated regulation of 1978 carries neither.
+pub fn justice_laws_made(xml: &str) -> Option<String> {
+    static MADE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?:stage="assented-to"[^>]*>|<RegistrationDate>)\s*<Date>\s*<YYYY>(\d{4})</YYYY>\s*<MM>(\d{1,2})</MM>\s*<DD>(\d{1,2})</DD>"#).unwrap()
+    });
+    let c = MADE.captures(&xml[..xml.find("</Identification>")?])?;
+    Some(format!("{}-{:0>2}-{:0>2}", &c[1], &c[2], &c[3]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,5 +636,18 @@ mod tests {
                 (JusticeLawsKind::Regulation, "C.R.C., ch. 669", None, None),
             ]
         );
+    }
+
+    #[test]
+    fn an_act_is_made_on_its_assent_a_regulation_on_its_registration() {
+        let act = concat!(
+            "<Identification><BillHistory><Stages stage=\"consolidation\"><Date><YYYY>2023</YYYY><MM>5</MM><DD>4</DD></Date></Stages>",
+            "<Stages lims:enacted-date=\"2019-06-21\" stage=\"assented-to\"><Date><YYYY>2019</YYYY><MM>6</MM><DD>21</DD></Date></Stages></BillHistory></Identification>"
+        );
+        let regulation = "<Identification><InstrumentNumber>DORS/2007-151</InstrumentNumber><RegistrationDate><Date><YYYY>2007</YYYY><MM>6</MM><DD>14</DD></Date></RegistrationDate></Identification>";
+        let revised = "<Identification><BillHistory><Stages stage=\"consolidation\"><Date><YYYY>2026</YYYY><MM>10</MM><DD>20</DD></Date></Stages></BillHistory></Identification><Body><Stages stage=\"assented-to\"><Date><YYYY>1999</YYYY><MM>1</MM><DD>1</DD></Date></Stages></Body>";
+        assert_eq!(justice_laws_made(act).as_deref(), Some("2019-06-21"));
+        assert_eq!(justice_laws_made(regulation).as_deref(), Some("2007-06-14"));
+        assert_eq!(justice_laws_made(revised), None);
     }
 }

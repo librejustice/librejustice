@@ -95,6 +95,8 @@ import pathlib, zipfile
 src = pathlib.Path('plugins/librejustice/skills')
 out = pathlib.Path('packages/lj-web/public/skills')
 out.mkdir(parents=True, exist_ok=True)
+for stale in out.glob('*.zip'):
+    stale.unlink()
 for skill in sorted(p for p in src.iterdir() if p.is_dir()):
     zpath = out / f'{skill.name}.zip'
     with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -760,10 +762,16 @@ run = "hurl --variable api_url=$LIBREJUSTICE_STAGING_API_BASE_URL tests/smoke/*.
 #
 # `--jobs 1 --delay 500`: hurl plays the files in parallel by default, which the
 # edge rate-limits; one job with a delay passes, 2 min in all.
+#
+# `base` is the web host, `public` the protocol host (MCP, OAuth, `/api/`, `/.well-known/`).
+# The web host follows `.env`'s, the protocol host stays https://librejustice.fr, and a
+# target named by LIBREJUSTICE_CONTRACT_BASE_URL serves both unless
+# LIBREJUSTICE_CONTRACT_PUBLIC_BASE_URL says otherwise.
 [tasks.contract]
 description = "Contrats HTTP publics contre une cible (défaut prod), sans secret"
 run = """
-hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr} \
+hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-${LIBREJUSTICE_API_WEB_BASE_URL:-https://librejustice.fr}} \
+  --variable public=${LIBREJUSTICE_CONTRACT_PUBLIC_BASE_URL:-${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr}} \
   -H "x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}" \
   --jobs 1 --delay 500 \
   tests/contract/health.hurl \
@@ -796,7 +804,8 @@ hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr} 
 description = "Sous-ensemble déterministe, joué à chaque deploy (santé, bundle, résolution, chemin authentifié)"
 run = """
 set -eu
-hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr} \
+hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-${LIBREJUSTICE_API_WEB_BASE_URL:-https://librejustice.fr}} \
+  --variable public=${LIBREJUSTICE_CONTRACT_PUBLIC_BASE_URL:-${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr}} \
   -H "x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}" \
   tests/contract/health.hurl \
   tests/contract/front-build.hurl \
@@ -808,7 +817,7 @@ mise run contract-authed
 
 [tasks.contract-mcp]
 description = "Contrat MCP non authentifié — serveur local uniquement (prod = OAuth, 401)"
-run = "hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-http://localhost:3000} -H \"x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}\" tests/contract/mcp.hurl --test"
+run = "hurl --variable public=${LIBREJUSTICE_CONTRACT_BASE_URL:-http://localhost:3000} -H \"x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}\" tests/contract/mcp.hurl --test"
 
 # Le seul contrôle automatique qui présente une identité valide. `contract` est
 # sans secret par construction, donc elle ne teste que le refus : son « bogus
@@ -827,23 +836,59 @@ run = "hurl --variable base=${LIBREJUSTICE_CONTRACT_BASE_URL:-http://localhost:3
 description = "Chemin authentifié de bout en bout (session cookie + MCP + refresh)"
 run = """
 set -eu
-base="${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr}"
+base="${LIBREJUSTICE_CONTRACT_BASE_URL:-${LIBREJUSTICE_API_WEB_BASE_URL:-https://librejustice.fr}}"
+public="${LIBREJUSTICE_CONTRACT_PUBLIC_BASE_URL:-${LIBREJUSTICE_CONTRACT_BASE_URL:-https://librejustice.fr}}"
 : "${LIBREJUSTICE_TEST_ACCOUNT_EMAIL:?absent : compte de test de l'app, à mettre dans .env.admin}"
 : "${LIBREJUSTICE_TEST_ACCOUNT_PASSWORD:?absent : mot de passe du compte de test, à mettre dans .env.admin}"
 : "${LIBREJUSTICE_TEST_ACCOUNT_API_KEY:?absent : clé ljk_ du compte de test, à mettre dans .env.admin}"
 
-case "$base" in
-https://*) ;;
-*) echo "contract-authed: $base n'est pas en https, un cookie Secure n'y repartirait pas" >&2
-   exit 1 ;;
-esac
+for target in "$base" "$public"; do
+  case "$target" in
+  https://*) ;;
+  *) echo "contract-authed: $target is not https, a Secure cookie would never come back" >&2
+     exit 1 ;;
+  esac
+done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 umask 077
-printf 'base=%s\\nemail=%s\\npassword=%s\\napi_key=%s\\n' \\
-  "$base" "$LIBREJUSTICE_TEST_ACCOUNT_EMAIL" "$LIBREJUSTICE_TEST_ACCOUNT_PASSWORD" \\
+printf 'base=%s\\npublic=%s\\nemail=%s\\npassword=%s\\napi_key=%s\\n' \\
+  "$base" "$public" "$LIBREJUSTICE_TEST_ACCOUNT_EMAIL" "$LIBREJUSTICE_TEST_ACCOUNT_PASSWORD" \\
   "$LIBREJUSTICE_TEST_ACCOUNT_API_KEY" > "$tmp/vars"
 hurl --variables-file "$tmp/vars" -H "x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}" "${LIBREJUSTICE_CONTRACT_AUTHED_FILE:-tests/contract/authed.hurl}" --test
+"""
+
+# The move of the pages, once they have a former host: the former host sends its pages
+# on, a session crossing once, and the web host sends the protocol paths to their host,
+# librejustice.fr for good. The hosts are the server's settings; a target serving every
+# host (the beta) is named by LIBREJUSTICE_CONTRACT_BASE_URL, each host otherwise
+# answering at its own origin. The handoff signs the test account in on the former host.
+[tasks.contract-move]
+description = "The move's contract: the former host sends its pages on, the web host its protocol paths"
+run = """
+set -eu
+web="${LIBREJUSTICE_API_WEB_BASE_URL:?absent: the host of the pages}"
+former="${LIBREJUSTICE_API_WEB_FORMER_BASE_URL:?absent: no former host, nothing has moved}"
+: "${LIBREJUSTICE_TEST_ACCOUNT_EMAIL:?absent: the app's test account, in .env.admin}"
+: "${LIBREJUSTICE_TEST_ACCOUNT_PASSWORD:?absent: the test account's password, in .env.admin}"
+for origin in "$web" "$former"; do
+  case "$origin" in
+  https://*) ;;
+  *) echo "contract-move: $origin is not an https origin" >&2
+     exit 1 ;;
+  esac
+done
+web_base="${LIBREJUSTICE_CONTRACT_BASE_URL:-$web}"
+former_base="${LIBREJUSTICE_CONTRACT_BASE_URL:-$former}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+umask 077
+printf 'web=%s\\nformer=%s\\npublic=librejustice.fr\\nweb_base=%s\\nformer_base=%s\\nemail=%s\\npassword=%s\\n' \\
+  "${web#https://}" "${former#https://}" "$web_base" "$former_base" \\
+  "$LIBREJUSTICE_TEST_ACCOUNT_EMAIL" "$LIBREJUSTICE_TEST_ACCOUNT_PASSWORD" > "$tmp/vars"
+hurl --variables-file "$tmp/vars" -H "x-lj-origin: ${LIBREJUSTICE_API_INTERNAL_ORIGIN_TOKEN:-}" tests/contract/move.hurl --test
 """

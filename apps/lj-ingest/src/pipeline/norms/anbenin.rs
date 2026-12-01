@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use lj_parse::{AnbeninLaw, ConsolidatedArticle};
 use lj_sources::anbenin::AnbeninClient;
 use lj_store::repository::DecisionRepository;
@@ -18,11 +18,35 @@ fn base_uid(code: &str, number: &str) -> String {
     format!("BJ/{code}-{}", lj_parse::journal_number_key(number))
 }
 
+/// The law making the Constitution under its year, any other under its number.
+fn uid(law: &AnbeninLaw) -> String {
+    match (law.nature, &law.day) {
+        ("CONSTITUTION", Some(day)) => format!("BJ/CONSTITUTION-{}", &day[..4]),
+        _ => base_uid("LOI", &law.number),
+    }
+}
+
+/// A law's number without the zeros its parts open on, as titles cite it: `90-032` is `90-32`.
+fn bare(number: &str) -> String {
+    lj_parse::journal_number_key(number)
+        .split('-')
+        .map(|part| part.trim_start_matches('0'))
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The uid of each listed law by its bare number.
+fn by_number(laws: &[AnbeninLaw]) -> HashMap<String, String> {
+    laws.iter()
+        .map(|law| (bare(&law.number), uid(law)))
+        .collect()
+}
+
 /// Each law's uid, `None` for an item whose number a later item takes.
 fn identities(laws: &[AnbeninLaw]) -> HashMap<u64, Option<String>> {
     let mut latest: BTreeMap<String, u64> = BTreeMap::new();
     for law in laws {
-        let uid = base_uid("LOI", &law.number);
+        let uid = uid(law);
         let item = latest.entry(uid).or_insert(law.item);
         *item = (*item).max(law.item);
     }
@@ -64,6 +88,7 @@ fn article(
 fn doc(
     law: &AnbeninLaw,
     uid: &str,
+    laws: &HashMap<String, String>,
     pdf: &str,
     articles: Vec<ConsolidatedArticle>,
     body: String,
@@ -85,7 +110,11 @@ fn doc(
         .map(|e| CorpusLink {
             verb: e.verb.to_string(),
             direction: "outgoing".to_string(),
-            target_text_uid: base_uid(e.nature.code(), &e.reference),
+            target_text_uid: match e.nature.code() {
+                "LOI" => laws.get(&bare(&e.reference)).cloned(),
+                _ => None,
+            }
+            .unwrap_or_else(|| base_uid(e.nature.code(), &e.reference)),
             target_label: e.label,
             date: None,
         })
@@ -96,7 +125,7 @@ fn doc(
         source: SOURCE.to_string(),
         jurisdiction: "BJ".to_string(),
         title: law.title.clone(),
-        title_key: None,
+        title_key: lj_parse::anbenin_constitution(&law.title),
         nature: law.nature.to_string(),
         translation: "officiel".to_string(),
         source_url: Some(pdf.to_string()),
@@ -112,10 +141,15 @@ fn doc(
 }
 
 impl Run<'_> {
-    /// Lists the collection, then reads the laws never visited and those changed since.
-    pub(super) async fn anbenin_lane(&self, client: &AnbeninClient, limit: Option<usize>) -> Tally {
+    /// Lists the collection, then reads the laws `uids` names, else those never visited and those changed since.
+    pub(super) async fn anbenin_lane(
+        &self,
+        client: &AnbeninClient,
+        uids: &[String],
+        limit: Option<usize>,
+    ) -> Tally {
         let mut tally = Tally::default();
-        if let Err(e) = self.anbenin(client, limit, &mut tally).await {
+        if let Err(e) = self.anbenin(client, uids, limit, &mut tally).await {
             tracing::error!(publisher = self.source, error = %e, "Assembly collection run stopped");
             tally.failed.push("anbenin".to_string());
         }
@@ -125,22 +159,39 @@ impl Run<'_> {
     async fn anbenin(
         &self,
         client: &AnbeninClient,
+        uids: &[String],
         limit: Option<usize>,
         tally: &mut Tally,
     ) -> Result<()> {
         let laws = client.laws().await?;
         let pdfs = client.pdfs().await?;
         let identities = identities(&laws);
+        let by_number = by_number(&laws);
+        let asked = |item: u64| {
+            identities[&item]
+                .as_ref()
+                .is_some_and(|uid| uids.contains(uid))
+        };
+        if let Some(uid) = uids
+            .iter()
+            .find(|uid| !identities.values().any(|u| u.as_ref() == Some(uid)))
+        {
+            bail!("no Assembly law is keyed {uid}");
+        }
         let mut visited: Vec<(String, u64)> = Vec::new();
         let mut to_read: Vec<(&AnbeninLaw, String, &str)> = Vec::new();
         for law in &laws {
             let pdf = law.media.and_then(|m| pdfs.get(&m));
             let item = law.item.to_string();
             let sum = checksum(law, pdf.map_or("", String::as_str));
-            if self
-                .visits
-                .get(&item)
-                .is_some_and(|v| v.content_checksum == sum)
+            if !uids.is_empty() && !asked(law.item) {
+                continue;
+            }
+            if uids.is_empty()
+                && self
+                    .visits
+                    .get(&item)
+                    .is_some_and(|v| v.content_checksum == sum)
             {
                 tally.unchanged += 1;
                 continue;
@@ -213,6 +264,7 @@ impl Run<'_> {
             let doc = doc(
                 law,
                 &uid,
+                &by_number,
                 pdf,
                 lj_parse::journal_text_articles(&text),
                 lj_parse::journal_text_body(&text),
@@ -296,5 +348,52 @@ mod tests {
         assert_eq!(ids[&10], None);
         assert_eq!(ids[&12].as_deref(), Some("BJ/LOI-2016-06"));
         assert_eq!(ids[&11].as_deref(), Some("BJ/LOI-91-010-BIS"));
+    }
+
+    #[test]
+    fn the_law_making_the_constitution_is_keyed_by_its_year_and_cited_by_its_revisions() {
+        let constitution = AnbeninLaw {
+            nature: "CONSTITUTION",
+            day: Some("1990-12-11".to_string()),
+            title:
+                "Loi n° 90-032 du 11 décembre 1990 portant Constitution de la République du Bénin"
+                    .to_string(),
+            ..law(612, "90-032")
+        };
+        let revision = AnbeninLaw {
+            title: "Loi N°2025-20 du 17 Décembre 2025 modifiant et complétant la loi n°90-32 du 11 décembre 1990 portant Constitution de la République du Bénin".to_string(),
+            ..law(3100, "2025-20")
+        };
+        let laws = [constitution, revision];
+        assert_eq!(
+            identities(&laws)[&612].as_deref(),
+            Some("BJ/CONSTITUTION-1990")
+        );
+        let constitution = doc(
+            &laws[0],
+            "BJ/CONSTITUTION-1990",
+            &by_number(&laws),
+            "",
+            Vec::new(),
+            String::new(),
+        );
+        assert_eq!(
+            constitution.title_key.as_deref(),
+            Some("Constitution du 11 décembre 1990")
+        );
+        let revision = doc(
+            &laws[1],
+            "BJ/LOI-2025-20",
+            &by_number(&laws),
+            "",
+            Vec::new(),
+            String::new(),
+        );
+        let targets: Vec<_> = revision
+            .links
+            .iter()
+            .map(|l| l.target_text_uid.as_str())
+            .collect();
+        assert_eq!(targets, ["BJ/CONSTITUTION-1990"]);
     }
 }

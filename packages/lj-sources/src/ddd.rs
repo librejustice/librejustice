@@ -204,14 +204,19 @@ impl DddClient {
         Ok(parse_notice(&page, id))
     }
 
-    pub async fn file(&self, explnum: u64) -> Result<Vec<u8>> {
+    /// The file `explnum`, a PDF or a zip, `None` when the site serves a refusal or a page instead.
+    pub async fn file(&self, explnum: u64) -> Result<Option<Vec<u8>>> {
         let response = self
             .send(
                 self.http
                     .get(format!("{BASE_URL}/doc_num.php?explnum_id={explnum}")),
             )
             .await?;
-        Ok(response.bytes().await?.to_vec())
+        let bytes = response.bytes().await?;
+        Ok(
+            (bytes.starts_with(b"%PDF") || bytes.starts_with(b"PK\x03\x04"))
+                .then(|| bytes.to_vec()),
+        )
     }
 }
 

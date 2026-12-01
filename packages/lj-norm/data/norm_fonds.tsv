@@ -32,6 +32,7 @@ FR	FICHE_PRATIQUE	fiches-pratiques
 FR	QUESTION_ECRITE	travaux-parlementaires
 FR	QUESTION_ORALE	travaux-parlementaires
 FR	CNIL	autorites
+FR	CNIL_GUIDE	autorites
 FR	ACPR	autorites
 EU	*	textes-ue
 INTL	CODE	codes

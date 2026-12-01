@@ -30,6 +30,11 @@ pub struct EntityUi {
     pub activity: &'static str,
     pub created: &'static str,
     pub workforce: &'static str,
+    pub head_office_siret: &'static str,
+    pub vat: &'static str,
+    pub establishments: &'static str,
+    /// The establishments a company has had, and the open ones among them.
+    pub establishments_count: fn(i64, Option<i64>) -> String,
     pub officers: &'static str,
     pub accounts: &'static str,
     pub turnover: fn(&str) -> String,

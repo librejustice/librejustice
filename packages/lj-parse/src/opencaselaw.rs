@@ -154,13 +154,24 @@ fn issuer_court(issuer: &str) -> Option<&'static str> {
 /// vom 20. Mai 1977`, `Entscheid vom 27.10.1970 i.S. Rekurs F. A. gegen Gemeinderat Sarnen.`
 static ACT_LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?m)^[ \t]*(?:Teil|Zwischen|End|Präsidial|Abschreibungs)?(?:[Ee]ntscheid|[Uu]rteil|[Bb]eschluss|[Vv]erfügung)e?\b(?P<issuer>[^\n]{0,160}?)[ \t]+(?:vom|vorn|v\.)[ \t]*(?P<dates>\d[^\n]{0,400})$",
+        r"(?m)^[ \t]*(?P<line>(?:Teil|Zwischen|End|Präsidial|Abschreibungs)?(?:[Ee]ntscheid|[Uu]rteil|[Bb]eschluss|[Vv]erfügung)e?\b(?P<issuer>[^\n]{0,160}?)[ \t]+(?:vom|vorn|v\.)[ \t]*(?P<dates>\d[^\n]{0,400}))$",
     )
     .expect("ACT_LINE compiles")
 });
 
+/// The same line where the scrape joined it to the headnote's last sentence, `(E. 3). Urteil des
+/// Obergerichts vom 17. März 1983`, kept a headnote's number, `5. Entscheid des Regierungsrates
+/// vom 23. April 1996 (Nr. 1047).`, or quotes the ruling, `Aus dem Entscheid vom 1.4.1969 i.S.
+/// "Bergli", Sarnen.`: read only when no line of [`ACT_LINE`] opens the entry.
+static ACT_AFTER_HEADNOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?m)(?:^[ \t]*(?:\d{1,2}\.[ \t]+|Aus[ \t]+dem[ \t]+)|[.)][ \t]+)(?P<line>(?:Teil|Zwischen|End|Präsidial|Abschreibungs)?(?:[Ee]ntscheid|[Uu]rteil|[Bb]eschluss|[Vv]erfügung)e?\b(?P<issuer>[^\n]{0,160}?)[ \t]+(?:vom|vorn|v\.)[ \t]*(?P<dates>\d[^\n]{0,400}))$",
+    )
+    .expect("ACT_AFTER_HEADNOTE compiles")
+});
+
 static NAMED_DATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?P<day>\d{1,2})\.?[ \t]*(?P<month>januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)[ \t]+(?P<year>\d{4})")
+    Regex::new(r"(?i)(?P<day>\d{1,2})\.?[ \t]*(?P<month>januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)[ \t]+(?P<year>\d{4}|1 \d{3})")
         .expect("NAMED_DATE compiles")
 });
 
@@ -201,14 +212,15 @@ fn german_month(month: &str) -> Option<i8> {
 /// The last day the line states before it names another court: a judgment deliberated over two
 /// days takes the second, `vom 15./18. März 1982`, a corrected day its correction, `vom 23. Juli
 /// 1988 [recte: 23. Juni 1988]`, and `vom 15. April 1985 und des Bundesgerichts vom 16. März 1986`
-/// or `vom 31. Oktober 2019 (VK 19/003); vom Bundesgericht [...] vom 4. Mai 2020` the first.
+/// or `vom 31. Oktober 2019 (VK 19/003); vom Bundesgericht [...] vom 4. Mai 2020` the first. A
+/// year the scrape split after its first digit, `vom 20. Juni 1 984`, reads whole.
 fn act_date(dates: &str) -> Option<jiff::civil::Date> {
     let dates = dates.split(" und de").next().unwrap_or(dates);
     let dates = dates.split(';').next().unwrap_or(dates);
     let named = NAMED_DATE.captures_iter(dates).filter_map(|c| {
         Some((
             c.get(0)?.start(),
-            c["year"].parse::<i16>().ok()?,
+            c["year"].replace(' ', "").parse::<i16>().ok()?,
             german_month(&c["month"])?,
             c["day"].parse::<i8>().ok()?,
         ))
@@ -283,6 +295,7 @@ pub fn parse_opencaselaw(
     let head: String = text.chars().take(HEAD).collect();
     let act = ACT_LINE
         .captures(&head)
+        .or_else(|| ACT_AFTER_HEADNOTE.captures(&head))
         .ok_or(OpenCaseLawRefused::NoRuling)?;
     let date = act_date(&act["dates"]).ok_or(OpenCaseLawRefused::NoDay)?;
     // Over the 2,206 entries of February 2026, a day falls at most two years before its report's;
@@ -305,7 +318,7 @@ pub fn parse_opencaselaw(
         "opencaselaw_id": id,
         "court": court_id,
         "issuer": issuer,
-        "act_line": act[0].trim(),
+        "act_line": act["line"].trim(),
         "date": date.to_string(),
         "dockets": dockets,
         "regeste": field("regeste"),
@@ -487,6 +500,8 @@ mod tests {
             Some("1970-10-27")
         );
         assert_eq!(day("1.4.69.").as_deref(), Some("1969-04-01"));
+        assert_eq!(day("20. Juni 1 984").as_deref(), Some("1984-06-20"));
+        assert_eq!(day("26. August 19B1"), None);
         assert_eq!(
             day("23. Juli 1988 [recte: 23. Juni 1988]").as_deref(),
             Some("1988-06-23")
@@ -494,6 +509,56 @@ mod tests {
         assert_eq!(
             day("15. April 1985 und des Bundesgerichts vom 16. März 1986.").as_deref(),
             Some("1985-04-15")
+        );
+    }
+
+    #[test]
+    fn a_line_joined_to_the_headnote_is_read_when_no_line_opens_on_the_ruling() {
+        let read = |head: &str, docket: &str| {
+            parse_opencaselaw(&row("x", docket, head)).map(|p| {
+                (
+                    p.court.id,
+                    p.decision.date_lecture.unwrap_or_default(),
+                    p.source_fields["act_line"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                )
+            })
+        };
+        assert_eq!(
+            read(
+                "Quotenvorrecht des Geschädigten auf den Haftpflichtanspruch (E. 3). Urteil des Obergerichts vom 17. März 1983",
+                "AbR 1982/83 Nr. 11"
+            ),
+            Ok((
+                "OW_OG",
+                "1983-03-17".to_string(),
+                "Urteil des Obergerichts vom 17. März 1983".to_string()
+            ))
+        );
+        assert_eq!(
+            read(
+                "Verpächterlasten (Erw. 5).\n5. Entscheid des Regierungsrates vom 23. April 1996 (Nr. 1047).",
+                "VVGE 1995/96 Nr. 5"
+            )
+            .map(|(court, day, _)| (court, day)),
+            Ok(("OW_RR", "1996-04-23".to_string()))
+        );
+        assert_eq!(
+            read(
+                "Aus dem Entscheid vom 1.4.1969 i.S. \"Bergli\", Sarnen.",
+                "VVGE 1966/70 Nr. 42"
+            )
+            .map(|(court, day, _)| (court, day)),
+            Ok(("OW_RR", "1969-04-01".to_string()))
+        );
+        assert_eq!(
+            read(
+                "Das Verwaltungsgericht hat mit Urteil vom 21. März 1979 festgestellt, dass die Wasserversorgung öffentlich ist.",
+                "VVGE 1978/80 Nr. 11"
+            ),
+            Err(OpenCaseLawRefused::NoRuling)
         );
     }
 

@@ -9,13 +9,13 @@ pub(crate) fn invalid(e: parquet::errors::ParquetError) -> SourceError {
     SourceError::Invalid(format!("parquet: {e}"))
 }
 
-/// A timestamp reads as RFC 3339 in UTC.
+/// A timestamp reads as RFC 3339 in UTC; a string drops its NULs, which Postgres refuses in text and jsonb.
 pub(crate) fn json_row(row: &Row) -> Result<Map<String, Value>> {
     let mut fields = Map::new();
     for (name, field) in row.get_column_iter() {
         let value = match field {
             Field::Null => continue,
-            Field::Str(s) => Value::from(s.as_str()),
+            Field::Str(s) => Value::from(s.replace('\0', "")),
             Field::Bool(b) => Value::from(*b),
             Field::Int(i) => Value::from(*i),
             Field::Long(i) => Value::from(*i),

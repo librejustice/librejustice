@@ -31,19 +31,19 @@ static KEPT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static INDIVIDUAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)naturalisation|nomination|nommant|démission|agrément|agréant|accordant|qui accorde|autorisant (?:la vente|l'aliénation|l’aliénation|l'acquisition|le gouvernement à (?:vendre|acquérir|céder|aliéner|participer))|aliénation|utilité publique|désignation|portant reconnaissance|reconnaissance légale|convocation|concession|délégation|tracé|^[^,]*\bsieur\b",
+        r"(?i)naturalisation|noms et prénoms|changements? de noms|autorisant (?:monsieur|madame)|nomination|nommant|démission|agrément|agréant|accordant|qui accorde|autorisant (?:la vente|l'aliénation|l’aliénation|l'acquisition|le gouvernement à (?:vendre|acquérir|céder|aliéner|participer))|aliénation|utilité publique|désignation|portant reconnaissance|reconnaissance légale|convocation|concession|délégation|tracé|^[^,]*\bsieur\b",
     )
     .unwrap()
 });
 
 /// Whether an act's title names a measure about given persons, goods or places rather than a rule.
 /// An act amending, approving or funding another stays a rule whatever it names.
-fn individual(title: &str) -> bool {
+pub(super) fn individual(title: &str) -> bool {
     let rest = LEAD.replace(title, "");
     !KEPT.is_match(&rest) && INDIVIDUAL.is_match(&rest)
 }
 
-fn nature(kind: &str, key: &str) -> &'static str {
+pub(super) fn nature(kind: &str, key: &str) -> &'static str {
     match kind {
         _ if key.starts_with("CODE-") => "CODE",
         "LOI" => "LOI",

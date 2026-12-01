@@ -29,11 +29,15 @@ pub struct ReaderScope {
 impl ReaderScope {
     /// The jurisdiction the reader reads under, a lower-case code.
     pub fn code(self) -> String {
-        let addressed = self.addressed.get().filter(|code| {
+        self.addressed().unwrap_or_else(|| self.chosen.get())
+    }
+
+    /// The jurisdiction the page's address names, none off the scoped routes.
+    pub fn addressed(self) -> Option<String> {
+        self.addressed.get().filter(|code| {
             self.known
                 .with(|k| k.as_ref().is_none_or(|k| k.iter().any(|j| &j.code == code)))
-        });
-        addressed.unwrap_or_else(|| self.chosen.get())
+        })
     }
 
     /// Whether `code` is the one the page keeps: at render on a scoped route,

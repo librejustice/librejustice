@@ -21,6 +21,7 @@ use lj_dtos::{
     PlacesResponse, ReadablePlace, SectionCitingText, StateElsewhere, TocEntry, TocNode,
     TopCitedArticle, UndeterminedReason, DEFAULT_READER_PLACE,
 };
+use lj_llm::backend::{cut_dims, NORM_EMBEDDING_DIM, NORM_QUERY_INSTRUCTION};
 use lj_norm::journal_rules::{self, matter_of, Regime, Rule};
 use lj_norm::source_authority::{is_live_authoritative, source_authority};
 use lj_norm::toc_path::{toc_paths, TocKind, TocNodePath, TocPaths};
@@ -425,6 +426,20 @@ async fn reader_home(
         .insert(place.to_string(), Arc::new(home.clone()))
         .await;
     Ok(home)
+}
+
+async fn arabic_text_jurisdictions(state: &AppState) -> Result<Arc<Vec<String>>> {
+    state
+        .arabic_scope_cache
+        .try_get_with("norms".to_string(), async {
+            let conn = state.pool.get().await?;
+            let found = DecisionRepository::new(&conn)
+                .arabic_text_jurisdictions()
+                .await?;
+            Ok::<_, ApiError>(Arc::new(found))
+        })
+        .await
+        .map_err(|e: Arc<ApiError>| ApiError::Internal(format!("arabic text jurisdictions: {e}")))
 }
 
 /// The texts `place` rules out on `day`, per jurisdiction: those its page places
@@ -1103,6 +1118,7 @@ async fn article_response(
             date: None,
         })
         .collect();
+    let lang = repo.texte_language(&article.text_uid).await?;
     Ok(LawArticleResponse {
         legiarti: article.source_uid,
         legitext: article.text_uid,
@@ -1121,6 +1137,7 @@ async fn article_response(
         expired,
         texte: article.texte,
         texte_spans,
+        lang,
         texte_original: article.texte_original,
         lang_original: article.lang_original,
         translation: article.translation,
@@ -1228,6 +1245,49 @@ async fn resolve_text(
             });
     state.text_ref_cache.insert(key, found.clone()).await;
     found.ok_or(ApiError::NotFound)
+}
+
+/// The language the text at `/norm/{segment}/{slug}` is held in, when none of its versions holds
+/// `language`; `None` for a text that holds it and for an address naming no text.
+pub async fn held_language(
+    state: &AppState,
+    segment: &str,
+    slug: &str,
+    language: &str,
+) -> Result<Option<String>> {
+    let Some(juris) = from_url_segment(segment) else {
+        return Ok(None);
+    };
+    let conn = state.pool.get().await?;
+    let repo = DecisionRepository::new(&conn);
+    let text = match resolve_text(state, &repo, slug, Some(juris)).await {
+        Err(ApiError::NotFound) => return Ok(None),
+        found => found?,
+    };
+    let Some(held) = repo.texte_language(&text.text_uid).await? else {
+        return Ok(None);
+    };
+    if held == language || repo.holds_language_text(&text.text_uid, language).await? {
+        return Ok(None);
+    }
+    Ok(Some(held))
+}
+
+/// A slug several legal orders carry (`code-de-la-famille`) names the text of
+/// the one order the search is filtered on.
+async fn resolve_search_text(
+    state: &AppState,
+    repo: &DecisionRepository<'_>,
+    code: &str,
+    orders: &[&str],
+) -> Result<Arc<TextRef>> {
+    if let [order] = orders {
+        match resolve_text(state, repo, code, Some(order)).await {
+            Err(ApiError::NotFound) => {}
+            found => return found,
+        }
+    }
+    resolve_text(state, repo, code, None).await
 }
 
 /// Fraîcheur « as-of » d'une source live, servie depuis le cache in-process
@@ -2023,6 +2083,47 @@ pub async fn text_ref_by_uid(state: &AppState, uid: &str) -> Result<Option<(Stri
     Ok(DecisionRepository::new(&conn).text_ref_by_uid(uid).await?)
 }
 
+/// `(slug, jurisdiction, base)` of the collective agreements holding the piece
+/// `KALITEXT…`, `base` when it is the agreement's base text.
+pub async fn piece_texts(state: &AppState, piece: &str) -> Result<Vec<(String, String, bool)>> {
+    let conn = state.pool.get().await?;
+    Ok(DecisionRepository::new(&conn).piece_texts(piece).await?)
+}
+
+/// One amendment of a collective agreement read whole, its articles in reading
+/// order with their bodies within the reading bounds.
+pub async fn law_piece(
+    state: &AppState,
+    code: &str,
+    juris: Option<&str>,
+    piece: &str,
+) -> Result<(LawCodeSummary, CodeTocResponse)> {
+    let summary = code_summary(state, code, juris).await?;
+    let conn = state.pool.get().await?;
+    let repo = DecisionRepository::new(&conn);
+    let rows = repo
+        .flat_text_reading(&summary.legitext, Some(piece))
+        .await?;
+    if rows.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let versions: Vec<Option<(String, NaiveDate)>> = rows
+        .iter()
+        .map(|r| Some((r.child_num_key.clone()?, r.date_debut)))
+        .collect();
+    let mut reading: Vec<LawSectionItem> = rows.into_iter().map(section_item).collect();
+    borner_lecture(&mut reading);
+    link_reading(&repo, &summary.legitext, &mut reading, &versions, None).await?;
+    Ok((
+        summary,
+        CodeTocResponse {
+            entries: Vec::new(),
+            tree: Vec::new(),
+            reading,
+        },
+    ))
+}
+
 /// `(slug, jurisdiction)` of the texts holding the section `cid`.
 pub async fn section_texts_by_cid(state: &AppState, cid: &str) -> Result<Vec<(String, String)>> {
     let conn = state.pool.get().await?;
@@ -2088,6 +2189,18 @@ pub async fn code_summary(
             .map_err(|e| ApiError::Internal(format!("commentaires invalides: {e}")))?,
     };
     let (publication, notice) = text_publication(&repo, &row.text_uid).await?;
+    let lang = repo.texte_language(&row.text_uid).await?;
+    let companion_uids = lj_norm::text_companions::companions_of(&row.text_uid);
+    let mut companions = repo.text_titles(&companion_uids).await?;
+    companions.sort_by_key(|(uid, ..)| companion_uids.iter().position(|u| u == uid));
+    let companions = companions
+        .into_iter()
+        .map(|(_, slug, title, jurisdiction)| LinkedTextRef {
+            label: title,
+            href: Some(lj_vocab::norm_path(&jurisdiction, &slug)),
+            date: None,
+        })
+        .collect();
     Ok(LawCodeSummary {
         legitext: row.text_uid,
         code: slug,
@@ -2098,6 +2211,7 @@ pub async fn code_summary(
         article_count: row.article_count,
         upcoming_versions,
         body: row.body,
+        lang,
         status: row.status,
         nor: row.nor,
         date_texte: row.date_texte,
@@ -2109,6 +2223,7 @@ pub async fn code_summary(
         commentaires,
         publication,
         notice,
+        companions,
     })
 }
 
@@ -2371,6 +2486,8 @@ pub struct TextesAnswer {
     resp: ArticleSearchResponse,
     count: Arc<tokio::sync::OnceCell<(i64, ArticleSearchFacets)>>,
     counting: Option<Arc<TextesCounting>>,
+    /// Ranked without the usage leg the base cancelled: served once, never cached.
+    partial: bool,
 }
 
 impl TextesAnswer {
@@ -2383,6 +2500,7 @@ impl TextesAnswer {
             resp,
             count: Arc::new(tokio::sync::OnceCell::from((total, facets))),
             counting: None,
+            partial: false,
         }
     }
 
@@ -2606,25 +2724,25 @@ async fn textes_answer(
         mode,
         snippet_chars,
     );
-    let mut own_err: Option<ApiError> = None;
+    let mut own: Option<Result<Arc<TextesAnswer>>> = None;
     let mut paye = false;
     let hit = state
         .textes_cache
         .optionally_get_with(key, async {
             paye = true;
-            match uncached().await {
-                Ok(answer) => Some(Arc::new(answer)),
-                Err(err) => {
-                    own_err = Some(err);
+            match uncached().await.map(Arc::new) {
+                Ok(answer) if !answer.partial => Some(answer),
+                served => {
+                    own = Some(served);
                     None
                 }
             }
         })
         .await;
     crate::cache_metrics::record_access("textes", !paye);
-    match (hit, own_err) {
+    match (hit, own) {
         (Some(answer), _) => Ok(answer),
-        (None, Some(err)) => Err(err),
+        (None, Some(served)) => served,
         (None, None) => Ok(Arc::new(uncached().await?)),
     }
 }
@@ -2760,6 +2878,9 @@ async fn search_textes_uncached(
         kept.push(place_texts(state, &repo_hits, p, day).await?);
     }
     let place_filter = PlaceFilter::union(&kept.iter().map(|k| k.as_ref()).collect::<Vec<_>>());
+    if jurisdictions.is_empty() && lj_textsearch::arabic::is_arabic(q) {
+        home = arabic_text_jurisdictions(state).await?.to_vec();
+    }
     let home: Vec<&str> = home.iter().map(String::as_str).collect();
     // The paths go to the store as stated; the orders they sit in place the
     // facet and resolve names.
@@ -2776,7 +2897,7 @@ async fn search_textes_uncached(
 
     let text_uid = match code {
         Some(c) if !c.is_empty() => Some(
-            resolve_text(state, &repo_hits, c, None)
+            resolve_search_text(state, &repo_hits, c, &stated_orders)
                 .await?
                 .text_uid
                 .clone(),
@@ -2929,6 +3050,67 @@ async fn search_textes_uncached(
             .instrument(tracing::Span::current()),
         );
     }
+    let usage = repo_hits.article_usage_leg(
+        q,
+        &home,
+        &place_filter,
+        text_uid.as_deref(),
+        &stated,
+        source,
+        category,
+        at,
+        valid_from,
+    );
+    // The vector leg runs on a connection of its own, beside the usage leg.
+    let vector = async {
+        match mode {
+            lj_dtos::SearchMode::Lexical => Ok::<_, ApiError>(None),
+            _ => {
+                let query_vec = cut_dims(
+                    &crate::search::instructed_query_vector(state, q, NORM_QUERY_INSTRUCTION)
+                        .await?,
+                    NORM_EMBEDDING_DIM,
+                );
+                let conn = checkout().await?;
+                Ok(Some(
+                    DecisionRepository::new(&conn)
+                        .article_vector_leg(
+                            q,
+                            &query_vec,
+                            &home,
+                            &place_filter,
+                            text_uid.as_deref(),
+                            &stated,
+                            source,
+                            category,
+                            at,
+                            valid_from,
+                            Some(NORM_VECTOR_BUDGET),
+                        )
+                        .await,
+                ))
+            }
+        }
+    };
+    let (usage, vector) = tokio::join!(usage, vector);
+    let (usage, usage_cut) = match usage {
+        Ok(ids) => (ids, false),
+        Err(e) if crate::error::cancelled_by_base(&e) => {
+            tracing::warn!(leg = "usage", error = %e, "search leg cancelled by the base, answered without it");
+            (Vec::new(), true)
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let (vector, vector_cut) = match vector? {
+        None => (None, false),
+        Some(Ok(ids)) => (Some(ids), false),
+        Some(Err(e)) if crate::error::cancelled_by_base(&e) => {
+            tracing::warn!(leg = "vector", error = %e, "search leg cancelled by the base, answered without it");
+            (None, true)
+        }
+        Some(Err(e)) => return Err(e.into()),
+    };
+    let partial = usage_cut || vector_cut;
     let rows = repo_hits
         .search_articles(
             q,
@@ -2940,6 +3122,8 @@ async fn search_textes_uncached(
             source,
             category,
             named.as_ref(),
+            &usage,
+            vector.as_deref().unwrap_or_default(),
             at,
             valid_from,
             limit,
@@ -2951,7 +3135,10 @@ async fn search_textes_uncached(
         hits: hits_with_snippets(rows, q, snippet_chars),
         total: None,
         facets: None,
-        query_mode: lj_dtos::QueryMode::Lexical,
+        query_mode: match vector {
+            Some(_) => lj_dtos::QueryMode::Hybrid,
+            None => lj_dtos::QueryMode::Lexical,
+        },
         pinned: pinned.into_iter().map(pinned_article).collect(),
         pinned_more,
         reader_place: match answers_place {
@@ -2964,11 +3151,15 @@ async fn search_textes_uncached(
         resp,
         count,
         counting: Some(counting),
+        partial,
     })
 }
 
 /// Articles a card shows before handing the rest to `mode=reference`.
 const PINNED_ARTICLES: usize = 3;
+/// The vector leg is answered without past this: 56 of 989 legs on 30/11/2026, most
+/// while ingest runs read the whole referential.
+const NORM_VECTOR_BUDGET: std::time::Duration = std::time::Duration::from_millis(2_000);
 
 /// What the mode makes of what the query designates.
 pub enum ArticleRoute {
@@ -3150,9 +3341,12 @@ pub async fn list_textes(
         DecisionRepository::new(&conn_rows),
         DecisionRepository::new(&conn_stats),
     );
+    let stated: Vec<&str> = jurisdictions.iter().map(String::as_str).collect();
+    let orders = path_orders(&stated);
+    let stated_orders: Vec<&str> = orders.iter().map(String::as_str).collect();
     let text_uid = match code {
         Some(c) => Some(
-            resolve_text(state, &repo_rows, c, None)
+            resolve_search_text(state, &repo_rows, c, &stated_orders)
                 .await?
                 .text_uid
                 .clone(),
@@ -3160,7 +3354,6 @@ pub async fn list_textes(
         None => None,
     };
     let home = lj_norm::jurisdictions::DOMESTIC_REGIONS;
-    let stated: Vec<&str> = jurisdictions.iter().map(String::as_str).collect();
     let listed = lj_store::repository::ArticleBrowseFilters {
         home: &home,
         text_uid: text_uid.as_deref(),
@@ -3213,6 +3406,7 @@ fn listed_hits(rows: Vec<lj_store::repository::TextListRow>) -> Vec<ArticleSearc
             num_key: String::new(),
             titre_path: None,
             snippet: String::new(),
+            lang: None,
             source: r.source,
             status: None,
             date_debut: None,
@@ -3561,7 +3755,7 @@ pub async fn code_toc(
     }
     let rows = repo.code_table_of_contents(text_uid).await?;
     if rows.len() <= INLINE_READING_MAX {
-        let rows = repo.flat_text_reading(text_uid).await?;
+        let rows = repo.flat_text_reading(text_uid, None).await?;
         let versions: Vec<Option<(String, NaiveDate)>> = rows
             .iter()
             .map(|r| Some((r.child_num_key.clone()?, r.date_debut)))
@@ -3873,6 +4067,7 @@ pub async fn law_section(
     let toc = toc_addresses(state, &repo, &summary.text_uid, at).await?;
     let index = toc.paths.find(path).ok_or(ApiError::NotFound)?;
     let subtree = toc.paths.subtree(index);
+    let path = subtree[0].path.clone().expect("a node found by its path");
     let title = toc.row(&subtree[0]).label.clone();
     let (items, omitted) = reading_items(
         &repo,
@@ -3887,21 +4082,46 @@ pub async fn law_section(
     let text_path = lj_vocab::norm_path(&summary.jurisdiction, &slug);
     let top_cited = section_top_cited(&repo, &summary.text_uid, &text_path, &items).await?;
     let citing_texts = section_citing_texts(&repo, &summary.text_uid, &items).await?;
+    let lang = repo.texte_language(&summary.text_uid).await?;
     Ok(LawSectionResponse {
         code: slug,
         jurisdiction_label: jurisdiction_name(&summary.jurisdiction),
         jurisdiction: summary.jurisdiction,
         code_title: Some(summary.title),
-        path: path.to_string(),
+        path,
         title,
         ancestors,
         prev,
         next,
         items,
+        lang,
         omitted,
         top_cited,
         citing_texts,
     })
+}
+
+/// Where `path` leaves the tree of a text at a date: the text's title and path,
+/// the deepest section reached and the segments one level below it.
+pub async fn section_near(
+    state: &AppState,
+    code: &str,
+    juris: Option<&str>,
+    path: &str,
+    date: Option<NaiveDate>,
+) -> Result<(String, String, Option<String>, Vec<String>)> {
+    let conn = state.pool.get().await?;
+    let repo = DecisionRepository::new(&conn);
+    let text = resolve_text(state, &repo, code, juris).await?;
+    let at = date.unwrap_or_else(|| chrono::Utc::now().date_naive());
+    let toc = toc_addresses(state, &repo, &text.text_uid, at).await?;
+    let (reached, below) = toc.paths.nearest(path);
+    Ok((
+        text.title.clone().unwrap_or_else(|| text.slug.clone()),
+        lj_vocab::norm_path(&text.jurisdiction, &text.slug),
+        reached.map(str::to_string),
+        below.into_iter().map(str::to_string).collect(),
+    ))
 }
 
 /// Where the section `cid` of a text lives today, `None` when the text holds
@@ -4134,6 +4354,7 @@ fn hits_with_snippets(
                 num_key: r.num_key,
                 titre_path: r.title_path,
                 snippet,
+                lang: r.language,
                 source: r.source,
                 status: (!r.status.is_empty()).then_some(r.status),
                 valid_from: r

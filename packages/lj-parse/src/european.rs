@@ -10,8 +10,8 @@ use super::*;
 // `Decision`).
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// The Dutch and German names of the CJUE, the CEDH and the Commission's five instruments, as
-/// their editions in those languages print them.
+/// The Dutch and German names of the CJUE, the CEDH, the CEDS and the Commission's five
+/// instruments, as their editions in those languages print them.
 pub fn europe_names() -> Vec<(&'static str, Value)> {
     let named = |code: &'static str, nl: &str, de: &str| {
         (
@@ -29,6 +29,11 @@ pub fn europe_names() -> Vec<(&'static str, Value)> {
             "cedh",
             "Europees Hof voor de Rechten van de Mens",
             "Europäischer Gerichtshof für Menschenrechte",
+        ),
+        named(
+            crate::CEDS_CODE,
+            "Europees Comité voor Sociale Rechten",
+            "Europäischer Ausschuss für soziale Rechte",
         ),
     ];
     names.extend(crate::comeu::COMEU_COURTS.iter().map(|(_, code, _)| {

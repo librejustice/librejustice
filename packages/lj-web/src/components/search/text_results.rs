@@ -1263,6 +1263,8 @@ fn TextHit(hit: ArticleSearchHit, index: usize, page: u32, place: String) -> imp
     let position = (page as usize - 1) * SEARCH_PAGE_SIZE as usize + index + 1;
     let numeral = format!("{position:02}");
     let meta_line = article_meta_line(&hit);
+    let dir = crate::components::ui::text_direction(hit.lang.as_deref());
+    let lang = hit.lang.clone();
     view! {
         <li class="group grid grid-cols-[auto_1fr] gap-x-6 border-t border-[var(--color-rule)] py-7">
             <span aria-hidden="true" class="hit-numeral pt-0.5">
@@ -1283,7 +1285,7 @@ fn TextHit(hit: ArticleSearchHit, index: usize, page: u32, place: String) -> imp
                     }}
                 </h3>
                 {meta_line}
-                <p class="text-[0.95rem] leading-relaxed text-[var(--color-ink-muted)]">
+                <p lang=lang dir=dir class="text-[0.95rem] leading-relaxed text-[var(--color-ink-muted)]">
                     <Highlighted text=hit.snippet />
                 </p>
             </A>

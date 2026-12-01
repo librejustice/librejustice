@@ -124,7 +124,7 @@ fn title_pattern(pattern: &str) -> Regex {
 
 static COURT: LazyLock<Regex> = LazyLock::new(|| {
     title_pattern(
-        r"^décision n°\s*\d{2,4}-\d+(/\d+)*\s+(dc|qpc|an|sen|l|fnr|lp|lom|pdr|ref|elec|d|i|orga|ar16|rip|lib)([^/a-z0-9]|$)|conseil d.[ée]tat statuant au contentieux|^arr[êe]t du conseil d.[ée]tat|de la cjce|cour de justice des communaut|de la cour de cassation",
+        r"^décision\s+n°\s*\d{2,4}-\d+(/\d+)*\s+(dc|qpc|an|sen|l|fnr|lp|lom|pdr|ref|elec|d|i|orga|ar16|rip|lib)([^/a-z0-9]|$)|conseil d.[ée]tat statuant au contentieux|^arr[êe]t du conseil d.[ée]tat|de la cjce|cour de justice des communaut|de la cour de cassation",
     )
 });
 static RULE: LazyLock<Regex> = LazyLock::new(|| {
@@ -172,6 +172,7 @@ pub fn leaves_norms(jurisdiction: &str, nature: &str, title: &str) -> Option<Lea
     match nature {
         "DECISION_CC" => Some(Leaves::Decision),
         "DECISION" | "ARRET" if COURT.is_match(title) => Some(Leaves::Decision),
+        "DECISION" | "DECISION_EURO" if constitutional_ruling(title) => Some(Leaves::Decision),
         "ARRET" if DECREE.is_match(title) => None,
         "ARRET" => Some(Leaves::Decision),
         "TEXTE" => journal_unless(
@@ -189,24 +190,51 @@ pub fn leaves_norms(jurisdiction: &str, nature: &str, title: &str) -> Option<Lea
 }
 
 static CONSTITUTIONAL_DOCKET: LazyLock<Regex> =
-    LazyLock::new(|| title_pattern(r"^décision n°\s*(\d{2,4}-\d+)"));
+    LazyLock::new(|| title_pattern(r"^décision\s+n[°o]\s*(\d{2,4})-(\d+)"));
+static CONSTITUTIONAL_DOCKETS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    [
+        r"^décisions?\b.{0,40}?\bn[°o]\s*(\d{2,4})-(\d+)",
+        r"^décision\s+(\d{2,4})-(\d+)\s+(?:dc|qpc|an|sen|l|fnr|lp|lom|pdr|ref|elec|d|i|orga)\b",
+        r"\b(\d{2})(\d{3})\s+(?:dc\s+)?du conseil constitutionnel",
+    ]
+    .map(title_pattern)
+});
 static COUNCIL_OF_STATE: LazyLock<Regex> = LazyLock::new(|| title_pattern(r"conseil d.[ée]tat"));
-static COUNCIL_DOCKET: LazyLock<Regex> = LazyLock::new(|| title_pattern(r"n(?:°|o)s?\s*(\d{5,6})"));
+static COUNCIL_DOCKET: LazyLock<Regex> =
+    LazyLock::new(|| title_pattern(r"\bn(?:°|o)\s*s?\s*(\d{5,6})"));
+static LEBON_DOCKET: LazyLock<Regex> =
+    LazyLock::new(|| title_pattern(r",\s*(\d{1,3})\.?(\d{3})\s*,\s*publi[ée] au recueil lebon"));
 static EUROPEAN_CASE: LazyLock<Regex> = LazyLock::new(|| title_pattern(r"affaire (\d+)-(\d+)"));
+
+fn constitutional_ruling(title: &str) -> bool {
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| title_pattern(r"\bdu conseil constitutionnel\b"));
+    NAMED.is_match(title)
+        && !DELEGATION.is_match(title)
+        && matches!(printed_ruling(title), Some(("constit", _)))
+}
 
 /// The court code and the docket a printed ruling's title names, as the decisions carry them.
 pub fn printed_ruling(title: &str) -> Option<(&'static str, String)> {
-    if let Some(c) = CONSTITUTIONAL_DOCKET.captures(title) {
-        return Some(("constit", c[1].to_string()));
+    let title = title.replace('\u{200e}', "");
+    let docket = |re: &Regex, sep: &str| {
+        re.captures(&title)
+            .map(|c| format!("{}{sep}{}", &c[1], &c[2]))
+    };
+    if let Some(d) = docket(&CONSTITUTIONAL_DOCKET, "-") {
+        return Some(("constit", d));
     }
-    if COUNCIL_OF_STATE.is_match(title) {
+    if COUNCIL_OF_STATE.is_match(&title) {
         return COUNCIL_DOCKET
-            .captures(title)
-            .map(|c| ("ce", c[1].to_string()));
+            .captures(&title)
+            .map(|c| c[1].to_string())
+            .or_else(|| docket(&LEBON_DOCKET, ""))
+            .map(|d| ("ce", d));
     }
-    EUROPEAN_CASE
-        .captures(title)
-        .map(|c| ("cjue", format!("C-{}/{}", &c[1], &c[2])))
+    if let Some(d) = CONSTITUTIONAL_DOCKETS.iter().find_map(|re| docket(re, "-")) {
+        return Some(("constit", d));
+    }
+    docket(&EUROPEAN_CASE, "/").map(|d| ("cjue", format!("C-{d}")))
 }
 
 pub fn is_individual_measure(title: &str) -> bool {
@@ -273,6 +301,10 @@ mod tests {
         use Leaves::{Decision, Journal};
         for (jurisdiction, nature, title, leaves) in [
             ("FR", "DECISION", "Décision n° 2025-882 DC du 15 mai 2025", Some(Decision)),
+            ("FR", "DECISION", "Décision  n° 99-412 DC du 15 juin 1999 - Charte européenne des langues régionales", Some(Decision)),
+            ("FR", "DECISION", "Décision Européenne n°88-1126 du 6 décembre 1988 DU CONSEIL CONSTITUTIONNEL: AN BOUCHES-DU-RHONE (3EME CIRCONSCRIPTION)", Some(Decision)),
+            ("FR", "DECISION_EURO", "Décision Européenne du 9 septembre 1981 81935 DU CONSEIL CONSTITUTIONNEL DONNANT ACTE DU DESISTEMENT", Some(Decision)),
+            ("FR", "DECISION", "Décision du Conseil constitutionnel relative au compte de campagne de M. X", Some(Journal)),
             ("FR", "DECISION_CC", "Décision n° 86-208 DC du 2 juillet 1986", Some(Decision)),
             ("FR", "DECISION", "Décision n° 407289 du 26 mars 2018 du Conseil d'Etat statuant au contentieux", Some(Decision)),
             ("FR", "ARRET", "Arrêt du 4 décembre 1986 DE LA CJCE (AFFAIRE 220-83): COMMISSION CONTRE REPUBLIQUE FRANCAISE", Some(Decision)),
@@ -323,6 +355,45 @@ mod tests {
             ),
             (
                 "Arrêt du 17 septembre 2025 de la Cour de cassation (chambre criminelle)",
+                None,
+            ),
+            ("Décision  n° 93-333 DC du 21 janvier 1994", Some(("constit", "93-333"))),
+            (
+                "Décision du Conseil Constitutionnel n° 93-327 DC du 19 novembre 1993",
+                Some(("constit", "93-327")),
+            ),
+            (
+                "Décision du Conseil constitutionnel \u{200e}n° \u{200e}76-93 L\u{200e} du 6 octobre 1976",
+                Some(("constit", "76-93")),
+            ),
+            (
+                "Décision du 19 janvier 1981 n° 80-892/893/894",
+                Some(("constit", "80-892")),
+            ),
+            ("Décision 77-96 L du 27 avril 1977", Some(("constit", "77-96"))),
+            (
+                "Décision  no 82-146 DC du Conseil constitutionnel en date du 18 novembre 1982",
+                Some(("constit", "82-146")),
+            ),
+            (
+                "Décision du 31 décembre 1981 81135 DU CONSEIL CONSTITUTIONNEL DECLARANT CONFORME A LA CONSTITUTION LA 4EME LOI DE FINANCES RECTIFICATIVE POUR 1981 (811180 DU 31-12-1981)",
+                Some(("constit", "81-135")),
+            ),
+            ("Décision des 16 ET 20-04-1982 DU CONSEIL CONSTITUTIONNEL", None),
+            (
+                "Décision n° s 357832, 357833 du 12 février 2014  du Conseil d'Etat statuant au contentieux",
+                Some(("ce", "357832")),
+            ),
+            (
+                "Arrêt du Conseil d'Etat, Section, 4 décembre 1964, 62.748, Publié au recueil Lebon",
+                Some(("ce", "62748")),
+            ),
+            (
+                "Arrêt du Conseil d'Etat, Assemblée, 8 juin 1979, 02170, Publié au recueil Lebon",
+                Some(("ce", "02170")),
+            ),
+            (
+                "Décision du 15 mars 2006 du Conseil d'Etat statuant au contentieux annulant le décret n° 2004-1234",
                 None,
             ),
         ] {

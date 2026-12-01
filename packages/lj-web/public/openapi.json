@@ -1,10 +1,10 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "API publique LibreJustice",
+    "title": "LibreJustice public API",
     "version": "beta",
-    "summary": "Recherche de jurisprudence française et européenne et de textes normatifs.",
-    "description": "La même base que le site librejustice.fr et que le connecteur MCP, en REST, sous les noms de paramètres et de champs des outils MCP. L'API est en bêta : ces noms peuvent encore changer.\n\nLa clé est gratuite : créez un compte, puis une clé depuis https://librejustice.fr/profile. Le guide d'intégration est sur https://librejustice.fr/api-guide.\n\nLes requêtes s'écrivent en français : le fonds est en langue française.",
+    "summary": "Search case law and legal texts.",
+    "description": "The same base as the librejustice.fr site and the MCP connector, over REST, under the MCP tools' parameter and field names. The API is in beta: those names may still change.\n\nThe key is free: create an account, then a key from https://librejustice.fr/profile. The integration guide is at https://librejustice.fr/api-guide.\n\nWrite queries in the language of the decisions or texts searched, French for most of the corpus.",
     "termsOfService": "https://librejustice.fr/terms",
     "contact": {
       "name": "LibreJustice",
@@ -30,12 +30,12 @@
   ],
   "tags": [
     {
-      "name": "Jurisprudence",
-      "description": "Décisions des juridictions françaises et européennes."
+      "name": "Case law",
+      "description": "Court decisions."
     },
     {
-      "name": "Normes",
-      "description": "Articles du référentiel de textes, à leur version en vigueur ou à une date passée."
+      "name": "Legal texts",
+      "description": "Articles of the legal texts, as in force today or at a past date."
     }
   ],
   "paths": {
@@ -43,16 +43,16 @@
       "get": {
         "operationId": "searchDecisions",
         "tags": [
-          "Jurisprudence"
+          "Case law"
         ],
-        "summary": "Rechercher des décisions",
-        "description": "Recherche hybride sens + mots-clés sur le fonds de décisions, avec filtres structurés et comptes par facette.\n\nLes valeurs des axes à vocabulaire (`solution`, `procedure`, `office`, `legal_domain`, `publication`, `jurisdiction_code`, `seat`) ne sont pas listées ici : elles bougent avec le référentiel. Sur les axes fermés (`solution`, `procedure`, `office`, `legal_domain`, `publication`), un token inconnu rend un 422 dont `ctx` porte les valeurs acceptées ; sur `jurisdiction_code` et `seat`, il nomme les plus proches. Dans tous les cas `facets` renvoie celles qui portent des résultats sous la requête courante, réutilisables telles quelles en filtre.",
+        "summary": "Search decisions",
+        "description": "Hybrid meaning and keyword search over the decisions, with structured filters and per-facet counts.\n\nThe values of the vocabulary axes (`solution`, `procedure`, `office`, `legal_domain`, `publication`, `jurisdiction_code`, `seat`) are not listed here: they move with the referential. On the closed axes (`solution`, `procedure`, `office`, `legal_domain`, `publication`), an unknown token returns a 422 whose `ctx` carries the accepted values; on `jurisdiction_code` and `seat`, it names the closest ones. In every case `facets` returns the values that carry results under the current query, reusable as filters as they stand.",
         "parameters": [
           {
             "name": "query",
             "in": "query",
             "required": true,
-            "description": "Requête en français, 512 caractères au plus. Les guillemets et les opérateurs `ET` / `OU` / `SAUF` / `PROCHE<n>` basculent en appariement littéral.",
+            "description": "Query in the language of the decisions searched, 512 characters at most. Quotes and the operators `AND` / `OR` / `NOT` / `NEAR<n>`, or `ET` / `OU` / `SAUF` / `PROCHE<n>`, switch to literal matching.",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -63,7 +63,7 @@
           {
             "name": "jurisdiction_type",
             "in": "query",
-            "description": "Catégorie de juridiction. Répétable, valeurs cumulées en OU.",
+            "description": "Court category. Repeatable, values combined with OR.",
             "schema": {
               "type": "array",
               "items": {
@@ -83,7 +83,15 @@
                   "DDD",
                   "ADLC",
                   "AMF",
+                  "CADA",
+                  "CCOMPTES",
+                  "CAF",
+                  "CRTC",
+                  "CDBF",
                   "CEDH",
+                  "CEDS",
+                  "ONU",
+                  "CIJ",
                   "CJUE",
                   "COMEU"
                 ]
@@ -95,7 +103,7 @@
           {
             "name": "jurisdiction_code",
             "in": "query",
-            "description": "Cour précise par son code de référentiel : `cc`, `ce`, `cnda`, `cedh`, `cjue`, ou `<type>_<ville>` (`ca_paris`, `ta_marseille`, `tj_paris`, `tcom_lyon`). Répétable.",
+            "description": "One court by its referential code: `cc`, `ce`, `cnda`, `cedh`, `cjue`, or `<type>_<city>` (`ca_paris`, `ta_marseille`, `tj_paris`, `tcom_lyon`). Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -109,7 +117,7 @@
           {
             "name": "seat",
             "in": "query",
-            "description": "Siège, en chemin pointé de l'ordre juridique à la salle : `FR`, `FR.CC`, `FR.CC.SOCIALE`, `FR.CA.PARIS`, `FR.CA.PARIS.P5.C6`, `EU.CJUE`. Un chemin matche lui-même et tout ce qui est dessous, et dit à lui seul ce que `jurisdiction_type` et `jurisdiction_code` disent à ses deuxième et troisième profondeurs. Répétable.",
+            "description": "Seat, as a dotted path from the legal order down to the room: `FR`, `FR.CC`, `FR.CC.SOCIALE`, `FR.CA.PARIS`, `FR.CA.PARIS.P5.C6`, `EU.CJUE`. A path matches itself and everything under it, and says alone what `jurisdiction_type` and `jurisdiction_code` say at its second and third levels. Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -123,7 +131,7 @@
           {
             "name": "formation",
             "in": "query",
-            "description": "Formation qui a statué, en chemin pointé sous le type de juridiction : `FR.TJ.JEX`, `FR.TA.JUGE_REFERES`, `FR.CC.RESTREINTE`. Un chemin matche lui-même et tout ce qui est dessous ; les chemins se lisent dans `facets.formation`. Répétable.",
+            "description": "The formation that decided, as a dotted path under the court type: `FR.TJ.JEX`, `FR.TA.JUGE_REFERES`, `FR.CC.RESTREINTE`. A path matches itself and everything under it; the paths are read in `facets.formation`. Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -137,7 +145,7 @@
           {
             "name": "solution",
             "in": "query",
-            "description": "Sens du dispositif (référentiel solution). Répétable.",
+            "description": "Outcome of the ruling (solution referential). Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -150,7 +158,7 @@
           {
             "name": "procedure",
             "in": "query",
-            "description": "Retiré : ne filtre plus. La réponse porte l'en-tête `x-lj-warning`. La formation se filtre par `formation`, une sorte de référé ou une QPC par `legal_article`.",
+            "description": "Retired: no longer filters. The response carries the `x-lj-warning` header. Filter the formation with `formation`, a kind of interim proceedings (référé) or a QPC with `legal_article`.",
             "schema": {
               "type": "array",
               "items": {
@@ -164,7 +172,7 @@
           {
             "name": "office",
             "in": "query",
-            "description": "Retiré : ne filtre plus. La réponse porte l'en-tête `x-lj-warning`. La formation se filtre par `formation`, une sorte de référé ou une QPC par `legal_article`.",
+            "description": "Retired: no longer filters. The response carries the `x-lj-warning` header. Filter the formation with `formation`, a kind of interim proceedings (référé) or a QPC with `legal_article`.",
             "schema": {
               "type": "array",
               "items": {
@@ -178,7 +186,7 @@
           {
             "name": "legal_domain",
             "in": "query",
-            "description": "Domaine juridique de l'arbre curaté : 9 racines et leurs feuilles. Sélectionner une racine prend aussi ses feuilles. Répétable.",
+            "description": "Legal domain from the curated tree: 9 roots and their leaves. Selecting a root also takes its leaves. Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -191,7 +199,7 @@
           {
             "name": "publication",
             "in": "query",
-            "description": "Niveau de publication, au grain des juridictions elles-mêmes (bulletin, rapport annuel, Lebon…). Les juridictions du fond n'en portent pas et ne répondent à aucune valeur. Répétable.",
+            "description": "Publication level, at the courts' own grain (bulletin, annual report, Lebon…). Trial and appeal courts carry none and match no value. Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -204,7 +212,7 @@
           {
             "name": "legal_instrument",
             "in": "query",
-            "description": "Décisions citant un code ou une loi, par slug (`code-civil`) ou par nom exact (`Code civil`). Répétable, 10 valeurs au plus.",
+            "description": "Decisions citing a code or a statute, by slug (`code-civil`) or exact name (`Code civil`). Repeatable, 10 values at most.",
             "schema": {
               "type": "array",
               "maxItems": 10,
@@ -219,7 +227,7 @@
           {
             "name": "legal_article",
             "in": "query",
-            "description": "Décisions citant un article précis, en clé composite `<texte>|<article>` (`code-civil|1240`). Le préfixe de texte est obligatoire : le même numéro existe dans plusieurs codes. Répétable, 20 valeurs au plus.",
+            "description": "Decisions citing one article, as a composite key `<text>|<article>` (`code-civil|1240`). The text prefix is required: the same number exists in several codes. Repeatable, 20 values at most.",
             "schema": {
               "type": "array",
               "maxItems": 20,
@@ -234,7 +242,7 @@
           {
             "name": "date_from",
             "in": "query",
-            "description": "Date de lecture minimale, incluse.",
+            "description": "Earliest decision date, inclusive.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -243,7 +251,7 @@
           {
             "name": "date_to",
             "in": "query",
-            "description": "Date de lecture maximale, incluse.",
+            "description": "Latest decision date, inclusive.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -252,7 +260,7 @@
           {
             "name": "search_in",
             "in": "query",
-            "description": "Partie de la décision où chercher : `headnote` (le sommaire ou l'analyse de la juridiction), `judgment` (la décision sans ses moyens annexés), `annexes` (les moyens annexés des arrêts de la Cour de cassation), `conclusions` (les conclusions de l'avocat général ou du rapporteur public, qui ne tranchent rien). Les trois parties de la décision en l'absence du paramètre. Répétable.",
+            "description": "Part of the decision to search: `headnote` (the court's sommaire or analyse), `judgment` (the decision without its annexed grounds), `annexes` (the annexed grounds of Cour de cassation judgments), `conclusions` (the opinion of the advocate general or the rapporteur public, which decides nothing). The decision's three parts when absent. Repeatable.",
             "schema": {
               "type": "array",
               "items": {
@@ -271,7 +279,7 @@
           {
             "name": "mode",
             "in": "query",
-            "description": "`auto` arbitre seul entre sens et mots-clés. `lexical` force l'appariement littéral, seul moyen de viser une formulation exacte, l'appariement sémantique ignorant les négations. `semantic` force le sens.",
+            "description": "`auto` weighs meaning and keywords on its own. `lexical` forces literal matching, the only way to target an exact wording, since semantic matching ignores negations. `semantic` forces meaning.",
             "schema": {
               "type": "string",
               "enum": [
@@ -298,7 +306,7 @@
           {
             "name": "ai_rerank",
             "in": "query",
-            "description": "Réordonne la tête de liste par pertinence réelle avec un reranker LLM. Améliore nettement la qualité de la sélection, contre quelques secondes de latence. Actif par défaut, comme sur l'outil MCP.",
+            "description": "Reorders the top of the list by actual relevance with an LLM reranker. Clearly better shortlists, for a few seconds of latency. On by default, as on the MCP tool.",
             "schema": {
               "type": "boolean",
               "default": true
@@ -317,7 +325,7 @@
           {
             "name": "offset",
             "in": "query",
-            "description": "Rang du premier résultat servi, borné à 99. C'est une recherche, pas un export : affinez les filtres plutôt que de paginer loin.",
+            "description": "Rank of the first result served, capped at 99. This is a search, not an export: narrow the filters rather than paging far.",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -328,7 +336,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Résultats, comptes par facette et total.",
+            "description": "Results, per-facet counts and total.",
             "content": {
               "application/json": {
                 "schema": {
@@ -559,15 +567,15 @@
       "get": {
         "operationId": "searchLegalTexts",
         "tags": [
-          "Normes"
+          "Legal texts"
         ],
-        "summary": "Rechercher des articles de textes",
-        "description": "Retrouve un article à partir de son objet ou de sa formulation quand le numéro est inconnu. Apparie les intitulés (survalorisés) et les corps.",
+        "summary": "Search articles of legal texts",
+        "description": "Finds an article from its subject or its wording when the number is unknown. Matches titles (boosted) and bodies.",
         "parameters": [
           {
             "name": "query",
             "in": "query",
-            "description": "Requête en français, 512 caractères au plus. Absente, la réponse liste des textes entiers, le dernier modifié en tête.",
+            "description": "Query in the language of the texts searched, 512 characters at most. Absent, the response lists whole texts, the most recently modified first.",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -578,7 +586,7 @@
           {
             "name": "code",
             "in": "query",
-            "description": "Borne la recherche à un texte, par slug d'URL (`code-civil`, tel qu'il apparaît dans `facets.code`) ou par nom exact.",
+            "description": "Restricts the search to one text, by URL slug (`code-civil`, as it appears in `facets.code`) or exact name.",
             "schema": {
               "type": "string"
             }
@@ -586,7 +594,7 @@
           {
             "name": "jurisdiction",
             "in": "query",
-            "description": "Pays ou ordre juridique, en code ISO 3166 alpha-2 (`FR`, `SN`, `MA`…), plus `EU` pour le droit de l'Union et `INTL` pour les traités. Un chemin à points restreint à un type de texte : `FR.LOI`, `FR.DECRET`, `EU.DIRECTIVE`, `INTL.TREATY`, comme dans `facets.jurisdiction`.",
+            "description": "Country or legal order, as an ISO 3166 alpha-2 code (`FR`, `SN`, `MA`…), plus `EU` for EU law and `INTL` for treaties. A dotted path narrows to one kind of text: `FR.LOI`, `FR.DECRET`, `EU.DIRECTIVE`, `INTL.TREATY`, as in `facets.jurisdiction`.",
             "schema": {
               "type": "string"
             }
@@ -594,7 +602,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "Catégorie de normes. Absente : toutes sauf `travaux_parlementaires` (questions parlementaires et leurs réponses), que `facets.scope` compte.",
+            "description": "Category of norms. Absent: all but `travaux_parlementaires` (parliamentary questions and their answers), which `facets.scope` counts.",
             "schema": {
               "type": "string",
               "enum": [
@@ -613,7 +621,7 @@
           {
             "name": "valid_from",
             "in": "query",
-            "description": "Entrée en vigueur la plus ancienne, incluse, des versions servies, qui sont celles en vigueur à `as_of`, à défaut aujourd'hui. La publication d'un texte vaut sa première version.",
+            "description": "Earliest entry into force, inclusive, of the versions served, which are those in force at `as_of`, else today. A text's publication counts as its first version.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -622,7 +630,7 @@
           {
             "name": "as_of",
             "in": "query",
-            "description": "Date de consultation : cherche dans les versions valides ce jour-là. Absente, cherche dans celles en vigueur aujourd'hui.",
+            "description": "Consultation date: searches the versions valid that day. Absent, searches those in force today.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -641,7 +649,7 @@
           {
             "name": "offset",
             "in": "query",
-            "description": "Rang du premier résultat servi, borné à 99 comme sur les décisions.",
+            "description": "Rank of the first result served, capped at 99 as on decisions.",
             "schema": {
               "type": "integer",
               "minimum": 0,
@@ -652,7 +660,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Articles appariés, comptes par facette et total.",
+            "description": "Matched articles, per-facet counts and total.",
             "content": {
               "application/json": {
                 "schema": {
@@ -777,10 +785,10 @@
       "get": {
         "operationId": "getDecision",
         "tags": [
-          "Jurisprudence"
+          "Case law"
         ],
-        "summary": "Lire une décision entière",
-        "description": "Texte intégral et métadonnées. L'identifiant est celui que porte chaque résultat de recherche et chaque URL `/decision/{jurisdiction}/{id}` ; il est opaque et ne s'énumère pas.",
+        "summary": "Read a whole decision",
+        "description": "Full text and metadata. The identifier is the one each search result and each `/decision/{jurisdiction}/{id}` URL carries; it is opaque and cannot be enumerated.",
         "parameters": [
           {
             "name": "id",
@@ -794,7 +802,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Décision entière.",
+            "description": "The whole decision.",
             "content": {
               "application/json": {
                 "schema": {
@@ -862,6 +870,39 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "citation": {
+                      "type": "string"
+                    },
+                    "cited_by": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "cited_by_total": {
+                      "anyOf": [
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null
                     },
                     "commentaries": {
                       "items": {
@@ -1121,6 +1162,7 @@
                   },
                   "required": [
                     "title",
+                    "citation",
                     "url",
                     "jurisdiction_type",
                     "standing",
@@ -1145,10 +1187,10 @@
     },
     "/api/norm/{jurisdiction}/{code}": {
       "get": {
-        "summary": "Lire un texte sans passer par un article",
-        "description": "Un texte sans articles (circulaire, décret de publication, lignes directrices) rend son corps ; un texte qui en porte rend son sommaire, les corps courts attachés dessous.",
+        "summary": "Read a text without going through an article",
+        "description": "A text without articles (circular, publication decree, guidelines) returns its body; a text with articles returns its table of contents, the short bodies attached below.",
         "tags": [
-          "Normes"
+          "Legal texts"
         ],
         "operationId": "getLegalTextRoot",
         "parameters": [
@@ -1161,7 +1203,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Le corps du texte, ou son sommaire.",
+            "description": "The text's body, or its table of contents.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1557,10 +1599,10 @@
     },
     "/api/norm/{jurisdiction}/{code}/{article}": {
       "get": {
-        "summary": "Lire un article ou une division",
-        "description": "Un article dans sa version en vigueur, ou telle qu'elle était à la date passée en `date`. Le même emplacement nomme une division du texte par le chemin de ses segments (`livre-i/titre-v`), celui que portent les `url` du sommaire : elle rend ses articles attachés, et lire un chapitre ne coûte qu'un appel.",
+        "summary": "Read an article or a division",
+        "description": "An article in its version in force, or as it stood at the date passed in `as_of`. The same slot names a division of the text by the path of its segments (`livre-i/titre-v`), the one the table of contents' `url` fields carry: it returns its articles attached, so reading a chapter costs one call.",
         "tags": [
-          "Normes"
+          "Legal texts"
         ],
         "operationId": "getLegalArticle",
         "parameters": [
@@ -1576,7 +1618,7 @@
           {
             "name": "as_of",
             "in": "query",
-            "description": "Version en vigueur à cette date. Absente, la version en vigueur aujourd'hui. Aucune version à cette date rend un 404.",
+            "description": "The version in force at that date. Absent, the version in force today. No version at that date returns a 404.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -1586,7 +1628,7 @@
         ],
         "responses": {
           "200": {
-            "description": "L'article, son état et ses versions.",
+            "description": "The article, its status and its versions.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1985,10 +2027,10 @@
     },
     "/api/article/{uid}": {
       "get": {
-        "summary": "Lire un article, un texte ou une section par son identifiant Légifrance",
-        "description": "Un article (`LEGIARTI`, `JORFARTI`, `KALIARTI`), un texte (`LEGITEXT`, `JORFTEXT`) ou une section (`LEGISCTA`). Toutes les versions d'un article partagent leur identifiant, qui en désigne donc presque toujours un seul ; ce qui en désigne plusieurs, ou aucun, rend un 404.",
+        "summary": "Read an article, a text or a section by its Légifrance identifier",
+        "description": "An article (`LEGIARTI`, `JORFARTI`, `KALIARTI`), a text (`LEGITEXT`, `JORFTEXT`) or a section (`LEGISCTA`). Every version of an article shares its identifier, which therefore almost always names a single one; an identifier naming several, or none, returns a 404.",
         "tags": [
-          "Normes"
+          "Legal texts"
         ],
         "operationId": "getLegalArticleById",
         "parameters": [
@@ -2005,7 +2047,7 @@
           {
             "name": "as_of",
             "in": "query",
-            "description": "Version en vigueur à cette date. Absente, la version en vigueur aujourd'hui. Aucune version à cette date rend un 404.",
+            "description": "The version in force at that date. Absent, the version in force today. No version at that date returns a 404.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -2015,7 +2057,7 @@
         ],
         "responses": {
           "200": {
-            "description": "L'article, son état et ses versions ; un texte ou une section, avec ses articles.",
+            "description": "The article, its status and its versions; a text or a section, with its articles.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2418,13 +2460,13 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "`Authorization: Bearer <clé>`. La clé se crée depuis https://librejustice.fr/profile."
+        "description": "`Authorization: Bearer <key>`. Create the key from https://librejustice.fr/profile."
       },
       "apiKeyHeader": {
         "type": "apiKey",
         "in": "header",
         "name": "x-lj-api-key",
-        "description": "Accepté à la place du Bearer."
+        "description": "Accepted instead of the Bearer."
       }
     },
     "parameters": {
@@ -2432,7 +2474,7 @@
         "name": "jurisdiction",
         "in": "path",
         "required": true,
-        "description": "La juridiction qui édicte le texte, par son code ISO 3166-1 alpha-2 en minuscules : `fr`, `be`, `ch`, `eu` pour l'Union, `intl` pour ce qu'aucun État n'édicte seul.",
+        "description": "The jurisdiction that enacts the text, by its lowercase ISO 3166-1 alpha-2 code: `fr`, `be`, `ch`, `eu` for the Union, `intl` for what no State enacts alone.",
         "schema": {
           "type": "string"
         },
@@ -2442,7 +2484,7 @@
         "name": "code",
         "in": "path",
         "required": true,
-        "description": "Le texte, par son slug d'URL (`code-civil`), son nom (`Code civil`) ou son sigle (`cgi`, `ceseda`). Le slug est celui que portent les `url` servies.",
+        "description": "The text, by its URL slug (`code-civil`), its name (`Code civil`) or its acronym (`cgi`, `ceseda`). The slug is the one the served `url` fields carry.",
         "schema": {
           "type": "string"
         },
@@ -2452,7 +2494,7 @@
         "name": "article",
         "in": "path",
         "required": true,
-        "description": "Le numéro d'article, dans n'importe quelle graphie : `1240`, `L. 761-1`, `Article L761-1`. Il est normalisé en clé, celle que portent les `url` servies.",
+        "description": "The article number, in any spelling: `1240`, `L. 761-1`, `Article L761-1`. It is normalised into a key, the one the served `url` fields carry.",
         "schema": {
           "type": "string"
         },
@@ -2461,7 +2503,7 @@
     },
     "responses": {
       "Unauthorized": {
-        "description": "Clé absente ou invalide. L'en-tête `Link` pointe le guide.",
+        "description": "Missing or invalid key. The `Link` header points to the guide.",
         "headers": {
           "Link": {
             "description": "`<https://librejustice.fr/api-guide>; rel=\"help\"`",
@@ -2491,7 +2533,7 @@
         }
       },
       "NotFound": {
-        "description": "Ressource inconnue.",
+        "description": "Unknown resource.",
         "content": {
           "application/json": {
             "schema": {
@@ -2507,7 +2549,7 @@
         }
       },
       "Unprocessable": {
-        "description": "Paramètre invalide. `detail` liste les erreurs ; sur un axe fermé, `ctx` porte les valeurs acceptées.",
+        "description": "Invalid parameter. `detail` lists the errors; on a closed axis, `ctx` carries the accepted values.",
         "content": {
           "application/json": {
             "schema": {
@@ -2556,10 +2598,10 @@
         }
       },
       "RateLimited": {
-        "description": "Budget dépassé. Une identité, un budget : les appels API, les appels MCP et les recherches sur le site s'imputent au même compteur.",
+        "description": "Budget exceeded. One identity, one budget: API calls, MCP calls and searches on the site count against the same counter.",
         "headers": {
           "Retry-After": {
-            "description": "Secondes à attendre.",
+            "description": "Seconds to wait.",
             "schema": {
               "type": "integer"
             }

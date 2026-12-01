@@ -20,6 +20,7 @@ futures = "0.3"
 bytes = "1"
 # S3 client of `lj-bucket`, on the workspace's reqwest 0.13 and aws-lc-rs.
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
+percent-encoding = "2"
 sevenz-rust2 = { version = "0.23", default-features = false }
 # Rows of a parquet file, without arrow: the OpenCaseLaw dataset, compressed with zstd.
 parquet = { version = "58", default-features = false, features = ["zstd", "snap"] }
@@ -176,6 +177,7 @@ zstd = "0.13"
 # non cryptographique et n'offre aucune résistance en clé.
 blake3 = "1"
 flate2 = "1"
+bzip2 = "0.6"
 csv = "1"
 # Lecteur d'archives `.tar`, combiné à flate2 pour les `.tar.gz` DILA.
 tar = "0.4"
@@ -224,6 +226,7 @@ lj-norm = { path = "packages/lj-norm" }
 lj-textsearch = { path = "packages/lj-textsearch" }
 lj-crawlers = { path = "packages/lj-crawlers" }
 lj-versions = { path = "packages/lj-versions" }
+lj-derive = { path = "packages/lj-derive" }
 lj-extract = { path = "packages/lj-extract" }
 lj-extract-rows = { path = "packages/lj-extract-rows" }
 lj-quantum = { path = "packages/lj-quantum" }

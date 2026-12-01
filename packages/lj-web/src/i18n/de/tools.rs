@@ -3,7 +3,7 @@ use crate::i18n::{ToolCopy, ToolsUi};
 
 pub const TOOLS: ToolsUi = ToolsUi {
     title: "Werkzeuge - LibreJustice",
-    description: "Die Werkzeuge von LibreJustice: MCP-Connector, REST-API, Anonymisierung von Dokumenten und Einreichung von Entscheiden.",
+    description: "Die Werkzeuge von LibreJustice: MCP-Connector, REST-API, Anonymisierung von Dokumenten, Einreichung von Entscheiden und Erhebung der Personenschäden in Frankreich.",
     eyebrow: "Werkzeuge",
     heading_lead: "Was LibreJustice ",
     heading_em: "neben der Suche bietet.",
@@ -20,6 +20,10 @@ pub const TOOLS: ToolsUi = ToolsUi {
     redact: ToolCopy {
         title: "Anonymisierung",
         body: "Das Werkzeug erkennt Namen und andere identifizierende Angaben in einem PDF, einem Word-Dokument oder einem Bild, und Sie wählen aus, welche entfernt werden. All das, ohne dass die Datei Ihren Browser verlässt.",
+    },
+    quantum: ToolCopy {
+        title: "Personenschaden in Frankreich",
+        body: "Die Beträge, die französische Gerichte für jeden Posten des Personenschadens zusprechen, aus dem Text der Entscheidungen erhoben, mit ihren Medianen und Quartilen nach Alter, Satz, Gericht oder Jahr.",
     },
     contribute: ToolCopy {
         title: "Entscheid einreichen",

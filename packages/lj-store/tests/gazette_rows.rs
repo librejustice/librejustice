@@ -92,6 +92,8 @@ async fn a_written_file_comes_back_whole() {
         query,
         classes: None,
         depts: None,
+        date_from: None,
+        date_to: None,
     };
     let siren = by(GazetteQuery::Siren(123_456_789));
     let notices = repo.bodacc_search(&siren, 10, 0).await.unwrap();

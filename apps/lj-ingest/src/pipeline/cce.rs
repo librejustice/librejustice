@@ -17,7 +17,7 @@ use lj_parse::{
     CCE_LABEL, CCE_LANGUAGES, CCE_PLACE, CCE_TYPE,
 };
 use lj_pg::db::Connection;
-use lj_sources::cce::{CceClient, Row};
+use lj_sources::cce::{CceClient, Row, PACE};
 use lj_store::repository::{DecisionRepository, ExtractedFields, JurisdictionRow};
 
 use crate::config::Settings;
@@ -89,6 +89,13 @@ fn read_refused(dir: &Path) -> Result<HashSet<u32>> {
     }
 }
 
+/// Whether `month`, `YYYY-MM`, falls to shard `k` of `n`: neighbouring months to neighbouring shards.
+fn in_shard(month: &str, (k, n): (i64, i64)) -> bool {
+    let year: i64 = month[..4].parse().expect("a month's year");
+    let number: i64 = month[5..7].parse().expect("a month's number");
+    (year * 12 + number - 1) % n == k
+}
+
 fn arret(row: &Row, language: CceLanguage) -> CceArret<'_> {
     CceArret {
         number: row.number,
@@ -158,6 +165,7 @@ struct Run<'a> {
     bucket: Bucket,
     dir: PathBuf,
     refused: HashSet<u32>,
+    shard: (i64, i64),
     budget: Option<Duration>,
     limit: Option<usize>,
     started: Instant,
@@ -228,6 +236,7 @@ impl Run<'_> {
                 }
                 self.client.months(language, &year).await?
             };
+            months.retain(|(m, _)| in_shard(m, self.shard));
             months.sort_unstable_by(|a, b| b.0.cmp(&a.0));
             for (month, count) in months {
                 let rows = match kept.remove(&month) {
@@ -347,6 +356,7 @@ impl Run<'_> {
                 fetched = self.fetched,
                 from_bucket = self.from_bucket,
                 created = self.counts.created,
+                answer_ms = self.client.answer_time().map(|t| t.as_millis() as u64),
                 "cce sync"
             );
         }
@@ -354,19 +364,38 @@ impl Run<'_> {
     }
 }
 
-/// Reads the months whose count moved, then every arrêt the base lacks, newest first, no request
+/// Reads the months whose count moved, then every arrêt the base lacks, newest first, in `shard`'s
+/// months alone when given, `pace` seconds apart rather than [`PACE`]'s when given, no request
 /// past [`BUDGET`] unless `full`. `dry_run` reads each language's newest `limit` arrêts alone.
-/// `only` writes these arrêts over from the bucket, and asks the site nothing.
-pub async fn sync_cce(full: bool, limit: Option<usize>, dry_run: bool, only: &[u32]) -> Result<()> {
+/// `only` writes these arrêts over from the bucket.
+pub async fn sync_cce(
+    full: bool,
+    shard: Option<(i64, i64)>,
+    pace: Option<u64>,
+    limit: Option<usize>,
+    dry_run: bool,
+    only: &[u32],
+) -> Result<()> {
     let settings = Settings::from_env()?;
     if !only.is_empty() {
         return reread(&settings, only).await;
     }
-    let client = CceClient::new(&settings.egress_proxy)?;
+    let client = CceClient::new(
+        &settings.egress_proxy,
+        pace.map_or(PACE, Duration::from_secs),
+    )?;
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
-    if !DecisionRepository::new(&conn).cce_lock().await? {
-        tracing::info!("cce sync: another run holds the lock, which keeps one client on the site");
+    let locked = match shard {
+        Some((k, n)) if n > 1 => {
+            DecisionRepository::new(&conn)
+                .shard_lock("cce_sync", k, n)
+                .await?
+        }
+        _ => DecisionRepository::new(&conn).cce_lock().await?,
+    };
+    if !locked {
+        tracing::info!("cce sync: another run holds the lock, nothing is sent");
         return Ok(());
     }
     if dry_run {
@@ -384,6 +413,7 @@ pub async fn sync_cce(full: bool, limit: Option<usize>, dry_run: bool, only: &[u
         bucket: settings.bucket()?,
         refused: read_refused(&dir)?,
         dir,
+        shard: shard.unwrap_or((0, 1)),
         budget: (!full).then_some(BUDGET),
         limit,
         started: Instant::now(),
@@ -410,6 +440,7 @@ pub async fn sync_cce(full: bool, limit: Option<usize>, dry_run: bool, only: &[u
         skipped = run.counts.skipped,
         errors = run.counts.errors,
         stop = ?run.stop,
+        shard = ?run.shard,
         "cce sync done"
     );
     walked.map_err(|e| anyhow!("cce sync stopped, the next run resumes: {e}"))
@@ -500,4 +531,27 @@ async fn dry(client: &CceClient, limit: usize) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_shard;
+
+    #[test]
+    fn two_shards_split_the_months_between_them_alternately() {
+        let months: Vec<String> = (2007..=2026)
+            .flat_map(|y| (1..=12).map(move |m| format!("{y}-{m:02}")))
+            .collect();
+        for month in &months {
+            assert!(in_shard(month, (0, 1)));
+            assert_ne!(in_shard(month, (0, 2)), in_shard(month, (1, 2)), "{month}");
+        }
+        for pair in months.windows(2) {
+            assert_ne!(
+                in_shard(&pair[0], (0, 2)),
+                in_shard(&pair[1], (0, 2)),
+                "{pair:?}"
+            );
+        }
+    }
 }

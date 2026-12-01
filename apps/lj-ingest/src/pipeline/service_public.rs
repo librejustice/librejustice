@@ -208,6 +208,7 @@ fn reference_edges(
             None,
         ),
         IdKind::Text => cite(reference, "texte", id, Some(id.to_string()), None),
+        IdKind::Piece => return Vec::new(),
     };
     vec![edge]
 }

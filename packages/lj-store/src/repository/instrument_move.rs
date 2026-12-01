@@ -26,9 +26,9 @@ pub struct TextRenameCounts {
 }
 
 /// What merging a text into another as one of its versions would write, read before
-/// anything is. `close` is the first date the target writes; a row whose window would
-/// close on or before it opens counts in `empty_windows`, one the target already holds
-/// under the same key in `collisions`.
+/// anything is. `close` is the first date the target writes, a row closing the day before;
+/// a row whose window would close before it opens counts in `empty_windows`, one the target
+/// already holds under the same key in `collisions`.
 #[derive(Debug)]
 pub struct TextVersionMerge {
     pub from_title: String,
@@ -430,7 +430,7 @@ impl DecisionRepository<'_> {
                       i AS (SELECT num_key, min(date_debut) AS first FROM legal_article \
                              WHERE text_uid = $2 GROUP BY num_key), \
                       c AS (SELECT f.date_debut, \
-                                   least(f.date_fin, coalesce(i.first, (SELECT min(first) FROM i))) AS fin \
+                                   least(f.date_fin, coalesce(i.first, (SELECT min(first) FROM i)) - 1) AS fin \
                               FROM f LEFT JOIN i USING (num_key)) \
                  SELECT (SELECT count(*) FROM f), \
                         (SELECT count(*) FROM legal_article WHERE text_uid = $2), \
@@ -438,7 +438,7 @@ impl DecisionRepository<'_> {
                         (SELECT count(DISTINCT f.num_key) FROM f LEFT JOIN i USING (num_key) \
                           WHERE i.num_key IS NULL), \
                         (SELECT min(first) FROM i), \
-                        (SELECT count(*) FROM c WHERE fin IS NULL OR fin <= date_debut), \
+                        (SELECT count(*) FROM c WHERE fin IS NULL OR fin < date_debut), \
                         (SELECT count(*) FROM f JOIN legal_article a ON a.text_uid = $2 \
                             AND a.num_key = f.num_key AND a.date_debut = f.date_debut), \
                         (SELECT count(*) FROM legal_link WHERE owner_text_uid = $1)",
@@ -462,7 +462,7 @@ impl DecisionRepository<'_> {
 
     /// Merges `from_uid`, another reading of the act `into_uid` carries, into it as one of
     /// its versions: each of its articles moves under `into_uid` with what it owns, closed
-    /// on the first date `into_uid` writes that article, else the text, then the text
+    /// the day before the first date `into_uid` writes that article, else the text, then the text
     /// collapses as [`Self::collapse_legal_text`] does, and `aliases` become the names the
     /// target is cited by. Refuses a row whose window would be empty or whose key the target
     /// holds. Idempotent: `from_uid` absent → `None`.
@@ -499,7 +499,7 @@ impl DecisionRepository<'_> {
                             date_fin = least(a.date_fin, coalesce( \
                                 (SELECT min(o.date_debut) FROM legal_article o \
                                   WHERE o.text_uid = $2 AND o.num_key = a.num_key), \
-                                (SELECT min(o.date_debut) FROM legal_article o WHERE o.text_uid = $2))), \
+                                (SELECT min(o.date_debut) FROM legal_article o WHERE o.text_uid = $2)) - 1), \
                             status = CASE a.status WHEN 'VIGUEUR' THEN 'MODIFIE' ELSE a.status END \
                       WHERE a.text_uid = $1",
                     &[&from_uid, &into_uid],

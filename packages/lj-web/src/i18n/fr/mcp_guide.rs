@@ -6,7 +6,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     eyebrow: "Connecteur MCP",
     heading: "Votre IA, ",
     heading_em: "connectée au droit.",
-    intro: "Connectez Claude, ChatGPT ou votre propre agent au droit français (jurisprudence et textes) via le protocole MCP. La recherche par mots-clés et par reformulation, directement dans le contexte de votre IA.",
+    intro: "Connectez Claude, ChatGPT ou votre propre agent à la jurisprudence et aux textes via le protocole MCP. La recherche par mots-clés et par reformulation, directement dans le contexte de votre IA.",
     add_to_claude: "Ajouter à Claude",
     add_to_chatgpt: "Ajouter à ChatGPT",
     demo: "Démo",
@@ -81,19 +81,15 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     ],
     skills_heading: "Compétences",
     skills_intro: &[
-        Text("Deux compétences accompagnent le connecteur : "),
-        Strong("recherche-jurisprudence"),
-        Text(" et "),
-        Strong("recherche-normes"),
+        Text("Une compétence accompagne le connecteur : "),
+        Strong("legal-research"),
         Text(". Une compétence est un mode d'emploi que votre agent lit avant de chercher : lire une décision en intégralité avant de la citer, viser la version d'un texte à la date du litige, éviter les pièges du corpus. Le connecteur fonctionne sans, mais les réponses sont nettement plus fiables avec."),
     ],
     claude_web: "Claude Web",
     claude_web_steps: &[
         &[
             Text("Téléchargez la compétence : "),
-            Download("/skills/recherche-jurisprudence.zip", "recherche-jurisprudence.zip"),
-            Text(" ou "),
-            Download("/skills/recherche-normes.zip", "recherche-normes.zip"),
+            Download("/skills/legal-research.zip", "legal-research.zip"),
             Text("."),
         ],
         &[
@@ -107,7 +103,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
         ],
     ],
     chatgpt: "ChatGPT",
-    chatgpt_skills: "L'application du répertoire installe les deux compétences avec le connecteur.",
+    chatgpt_skills: "L'application du répertoire installe ses compétences avec le connecteur.",
     prompts_heading: "Exemples de requêtes",
     prompts_intro: "Copiez ces requêtes dans votre client IA pour tester l'intégration.",
     prompts: &[

@@ -36,12 +36,13 @@ pub struct JustelPage {
 /// Why a page shows no article.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JustelNoText {
-    /// `(NOTE : pas de texte disponible)`, `(Texte non repris pour des raisons techniques ...)`.
+    /// `(NOTE : pas de texte disponible)`, `(Texte non repris pour des raisons techniques ...)`, a
+    /// second publication or a text whose update stopped, which point to another.
     Unavailable,
     /// `(NOTE : texte indisponible en format texte, voir image)`.
     Image,
-    /// `[Abrogé]`, `(abrogée) <...>`, `(remplacé) <...>`: the text was repealed whole, and is no
-    /// longer shown.
+    /// `[Abrogé]`, `(abrogée) <...>`, `(remplacé) <...>`, `[repris dans] <...>`, `(coordonné) <...>`:
+    /// the text was repealed whole or taken into a code or a coordination, and is no longer shown.
     Repealed,
     /// `[Retiré]`, `(Rapporté) <...>`: the act was withdrawn.
     Withdrawn,
@@ -98,7 +99,7 @@ static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</?a\b[^>]*>").
 static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
 static HEAD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:Article|Artikel|Art\.)\s*").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)^\s*(?:Article|Artikel|Art\.)\s*").unwrap());
 static HEAD_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:er|ère)?\s*\.?").unwrap());
 /// An amendment note whose opening sign the source lost: `L 2001-04-29/39, art. 20, 013; ...>`.
 static OPEN_NOTE: LazyLock<Regex> =
@@ -339,10 +340,13 @@ pub fn justel_page(html: &str) -> Result<JustelPage, String> {
         };
         let num = match label.as_str() {
             "premier" => "1er",
+            "Ier" => "I",
             _ if label.eq_ignore_ascii_case("unique") => "unique",
             _ => &label,
         };
-        if !(bare || num.contains(|c: char| c.is_ascii_digit()) || num == "unique")
+        // A treaty's or a Benelux decision's articles run `I`, `II`; `Art.M` heads a mention.
+        let roman = !num.is_empty() && num.chars().all(|c| matches!(c, 'I' | 'V' | 'X'));
+        if !(bare || roman || num.contains(|c: char| c.is_ascii_digit()) || num == "unique")
             || num.contains("DROIT FUTUR")
             || articles.iter().any(|a| a.num == num)
         {
@@ -376,6 +380,23 @@ pub fn justel_page(html: &str) -> Result<JustelPage, String> {
             amended: amended(text),
         });
     }
+    let why = match articles.is_empty() {
+        true => no_text(text, title),
+        false => None,
+    };
+    let elsewhere = ELSEWHERE.captures(text).map(|c| c[1].to_string());
+    // A protocol, a decision or an agreement no anchor cuts into articles is read whole.
+    if articles.is_empty() && why.is_none() && elsewhere.is_none() {
+        let texte = body(text, "unique");
+        if !texte.is_empty() {
+            articles.push(JustelArticle {
+                num: "unique".to_string(),
+                title_path: None,
+                texte,
+                amended: amended(text),
+            });
+        }
+    }
     if let Some(last) = articles.last_mut() {
         let mut kept: Vec<&str> = last
             .texte
@@ -406,12 +427,8 @@ pub fn justel_page(html: &str) -> Result<JustelPage, String> {
         }),
         repealed_on: title.and_then(|t| date(&REPEALED, t)),
         whole: html.contains("id=\"list-title-sw_t\""),
-        elsewhere: ELSEWHERE.captures(text).map(|c| c[1].to_string()),
-        no_text: if articles.is_empty() {
-            no_text(text, title)
-        } else {
-            None
-        },
+        elsewhere,
+        no_text: why,
         articles,
     })
 }
@@ -422,18 +439,59 @@ fn no_text(text: &str, title: Option<&str>) -> Option<JustelNoText> {
     let opening: String = shown.chars().take(60).collect();
     if shown.is_empty() {
         Some(JustelNoText::Empty)
-    } else if shown.contains("pas de texte disponible") || shown.contains("texte non repris") {
+    } else if shown.contains("pas de texte disponible")
+        || shown.contains("texte non repris")
+        || [
+            "(nota : geen tekst beschikbaar",
+            "(note : 2ème publication",
+            "(note : la mise a jour de ce texte est suspendue",
+        ]
+        .iter()
+        .any(|head| opening.starts_with(head))
+    {
         Some(JustelNoText::Unavailable)
-    } else if shown.contains("texte indisponible en format texte") {
+    } else if [
+        "texte indisponible en format texte",
+        "format image",
+        "image non reprise",
+    ]
+    .iter()
+    .any(|mention| shown.contains(mention))
+    {
         Some(JustelNoText::Image)
-    } else if shown.contains("comme nulle") || opening.starts_with("(annulé") {
+    } else if shown.contains("comme nul")
+        || opening.starts_with("(annulé")
+        || opening.starts_with("[annul")
+    {
         Some(JustelNoText::Void)
     } else if opening.contains("abrog")
-        || opening.starts_with("(abogé")
-        || opening.starts_with("(remplacé")
+        || [
+            "(abogé",
+            "(aborgé",
+            "(remplacé",
+            "[rempacé",
+            "(opgeheven",
+            "[supprimé",
+            "(résiliée",
+            "[repris dans",
+            "(coordonné",
+            "(cette loi a été coordonnée",
+        ]
+        .iter()
+        .any(|head| opening.starts_with(head))
+        || (opening.starts_with('(') && opening.contains("remplace cet"))
     {
         Some(JustelNoText::Repealed)
-    } else if opening.starts_with("[retiré") || opening.starts_with("(rapporté") {
+    } else if [
+        "[retiré",
+        "(retiré",
+        "(rapporté",
+        "[rapporté",
+        "(ce texte a été rapporté",
+    ]
+    .iter()
+    .any(|head| opening.starts_with(head))
+    {
         Some(JustelNoText::Withdrawn)
     } else if title.is_some_and(|t| plain(t).to_lowercase().contains("- circulaire")) {
         Some(JustelNoText::Circular)
@@ -615,6 +673,35 @@ mod tests {
     }
 
     #[test]
+    fn a_treaty_s_roman_numbered_articles_are_read_under_their_numbers() {
+        let p = justel_page(&page(
+            "<A NAME='Art.Ier'>ARTICLE </A> <A HREF='#Art.II'>Ier</A>.<BR>&nbsp;&nbsp;Le texte de l'article 27 de la Convention est remplacé.<BR>\
+             <A NAME='Art.II' HREF='#Art.Ier'>Art.</A> <A HREF='#Art.N'> II</A>.  La présente décision entre en vigueur le 1er janvier 2012.<BR>\
+             <A NAME='Art.N' HREF='#Art.II'>Art.</A> N. Annexe.<BR>",
+            "",
+        ))
+        .unwrap();
+        let read: Vec<_> = p
+            .articles
+            .iter()
+            .map(|a| (a.num.as_str(), a.texte.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    "I",
+                    "Le texte de l'article 27 de la Convention est remplacé."
+                ),
+                (
+                    "II",
+                    "La présente décision entre en vigueur le 1er janvier 2012."
+                )
+            ]
+        );
+    }
+
+    #[test]
     fn a_page_names_the_document_holding_its_text_and_an_undetermined_end() {
         let html = page(
             "\n (NOTE : pour le texte voir <A HREF=/cgi_loi/article.pl?language=fr&amp;lg_txt=f&amp;cn_search=2013050209 target=_blank>2013-05-02/09</A> )",
@@ -685,6 +772,44 @@ mod tests {
             why("\n (annulé et remplacé par ARR 1998-12-10/38)<BR>"),
             Some(JustelNoText::Void)
         );
+        assert_eq!(
+            why("\n (retiré) &lt;AM 2001-01-17/32, art. 2, 002; En vigueur : 02-02-2001&gt;"),
+            Some(JustelNoText::Withdrawn)
+        );
+        assert_eq!(
+            why("\n [repris dans] &lt;DIVERS 2014-06-25/05 , art. XI.I.2, 002; En vigueur : 01-01-2015&gt;"),
+            Some(JustelNoText::Repealed)
+        );
+        assert_eq!(
+            why("\n (opgeheven) &lt;AR 2001-05-02/39, art. 33, 003; En vigueur : 19-09-2001&gt;"),
+            Some(JustelNoText::Repealed)
+        );
+        assert_eq!(
+            why(
+                "\n L'AR doit être considéré comme nul et non avenu, ERRATUM, voir M.B. 2009-04-03"
+            ),
+            Some(JustelNoText::Void)
+        );
+        assert_eq!(
+            why("\n (NOTE : texte exclusivement disponible au format image)<BR>"),
+            Some(JustelNoText::Image)
+        );
+        assert_eq!(
+            why("\n (NOTA : geen tekst beschikbaar)<BR>"),
+            Some(JustelNoText::Unavailable)
+        );
+        assert_eq!(
+            why("\n (NOTE : 2ème publication du texte 2009-11-13/01 )<BR>"),
+            Some(JustelNoText::Unavailable)
+        );
+        assert_eq!(
+            why("\n (coordonné) &lt;DIVERS 2002-07-19/89 , art. M, 004; En vigueur : 12-05-2003&gt;"),
+            Some(JustelNoText::Repealed)
+        );
+        assert_eq!(
+            why("\n ( L'AR 2002-06-19/36, art. 1, remplace cet arrêté par l'AR 2002-06-19/38) &lt;AR 2002-06-19/36, art. 1, 002&gt;"),
+            Some(JustelNoText::Repealed)
+        );
         assert_eq!(why("\n Ceci est un texte.<BR>"), None);
         let circular = page("\n Chers collègues,<BR>", "").replace(
             "8 JUIN 1867. - CODE PENAL.",
@@ -713,6 +838,29 @@ mod tests {
                 ("1er", "Le présent décret règle une matière communautaire."),
                 ("2", "Le Protocole sortira son plein et entier effet.")
             ]
+        );
+        assert_eq!(p.no_text, None);
+    }
+
+    #[test]
+    fn a_text_no_anchor_cuts_into_articles_reads_whole() {
+        let p = justel_page(&page(
+            "\n                   Article  1. La redevance est payée sur le compte 679-2006010-50 du Service public fédéral Mobilité et Transports.<BR><BR>\
+             &nbsp;&nbsp;Art. 2. Le présent arrêté entre en vigueur le jour de sa publication.<BR>",
+            "",
+        ))
+        .unwrap();
+        let read: Vec<_> = p
+            .articles
+            .iter()
+            .map(|a| (a.num.as_str(), a.texte.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [(
+                "unique",
+                "Article 1. La redevance est payée sur le compte 679-2006010-50 du Service public fédéral Mobilité et Transports.\nArt. 2. Le présent arrêté entre en vigueur le jour de sa publication."
+            )]
         );
         assert_eq!(p.no_text, None);
     }

@@ -10,24 +10,29 @@ use reqwest_tracing::TracingMiddleware;
 use serde::Serialize;
 
 pub const INDEXNOW_ENDPOINT: &str = "https://api.indexnow.org/indexnow";
-pub const INDEXNOW_HOST: &str = "librejustice.fr";
 /// IndexNow protocol cap on the URLs of a request.
 pub const MAX_URLS_PER_REQUEST: usize = 10_000;
 
-/// URL publique où la clé doit être servie (fichier `<key>.txt`).
-pub fn key_location(key: &str) -> String {
-    format!("https://{INDEXNOW_HOST}/{key}.txt")
+/// Where the key is served, `<key>.txt` at the root of the `origin` the submitted
+/// URLs name.
+pub fn key_location(origin: &str, key: &str) -> String {
+    format!("{origin}/{key}.txt")
 }
 
-pub fn decision_url(path: &str) -> String {
-    format!("https://{INDEXNOW_HOST}{path}")
+pub fn decision_url(origin: &str, path: &str) -> String {
+    format!("{origin}{path}")
 }
 
-pub fn notice_url(uid: &str) -> String {
-    format!(
-        "https://{INDEXNOW_HOST}{}",
-        lj_vocab::notice_path("FR", uid)
-    )
+pub fn notice_url(origin: &str, uid: &str) -> String {
+    format!("{origin}{}", lj_vocab::notice_path("FR", uid))
+}
+
+/// The host an origin names, which a submission declares.
+fn host(origin: &str) -> &str {
+    origin
+        .split_once("://")
+        .map_or(origin, |(_, rest)| rest)
+        .trim_end_matches('/')
 }
 
 /// JSON body of an IndexNow submission, at most [`MAX_URLS_PER_REQUEST`] URLs.
@@ -43,7 +48,7 @@ pub struct IndexNowPayload {
 /// Construit le corps JSON d'une soumission.
 ///
 /// Lève une erreur si `urls` dépasse la limite protocole.
-pub fn build_payload(key: &str, urls: Vec<String>) -> Result<IndexNowPayload> {
+pub fn build_payload(origin: &str, key: &str, urls: Vec<String>) -> Result<IndexNowPayload> {
     if urls.len() > MAX_URLS_PER_REQUEST {
         anyhow::bail!(
             "IndexNow: {} URLs > limite protocole {MAX_URLS_PER_REQUEST}",
@@ -51,9 +56,9 @@ pub fn build_payload(key: &str, urls: Vec<String>) -> Result<IndexNowPayload> {
         );
     }
     Ok(IndexNowPayload {
-        host: INDEXNOW_HOST.to_string(),
+        host: host(origin).to_string(),
         key: key.to_string(),
-        key_location: key_location(key),
+        key_location: key_location(origin, key),
         url_list: urls,
     })
 }
@@ -62,7 +67,7 @@ pub fn build_payload(key: &str, urls: Vec<String>) -> Result<IndexNowPayload> {
 /// count submitted.
 ///
 /// Lève une erreur si un lot échoue (4xx clé invalide, 5xx…).
-pub async fn submit(urls: &[String], key: &str) -> Result<usize> {
+pub async fn submit(origin: &str, urls: &[String], key: &str) -> Result<usize> {
     if urls.is_empty() {
         tracing::info!("indexnow_noop aucune_url");
         return Ok(0);
@@ -77,7 +82,7 @@ pub async fn submit(urls: &[String], key: &str) -> Result<usize> {
     .build();
     let total = urls.len();
     for batch in urls.chunks(MAX_URLS_PER_REQUEST) {
-        let payload = build_payload(key, batch.to_vec())?;
+        let payload = build_payload(origin, key, batch.to_vec())?;
         let response = client
             .post(INDEXNOW_ENDPOINT)
             .header("Content-Type", "application/json; charset=utf-8")
@@ -102,20 +107,27 @@ mod tests {
     #[test]
     fn url_helpers() {
         assert_eq!(
-            decision_url("/decision/fr/ce_12345"),
+            decision_url("https://librejustice.fr", "/decision/fr/ce_12345"),
             "https://librejustice.fr/decision/fr/ce_12345"
         );
         assert_eq!(
-            notice_url("marche:1a2b3c"),
+            notice_url("https://librejustice.fr", "marche:1a2b3c"),
             "https://librejustice.fr/notice/fr/marche:1a2b3c"
         );
-        assert_eq!(key_location("abcdef"), "https://librejustice.fr/abcdef.txt");
+        assert_eq!(
+            key_location("https://librejustice.fr", "abcdef"),
+            "https://librejustice.fr/abcdef.txt"
+        );
     }
 
     #[test]
     fn payload_camel_case() {
-        let payload =
-            build_payload("k", vec!["https://librejustice.fr/decision/a".into()]).unwrap();
+        let payload = build_payload(
+            "https://librejustice.fr",
+            "k",
+            vec!["https://librejustice.fr/decision/a".into()],
+        )
+        .unwrap();
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["host"], "librejustice.fr");
         assert_eq!(json["key"], "k");
@@ -126,12 +138,12 @@ mod tests {
     #[test]
     fn payload_rejects_overflow() {
         let urls = vec!["x".to_string(); MAX_URLS_PER_REQUEST + 1];
-        assert!(build_payload("k", urls).is_err());
+        assert!(build_payload("https://librejustice.fr", "k", urls).is_err());
     }
 
     #[test]
     fn payload_accepts_limit_exactly() {
         let urls = vec!["x".to_string(); MAX_URLS_PER_REQUEST];
-        assert!(build_payload("k", urls).is_ok());
+        assert!(build_payload("https://librejustice.fr", "k", urls).is_ok());
     }
 }

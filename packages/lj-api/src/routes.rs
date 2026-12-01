@@ -6,7 +6,7 @@
 //! `Cache-Control`).
 
 use crate::auth::{OptionalUser, RequiredUser};
-use crate::cache::{CachePolicy, CACHE_DECISION, CACHE_SEARCH};
+use crate::cache::{CachePolicy, CACHE_DECISION, CACHE_SEARCH, CACHE_SURVEY};
 use crate::error::{validation, ApiError, Result};
 use crate::state::AppState;
 use crate::{
@@ -68,6 +68,7 @@ fn assemble_routes(state: AppState, enable_mcp: bool) -> Router {
         .route("/places", get(places))
         .route("/corpus", get(place_corpus))
         .route("/corpus/{date}", get(place_corpus_at_date))
+        .route("/quantum/{poste}", get(quantum_head))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::admission::admit_read,
@@ -97,6 +98,7 @@ fn assemble_routes(state: AppState, enable_mcp: bool) -> Router {
         .merge(
             Router::new()
                 .nest("/auth", crate::accounts::router())
+                .route("/auth/handoff", get(crate::hosts::arrive))
                 .nest(
                     "/auth/google",
                     crate::oidc_auth::router(crate::oidc_auth::Fournisseur::Google),
@@ -755,6 +757,7 @@ async fn search_served(
     validate_referential_filters(&state, &mut req)
         .await
         .map_err(journaliser_refus)?;
+    search::arabic_scope(&state, &mut req).await?;
     let retired: Vec<String> = parse_qs(raw)
         .into_iter()
         .map(|(key, _)| key)
@@ -822,6 +825,7 @@ async fn search_decompte_endpoint(
     validate_referential_filters(&state, &mut req)
         .await
         .map_err(journaliser_refus)?;
+    search::arabic_scope(&state, &mut req).await?;
     let identity = lj_identity::Identity::resolve(user_id.as_deref(), &headers);
     let budget_key = crate::ratelimit::key_of(&identity);
     let result = search::count(&state, &req, budget_key.as_ref()).await?;
@@ -847,6 +851,7 @@ async fn search_instruments_endpoint(
     validate_referential_filters(&state, &mut req)
         .await
         .map_err(journaliser_refus)?;
+    search::arabic_scope(&state, &mut req).await?;
     let identity = lj_identity::Identity::resolve(user_id.as_deref(), &headers);
     let budget_key = crate::ratelimit::key_of(&identity);
     let result = search::suggest_instruments(&state, &req, &needle, budget_key.as_ref()).await?;
@@ -1066,10 +1071,10 @@ fn validate_date_param(field: &str, raw: &Option<String>) -> Result<()> {
             validation::date_parsing(&["query", field], s, msg),
         )),
         Err(search::DateError::TooEarly) => Err(ApiError::Unprocessable(
-            validation::date_greater_than_equal(&["query", field], s, search::DATE_GE),
+            validation::date_greater_than_equal(&["query", field], s, lj_dtos::SEARCH_DATE_MIN),
         )),
         Err(search::DateError::TooLate) => Err(ApiError::Unprocessable(
-            validation::date_less_than_equal(&["query", field], s, search::DATE_LE),
+            validation::date_less_than_equal(&["query", field], s, lj_dtos::SEARCH_DATE_MAX),
         )),
     }
 }
@@ -1254,8 +1259,9 @@ async fn entity_page(
 async fn entity_registre(
     State(state): State<AppState>,
     Path((ns, id)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Result<Response> {
-    let body = registre::entity_registre(&state, &ns, &id).await?;
+    let body = registre::entity_registre(&state, &ns, &id, registre::crawled(&headers)).await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -1585,7 +1591,7 @@ fn decision_filename(detail: &lj_dtos::DecisionDetail) -> String {
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_default()
     });
-    let jur = lj_dtos::abbreviate_jurisdiction_name(&raw);
+    let jur = lj_core::cite::abbreviate_jurisdiction_name(&raw);
 
     let date_str = detail
         .date_lecture
@@ -1631,9 +1637,15 @@ async fn decision_download_pdf(
     }
     let result = decisions::get_decision(&state, &decision_id, q.lang()?).await?;
     let filename = decision_filename(&result);
-    let content = tokio::task::spawn_blocking(move || pdf_export::build_decision_pdf(&result))
-        .await
-        .map_err(|e| ApiError::Internal(format!("pdf render task: {e}")))?;
+    let web = state
+        .settings
+        .web_base_url
+        .trim_end_matches('/')
+        .to_string();
+    let content =
+        tokio::task::spawn_blocking(move || pdf_export::build_decision_pdf(&result, &web))
+            .await
+            .map_err(|e| ApiError::Internal(format!("pdf render task: {e}")))?;
     Ok(attachment_response(
         content,
         "application/pdf",
@@ -2527,6 +2539,8 @@ fn parse_journals_query(raw: &str) -> Result<lj_dtos::JournalSearchRequest> {
                 })?)
             }
             "closes" => req.closes = matches!(value.as_str(), "1" | "true" | "yes" | "on"),
+            "dateFrom" => req.date_from = Some(value),
+            "dateTo" => req.date_to = Some(value),
             "jurisdiction" => req.jurisdiction = Some(value),
             "home" => req.home = Some(crate::jurisdictions::parse_home(&value)?),
             "sort" => {
@@ -2562,6 +2576,8 @@ fn parse_journals_query(raw: &str) -> Result<lj_dtos::JournalSearchRequest> {
             &journals::FONDS,
         )));
     }
+    validate_date_param("dateFrom", &req.date_from)?;
+    validate_date_param("dateTo", &req.date_to)?;
     if req.limit < 1 {
         return Err(ApiError::Unprocessable(validation::greater_than_equal(
             &["query", "limit"],
@@ -2762,6 +2778,14 @@ async fn open_source_list() -> Response {
     with_cache(CACHE_DECISION, crate::open_source::response())
 }
 
+async fn quantum_head(
+    State(state): State<AppState>,
+    Path(poste): Path<String>,
+) -> Result<Response> {
+    let body = crate::quantum::head(&state, &poste).await?;
+    Ok(with_cache(CACHE_SURVEY, body))
+}
+
 async fn jurisdictions_catalogue(State(state): State<AppState>) -> Result<Response> {
     let body = jurisdiction_hubs::catalogue(&state).await?;
     Ok(with_cache(CACHE_DECISION, body))
@@ -2780,6 +2804,9 @@ async fn jurisdiction_hub(
 struct JurisdictionYearQuery {
     #[serde(default)]
     page: Option<u32>,
+    /// The reader's language the decisions' summaries are served in, French when none is named.
+    #[serde(default)]
+    lang: Option<String>,
 }
 
 async fn jurisdiction_year(
@@ -2787,7 +2814,14 @@ async fn jurisdiction_year(
     Path((code, annee)): Path<(String, i32)>,
     Query(p): Query<JurisdictionYearQuery>,
 ) -> Result<Response> {
-    let body = jurisdiction_hubs::year_page(&state, &code, annee, p.page.unwrap_or(1)).await?;
+    let lang = p
+        .lang
+        .as_deref()
+        .map(checked_lang)
+        .transpose()?
+        .unwrap_or("fr");
+    let body =
+        jurisdiction_hubs::year_page(&state, &code, annee, p.page.unwrap_or(1), lang).await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 

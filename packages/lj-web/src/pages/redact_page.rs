@@ -6,6 +6,7 @@ use leptos_meta::{Meta, Title};
 #[component]
 pub fn RedactPage() -> impl IntoView {
     crate::pages::cache_public_5_min();
+    crate::components::own_page_description();
     let ui = &crate::i18n::use_ui().redact;
 
     let fill = expect_context::<crate::components::FillViewport>();

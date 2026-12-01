@@ -2,9 +2,7 @@
 
 use lj_dtos::DecisionDetail;
 
-use crate::helpers::{
-    format_decision_jurisdiction, format_iso_date, format_short_decision_jurisdiction,
-};
+use crate::helpers::{format_decision_jurisdiction, format_iso_date};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionReferenceParts {
@@ -13,10 +11,7 @@ pub struct DecisionReferenceParts {
     pub short: String,
 }
 
-/// Construit les références :
-/// - `full` = `detail.title` (titre canonique servi par l'API, avec siège) ;
-/// - `heading` = `[juridiction complète, date FR, n°]` sans siège ;
-/// - `short` = `[juridiction abrégée, date FR, n° dossier]`.
+/// The served title, the heading `<court>, <date>, <number>` without the seat, the served citation.
 pub fn build_decision_references(detail: &DecisionDetail) -> DecisionReferenceParts {
     let dates = &crate::i18n::use_ui().dates;
     let date = detail
@@ -41,14 +36,10 @@ pub fn build_decision_references(detail: &DecisionDetail) -> DecisionReferencePa
         detail.jurisdiction_type,
         detail.jurisdiction_name.as_deref(),
     ));
-    let short = join(format_short_decision_jurisdiction(
-        detail.jurisdiction_type,
-        detail.jurisdiction_name.as_deref(),
-    ));
     DecisionReferenceParts {
         full: detail.title.clone(),
         heading,
-        short,
+        short: detail.citation.clone(),
     }
 }
 

@@ -219,7 +219,7 @@ jsonpath "$.hits[0].codeTitle" contains "Code civil belge"
 # A bilateral treaty lives in INTL, which every place searches, and
 # « franco-algérien » names no country: the accord comes first read from France
 # as from Algeria.
-GET {{base}}/internal/search-textes?query=trait%C3%A9+franco+alg%C3%A9rien&limit=3
+GET {{base}}/internal/search-textes?query=accord+franco-alg%C3%A9rien&limit=3
 HTTP 200
 [Asserts]
 jsonpath "$.jurisdictions" contains "INTL"

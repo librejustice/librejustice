@@ -118,8 +118,9 @@ impl AmfClient {
 
     /// The file at `path`, `None` when the site answers 404.
     pub async fn file(&self, path: &str) -> Result<Option<Vec<u8>>> {
-        match self.get(&format!("{BASE_URL}{path}")).await {
-            Ok(response) => Ok(Some(response.bytes().await?.to_vec())),
+        let url = format!("{BASE_URL}{path}");
+        match self.get(&url).await {
+            Ok(response) => Ok(crate::pdf::served(&url, response.bytes().await?.to_vec())),
             Err(SourceError::Http(e)) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
                 Ok(None)
             }

@@ -9,7 +9,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnbeninLaw {
     pub item: u64,
-    /// `LOI`, `LOI_ORGANIQUE` or `LOI_CONSTITUTIONNELLE`.
+    /// `LOI`, `LOI_ORGANIQUE`, `LOI_CONSTITUTIONNELLE`, or `CONSTITUTION` for the law making it.
     pub nature: &'static str,
     /// As the title writes it, `99-001`, `91-010 bis`.
     pub number: String,
@@ -25,6 +25,20 @@ static HEAD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(loi(?:\s+organique|\s+constitutionnelle)?\s*)?n\s*[°º]\s*(.+?)(?:\s+du\s+(.+?))?\s*$")
         .unwrap()
 });
+
+/// `Loi n° 90-032 du 11 décembre 1990 portant Constitution de la République du Bénin`, the day
+/// being the law's own and not that of a law it revises.
+static CONSTITUTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^loi\s+n\s*[°º]\s*\S+\s+du\s+(\d{1,2}(?:er)?\s+\p{L}+\s+\d{4})\s+portant\s+constitution\b")
+        .unwrap()
+});
+
+/// The name the law making the Constitution is cited by, `Constitution du 11 décembre 1990`.
+pub fn anbenin_constitution(title: &str) -> Option<String> {
+    CONSTITUTION
+        .captures(title)
+        .map(|c| format!("Constitution du {}", &c[1]))
+}
 
 fn value<'a>(item: &'a Value, term: &str) -> Option<&'a str> {
     item.get(term)?
@@ -56,15 +70,16 @@ pub fn anbenin_laws(json: &str) -> Result<Vec<AnbeninLaw>, String> {
         let Some(head) = HEAD.captures(&short) else {
             continue;
         };
-        let nature = match head.get(1).map(|k| lj_fold::fold(k.as_str().trim())) {
-            Some(k) if k.ends_with("organique") => "LOI_ORGANIQUE",
-            Some(k) if k.ends_with("constitutionnelle") => "LOI_CONSTITUTIONNELLE",
-            _ => "LOI",
-        };
         let title = value(item, "dcterms:alternative")
             .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
             .filter(|t| t.len() > short.len())
             .unwrap_or_else(|| short.clone());
+        let nature = match head.get(1).map(|k| lj_fold::fold(k.as_str().trim())) {
+            _ if CONSTITUTION.is_match(&title) => "CONSTITUTION",
+            Some(k) if k.ends_with("organique") => "LOI_ORGANIQUE",
+            Some(k) if k.ends_with("constitutionnelle") => "LOI_CONSTITUTIONNELLE",
+            _ => "LOI",
+        };
         laws.push(AnbeninLaw {
             item: id,
             nature,
@@ -116,6 +131,10 @@ mod tests {
             {"o:id":430,"o:title":"Loi n° 2016-06","dcterms:date":[{"@value":"26 mai 2016"}]},
             {"o:id":2529,"o:title":"Loi N°84-001 Bis\tdu 13 août 1984"},
             {"o:id":9,"o:title":"Loi organique n° 2018-02 du 4 janvier 2019"},
+            {"o:id":612,"o:title":"Loi n° 90-032 du 11 décembre 1990",
+             "dcterms:alternative":[{"@value":"Loi n° 90-032 du 11 décembre 1990 portant Constitution de la République du Bénin"}]},
+            {"o:id":2590,"o:title":"Loi N° 2019-40 du 07 novembre 2019",
+             "dcterms:alternative":[{"@value":"Loi N° 2019-40 du 07 novembre 2019 portant révision de la loi n° 90-32 du 11 décembre 1990 portant Constitution de la République du Bénin"}]},
             {"o:id":2192,"o:title":"Aperçu de l'Assemblée nationale du Bénin"}
         ]"#;
         let laws = anbenin_laws(json).unwrap();
@@ -131,8 +150,15 @@ mod tests {
                 (430, "LOI", "2016-06", Some("2016-05-26")),
                 (2529, "LOI", "84-001 Bis", Some("1984-08-13")),
                 (9, "LOI_ORGANIQUE", "2018-02", Some("2019-01-04")),
+                (612, "CONSTITUTION", "90-032", Some("1990-12-11")),
+                (2590, "LOI", "2019-40", Some("2019-11-07")),
             ]
         );
+        assert_eq!(
+            anbenin_constitution(&laws[5].title).as_deref(),
+            Some("Constitution du 11 décembre 1990")
+        );
+        assert_eq!(anbenin_constitution(&laws[6].title), None);
         assert_eq!(
             laws[0].title,
             "Loi n° 99-001 du 13 janvier 1999 portant loi de Finances pour la gestion 1999"

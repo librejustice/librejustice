@@ -125,7 +125,37 @@ impl EntscheidsucheClient {
         }
         let mut body = json!({
             "size": PAGE,
-            "query": {"bool": {"filter": filter}},
+            "query": {"bool": {"filter": filter, "must_not": lj_parse::entscheidsuche_kept_out()}},
+            "sort": [{"id": "asc"}],
+        });
+        if let Some(after) = after {
+            body["search_after"] = json!([after]);
+        }
+        Ok(self
+            .search::<RawHit>(&body)
+            .await?
+            .into_iter()
+            .map(|h| Hit {
+                id: h.id,
+                source: h.source,
+            })
+            .collect())
+    }
+
+    /// The reports of volume 126 on after `after` by id, scraped on `since` or later: each read
+    /// for the decision of the court's own feed it publishes.
+    pub async fn later_reports(
+        &self,
+        after: Option<&str>,
+        since: Option<&str>,
+    ) -> Result<Vec<Hit>> {
+        let mut filter = vec![lj_parse::entscheidsuche_later_reports()];
+        if let Some(since) = since {
+            filter.push(json!({"range": {"scrapedate": {"gte": since}}}));
+        }
+        let mut body = json!({
+            "size": PAGE,
+            "query": {"bool": {"filter": filter, "must_not": [{"term": {"hierarchy": "CH_BGE_012"}}]}},
             "sort": [{"id": "asc"}],
         });
         if let Some(after) = after {
@@ -147,7 +177,10 @@ impl EntscheidsucheClient {
         let mut body = json!({
             "size": LISTING_PAGE,
             "_source": ["scrapedate", "attachment.content_length"],
-            "query": {"bool": {"filter": [{"terms": {"hierarchy": courts}}]}},
+            "query": {"bool": {
+                "filter": [{"terms": {"hierarchy": courts}}],
+                "must_not": lj_parse::entscheidsuche_kept_out(),
+            }},
             "sort": [{"id": "asc"}],
         });
         if let Some(after) = after {

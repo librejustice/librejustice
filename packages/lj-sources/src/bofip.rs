@@ -9,24 +9,29 @@
 //! Le corps HTML porte les **paragraphes numérotés**, l'unité que citent les
 //! décisions (« paragraphe n° 130 du BOI-… »), et des intertitres `<h1>`–`<h6>`
 //! qui portent le plan. Le parse rend donc un préambule puis la liste des §,
-//! chacun avec son `section_path` ; les intertitres sont retirés des textes. Les
-//! records `type=Actualité` ne sont pas citables et sont ignorés.
+//! chacun avec son `section_path` ; les intertitres sont retirés des textes.
+//! Every record is a publication of the bulletin, its news items (`type=Actualité`)
+//! included; the `Contenu` records are also its doctrine.
 //!
 //! Chausse-trappe source : les attributs HTML arrivent avec des guillemets
 //! doublés (`class=""paragraphe-western""`, artefact d'échappement CSV côté
 //! Opendatasoft) — normalisés avant découpe.
 
+use std::collections::HashMap;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use chrono::NaiveDate;
 use regex::Regex;
 use serde::Deserialize;
 
 use crate::downloader::http::get_to_file_retrying;
 use crate::error::{Result, SourceError};
 use crate::html_strip::strip_html;
+use crate::publisher::PacedClient;
 
 /// Export JSONL intégral du dataset (un record par ligne).
 const BOFIP_EXPORT_URL: &str =
@@ -40,7 +45,7 @@ const BOFIP_USER_AGENT: &str = "librejustice-ingest/1.0 (+https://librejustice.f
 /// l'upsert par `content_checksum`.
 pub fn fetch_bofip_vigueur(dir: &Path) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let dst = dir.join("bofip-vigueur.jsonl");
+    let dst = vigueur_export(dir);
     let tmp = dst.with_extension("jsonl.part");
     let client = reqwest::blocking::Client::builder()
         .user_agent(BOFIP_USER_AGENT)
@@ -63,6 +68,11 @@ pub fn fetch_bofip_vigueur(dir: &Path) -> Result<PathBuf> {
     Ok(dst)
 }
 
+/// Where [`fetch_bofip_vigueur`] writes the export under `dir`.
+pub fn vigueur_export(dir: &Path) -> PathBuf {
+    dir.join("bofip-vigueur.jsonl")
+}
+
 /// Record brut du dataset (frontière serde).
 #[derive(Debug, Deserialize)]
 pub struct BofipRecord {
@@ -70,8 +80,6 @@ pub struct BofipRecord {
     pub kind: String,
     pub titre: Option<String>,
     pub debut_de_validite: Option<String>,
-    pub serie: Option<String>,
-    pub division: Option<String>,
     pub identifiant_juridique: Option<String>,
     pub permalien: Option<String>,
     pub contenu_html: Option<String>,
@@ -95,8 +103,6 @@ pub struct BofipDoc {
     pub identifiant: String,
     /// Fil d'Ariane complet (« TVA - Régimes d'imposition - … »).
     pub titre: String,
-    pub serie: String,
-    pub division: Option<String>,
     /// Date ISO de début de validité de la version en vigueur.
     pub debut_de_validite: String,
     /// URL officielle versionnée (`bofip.impots.gouv.fr/bofip/…-PGP.html/…`) —
@@ -105,39 +111,106 @@ pub struct BofipDoc {
     /// Texte avant le premier § numéroté (introduction non citable).
     pub preambule: Option<String>,
     pub paragraphs: Vec<Paragraph>,
+    /// The whole page as text, for its publication.
+    pub body: String,
 }
 
-/// Parse une ligne JSONL de l'export. `Ok(None)` = record hors périmètre
-/// (`type=Actualité`). Champ d'identité manquant = erreur franche.
-pub fn parse_bofip_record(line: &str) -> Result<Option<BofipDoc>> {
+/// A record of the export: a doctrinal document, or a news item announcing a
+/// change of doctrine (`ACTU-2026-00169`), which is a publication alone.
+#[derive(Debug)]
+pub enum BofipItem {
+    Doc(BofipDoc),
+    News(BofipNews),
+}
+
+#[derive(Debug)]
+pub struct BofipNews {
+    pub identifiant: String,
+    pub titre: String,
+    pub date: String,
+    pub permalien: Option<String>,
+    pub body: String,
+}
+
+/// The lines of the export to read: one per identifier. The export repeats 23
+/// identifiers on 30/11/2026, sometimes over two different documents; the record valid
+/// from the latest date is the one in force, the longer page breaking a tie. A line
+/// without an identifier is kept, for its parse to fail.
+pub fn current_lines(path: &Path) -> Result<Vec<bool>> {
+    let mut keys: Vec<Option<(String, String, usize)>> = Vec::new();
+    for line in BufReader::new(fs::File::open(path)?).lines() {
+        let line = line?;
+        let rec: Option<BofipRecord> = serde_json::from_str(&line).ok();
+        keys.push(rec.and_then(|r| {
+            Some((
+                r.identifiant_juridique?,
+                r.debut_de_validite.unwrap_or_default(),
+                r.contenu_html.map_or(0, |h| h.len()),
+            ))
+        }));
+    }
+    Ok(latest_per_identifier(&keys))
+}
+
+fn latest_per_identifier(keys: &[Option<(String, String, usize)>]) -> Vec<bool> {
+    let mut best: HashMap<&str, usize> = HashMap::new();
+    for (i, key) in keys.iter().enumerate() {
+        let Some((id, date, len)) = key else { continue };
+        best.entry(id)
+            .and_modify(|b| {
+                let (_, bdate, blen) = keys[*b].as_ref().expect("a kept line has its key");
+                if (date, len) > (bdate, blen) {
+                    *b = i;
+                }
+            })
+            .or_insert(i);
+    }
+    keys.iter()
+        .enumerate()
+        .map(|(i, key)| key.as_ref().is_none_or(|(id, _, _)| best[id.as_str()] == i))
+        .collect()
+}
+
+/// Parse une ligne JSONL de l'export. Champ d'identité manquant ou type inconnu =
+/// erreur franche.
+pub fn parse_bofip_record(line: &str) -> Result<BofipItem> {
     let rec: BofipRecord = serde_json::from_str(line)
         .map_err(|e| SourceError::Invalid(format!("record bofip illisible: {e}")))?;
-    if rec.kind != "Contenu" {
-        return Ok(None);
-    }
-    let identifiant = rec
-        .identifiant_juridique
-        .ok_or_else(|| SourceError::Invalid("record bofip Contenu sans identifiant".into()))?;
+    let identifiant = rec.identifiant_juridique.ok_or_else(|| {
+        SourceError::Invalid(format!("record bofip {} sans identifiant", rec.kind))
+    })?;
     let titre = rec
         .titre
         .ok_or_else(|| SourceError::Invalid(format!("bofip {identifiant}: titre absent")))?;
     let debut = rec.debut_de_validite.ok_or_else(|| {
         SourceError::Invalid(format!("bofip {identifiant}: debut_de_validite absent"))
     })?;
-    let serie = rec
-        .serie
-        .ok_or_else(|| SourceError::Invalid(format!("bofip {identifiant}: serie absente")))?;
-    let (preambule, paragraphs) = split_paragraphs(rec.contenu_html.as_deref().unwrap_or(""));
-    Ok(Some(BofipDoc {
-        identifiant,
-        titre,
-        serie,
-        division: rec.division,
-        debut_de_validite: debut,
-        permalien: rec.permalien,
-        preambule,
-        paragraphs,
-    }))
+    let html = rec.contenu_html.as_deref().unwrap_or("");
+    let body = strip_html(html).trim().to_string();
+    match rec.kind.as_str() {
+        "Contenu" => {
+            let (preambule, paragraphs) = split_paragraphs(html);
+            Ok(BofipItem::Doc(BofipDoc {
+                identifiant,
+                titre,
+                debut_de_validite: debut,
+                permalien: rec.permalien,
+                preambule,
+                paragraphs,
+                body,
+            }))
+        }
+        "Actualité" => Ok(BofipItem::News(BofipNews {
+            identifiant,
+            titre,
+            date: debut,
+            permalien: rec.permalien,
+            body,
+        })),
+        other => Err(SourceError::Invalid(format!(
+            "bofip {identifiant}: type {other:?} inconnu"
+        ))),
+    }
 }
 
 /// Découpe le corps HTML en (préambule, §). Deux types de coupes : marqueur de
@@ -147,13 +220,93 @@ pub fn parse_bofip_record(line: &str) -> Result<Option<BofipDoc>> {
 /// et sortent des textes. Sans aucun marqueur de §, tout le corps devient le
 /// préambule (documents-plans, corps courts).
 fn split_paragraphs(html: &str) -> (Option<String>, Vec<Paragraph>) {
+    // Guillemets doublés (artefact CSV Opendatasoft) → HTML propre.
+    split_numbered(&html.replace("\"\"", "\""), paragraph_marker())
+}
+
+fn paragraph_marker() -> &'static Regex {
     static MARKER_RE: OnceLock<Regex> = OnceLock::new();
-    let re = MARKER_RE.get_or_init(|| {
+    MARKER_RE.get_or_init(|| {
         Regex::new(r#"(?is)<p\b[^>]*numero-de-paragraphe-western[^>]*>(.*?)</p>"#)
             .expect("regex marqueur § valide")
+    })
+}
+
+/// Whether a document's text withdraws all of its comments.
+pub fn withdrawn(text: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:commentaires|dispositions)\s+(?:(?:contenus|exprimés|figurant)\s+)?(?:dans|au)\s+(?:le\s+)?(?:présent|ce)\s+(?:BOI|document)[^.]{0,120}?\s(?:sont|ont\s+été)\s+(?:(?:en\s+conséquence|donc|désormais)\s+)?(?:retirés|rapportés|supprimés)|Ils\s+sont\s+(?:(?:donc|en\s+conséquence)\s+)?retirés\s+à\s+compter",
+        )
+        .expect("withdrawal regex")
+    })
+    .is_match(text)
+}
+
+/// One version of a document on bofip.impots.gouv.fr: the day it applies from, and its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteVersion {
+    pub from: NaiveDate,
+    pub url: String,
+}
+
+/// The versions a document's page lists under « Versions publiées », oldest first.
+pub fn site_versions(page: &str) -> Result<Vec<SiteVersion>> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"<a href="([^"]+)"[^>]*>\s*Version en vigueur du (\d{2}/\d{2}/\d{4})"#)
+            .expect("version regex")
     });
-    // Guillemets doublés (artefact CSV Opendatasoft) → HTML propre.
-    split_numbered(&html.replace("\"\"", "\""), re)
+    let mut versions = re
+        .captures_iter(page)
+        .map(|c| {
+            let from = NaiveDate::parse_from_str(&c[2], "%d/%m/%Y")
+                .map_err(|e| SourceError::Invalid(format!("bofip version {:?}: {e}", &c[2])))?;
+            Ok(SiteVersion {
+                from,
+                url: c[1].replace("%3D", "="),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    versions.sort_by_key(|v| v.from);
+    Ok(versions)
+}
+
+/// The text and the numbered paragraphs of a document's page on the site, `None` when the page
+/// holds no document.
+pub fn site_document(page: &str) -> Option<(String, Vec<Paragraph>)> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"(?s)<div class="field-{2}name-body">(.*?)<div class="content-permalien""#)
+            .expect("document body regex")
+    });
+    let body = re.captures(page)?.get(1)?.as_str();
+    let (_, paragraphs) = split_numbered(body, paragraph_marker());
+    Some((strip_html(body).trim().to_string(), paragraphs))
+}
+
+/// bofip.impots.gouv.fr through the egress proxy.
+pub struct BofipSiteClient {
+    paced: PacedClient,
+}
+
+impl BofipSiteClient {
+    pub fn new(proxy: &str) -> Result<Self> {
+        Ok(Self {
+            paced: PacedClient::new(proxy, "bofip.impots.gouv.fr")?,
+        })
+    }
+
+    /// The page, `None` when the site answers 404.
+    pub async fn page(&self, url: &str) -> Result<Option<String>> {
+        let Some(body) = self.paced.send_found(|| self.paced.http.get(url)).await? else {
+            return Ok(None);
+        };
+        String::from_utf8(body)
+            .map(Some)
+            .map_err(|e| SourceError::Invalid(format!("{url} is not UTF-8: {e}")))
+    }
 }
 
 /// The preamble and the numbered paragraphs of a page whose `marker` captures
@@ -318,8 +471,95 @@ mod tests {
     }
 
     #[test]
-    fn record_actualite_ignore() {
-        let line = r#"{"type":"Actualité","titre":"Mise à jour","debut_de_validite":"2026-01-01","serie":null,"division":null,"identifiant_juridique":null,"permalien":null,"contenu":null,"contenu_html":null}"#;
-        assert!(parse_bofip_record(line).unwrap().is_none());
+    fn an_actualite_is_a_news_item() {
+        let line = r#"{"type":"Actualité","titre":"IF - Actualisation des plafonds","debut_de_validite":"2026-11-04","serie":"IF","division":null,"identifiant_juridique":"ACTU-2026-00169","permalien":"https://bofip.impots.gouv.fr/bofip/15227-PGP.html/ACTU-2026-00169","contenu":null,"contenu_html":"<p class=\"\"paragraphe-western\"\">Les exonérations temporaires.</p>"}"#;
+        let BofipItem::News(news) = parse_bofip_record(line).unwrap() else {
+            panic!("an Actualité parses as a news item");
+        };
+        assert_eq!(news.identifiant, "ACTU-2026-00169");
+        assert_eq!(news.date, "2026-11-04");
+        assert_eq!(news.body, "Les exonérations temporaires.");
+    }
+
+    #[test]
+    fn the_latest_record_of_an_identifier_wins_the_longer_on_a_tie() {
+        let key = |id: &str, date: &str, len| Some((id.to_string(), date.to_string(), len));
+        let keys = [
+            key("BOI-BA-BASE-30-30-20", "2019-06-19", 1428),
+            key("BOI-IF-TH-10-50-40", "2020-12-22", 6339),
+            None,
+            key("BOI-IF-TH-10-50-40", "2020-12-22", 355),
+            key("BOI-BA-BASE-30-30-20", "2014-04-17", 719),
+            key("ACTU-2026-00169", "2026-11-04", 80),
+        ];
+        assert_eq!(
+            latest_per_identifier(&keys),
+            [true, true, true, false, false, true]
+        );
+    }
+
+    #[test]
+    fn a_whole_document_withdrawal_is_told_from_a_paragraph_withdrawn() {
+        for whole in [
+            "Les commentaires contenus dans le présent BOI sont retirés à compter de la publication du 06/05/2026.",
+            "Les commentaires exprimés dans ce document sont en conséquence retirés.",
+            "Les dispositions figurant au présent\u{a0}BOI ont été rapportés.",
+            "Ils sont donc retirés à compter du 12/03/2025.",
+        ] {
+            assert!(withdrawn(whole), "{whole}");
+        }
+        assert!(!withdrawn(
+            "Les commentaires figurant au § 130 sont retirés."
+        ));
+    }
+
+    #[test]
+    fn the_site_lists_its_versions_newest_first_read_oldest_first() {
+        let page = r#"<label for="doc-1"><a href="https://bofip.impots.gouv.fr/bofip/2035-PGP.html/identifiant%3DBOI-BIC-RICI-10-50-20260506" tabindex="0">Version en vigueur du 06/05/2026 à aujourd&#039;hui</a></label>
+            <label for="doc-2"><a href="https://bofip.impots.gouv.fr/bofip/2035-PGP.html/identifiant%3DBOI-BIC-RICI-10-50-20230208" tabindex="0">Version en vigueur du 08/02/2023 au 06/05/2026</a></label>"#;
+        let versions = site_versions(page).unwrap();
+        assert_eq!(
+            versions,
+            [
+                SiteVersion {
+                    from: NaiveDate::from_ymd_opt(2023, 2, 8).unwrap(),
+                    url: "https://bofip.impots.gouv.fr/bofip/2035-PGP.html/identifiant=BOI-BIC-RICI-10-50-20230208".to_string(),
+                },
+                SiteVersion {
+                    from: NaiveDate::from_ymd_opt(2026, 5, 6).unwrap(),
+                    url: "https://bofip.impots.gouv.fr/bofip/2035-PGP.html/identifiant=BOI-BIC-RICI-10-50-20260506".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_site_page_gives_its_paragraphs_without_the_permalink() {
+        let page = concat!(
+            r#"<h1>BIC</h1><div class="field-"#,
+            r#"-name-body"><p class="commentaire-de-tableau-western">Actualité liée : 08/02/2023</p>
+            <p class="numero-de-paragraphe-western" id="1_1667" name="1_1667">1</p>
+            <p class="paragraphe-western">Le crédit d'impôt.</p>
+            <h1 id="c">I. Champ d'application</h1>
+            <p class="numero-de-paragraphe-western" id="1_00" name="1_00">5</p>
+            <p class="paragraphe-western">Les entreprises.</p>
+            </div><div class="content-permalien"><label>Permalien du document :</label></div>"#
+        );
+        let (text, paragraphs) = site_document(page).unwrap();
+        assert!(!text.contains("Permalien"));
+        assert_eq!(paragraphs.len(), 2);
+        assert_eq!(paragraphs[0].texte, "Le crédit d'impôt.");
+        assert_eq!(paragraphs[1].num, "5");
+        assert_eq!(paragraphs[1].section_path, ["I. Champ d'application"]);
+        assert_eq!(site_document("<p>Document non trouvé</p>"), None);
+    }
+
+    #[test]
+    fn a_page_without_a_serie_is_a_doc() {
+        let line = r#"{"type":"Contenu","titre":"Annexes \"Barèmes\"","debut_de_validite":"2012-09-12","serie":null,"division":null,"identifiant_juridique":"BOI-BAREME-000000","permalien":null,"contenu":null,"contenu_html":"<p>Liste des barèmes.</p>"}"#;
+        assert!(matches!(
+            parse_bofip_record(line).unwrap(),
+            BofipItem::Doc(doc) if doc.identifiant == "BOI-BAREME-000000"
+        ));
     }
 }

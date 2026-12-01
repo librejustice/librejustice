@@ -66,9 +66,10 @@ impl SearchKey {
     }
 }
 
-fn is_iso_date(v: &str) -> bool {
+/// An ISO date within the span the API takes.
+fn is_search_date(v: &str) -> bool {
     let b = v.as_bytes();
-    v.len() == 10
+    let iso = v.len() == 10
         && b[4] == b'-'
         && b[7] == b'-'
         && b.iter().enumerate().all(|(i, c)| {
@@ -77,7 +78,8 @@ fn is_iso_date(v: &str) -> bool {
             } else {
                 c.is_ascii_digit()
             }
-        })
+        });
+    iso && (lj_dtos::SEARCH_DATE_MIN..=lj_dtos::SEARCH_DATE_MAX).contains(&v)
 }
 
 fn get_all(map: &ParamsMap, key: &str) -> Vec<String> {
@@ -94,7 +96,7 @@ pub fn parse_page(map: &ParamsMap) -> u32 {
 }
 
 pub fn key_from_map(map: &ParamsMap, home: String, lang: &str) -> SearchKey {
-    let date = |k: &str| map.get(k).filter(|v| is_iso_date(v));
+    let date = |k: &str| map.get(k).filter(|v| is_search_date(v));
     SearchKey {
         query: map
             .get("q")

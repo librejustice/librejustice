@@ -12,6 +12,10 @@ const SITE: &str = "https://adala.justice.gov.ma";
 const FRENCH_ROOTS: [u64; 5] = [752, 411, 754, 422, 426];
 /// Constitutions, national laws, organic laws, constitutional bodies, the justice system.
 const ARABIC_ROOTS: [u64; 5] = [568, 12, 896, 569, 2];
+/// Bilateral, multilateral, regional and ILO conventions.
+const FRENCH_CONVENTION_ROOTS: [u64; 4] = [386, 1083, 388, 389];
+/// Bilateral and multilateral conventions.
+const ARABIC_CONVENTION_ROOTS: [u64; 2] = [497, 496];
 
 pub struct AdalaClient {
     paced: PacedClient,
@@ -24,17 +28,19 @@ impl AdalaClient {
         })
     }
 
-    /// Every file in `language`, `FR` or `AR`, under the national texts' folders, each once.
+    /// Every file in `language`, `FR` or `AR`, under the national texts' and the conventions'
+    /// folders, each once.
     pub async fn files(&self, language: &str) -> Result<Vec<AdalaFile>> {
-        let (roots, segment) = match language {
-            "AR" => (ARABIC_ROOTS, "ar"),
-            _ => (FRENCH_ROOTS, "fr"),
+        let (acts, conventions, segment) = match language {
+            "AR" => (&ARABIC_ROOTS[..], &ARABIC_CONVENTION_ROOTS[..], "ar"),
+            _ => (&FRENCH_ROOTS[..], &FRENCH_CONVENTION_ROOTS[..], "fr"),
         };
-        let mut queue: Vec<u64> = roots.to_vec();
+        let mut queue: Vec<(u64, bool)> = acts.iter().map(|id| (*id, false)).collect();
+        queue.extend(conventions.iter().map(|id| (*id, true)));
         let mut walked: HashSet<u64> = HashSet::new();
         let mut seen: HashSet<u64> = HashSet::new();
         let mut files = Vec::new();
-        while let Some(id) = queue.pop() {
+        while let Some((id, convention)) = queue.pop() {
             if !walked.insert(id) {
                 continue;
             }
@@ -42,8 +48,14 @@ impl AdalaClient {
             let html = self.paced.text(&url).await?;
             let folder = lj_parse::adala_folder(&html, language)
                 .map_err(|e| SourceError::Invalid(format!("{url}: {e}")))?;
-            queue.extend(folder.folders);
-            files.extend(folder.files.into_iter().filter(|f| seen.insert(f.id)));
+            queue.extend(folder.folders.into_iter().map(|id| (id, convention)));
+            files.extend(
+                folder
+                    .files
+                    .into_iter()
+                    .filter(|f| seen.insert(f.id))
+                    .map(|f| AdalaFile { convention, ..f }),
+            );
         }
         Ok(files)
     }

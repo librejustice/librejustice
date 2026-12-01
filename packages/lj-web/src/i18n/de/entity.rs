@@ -31,6 +31,10 @@ pub const ENTITY: EntityUi = EntityUi {
     activity: "Tätigkeit (NAF)",
     created: "Gründung",
     workforce: "Mitarbeitende",
+    head_office_siret: "SIRET des Sitzes",
+    vat: "USt-IdNr.",
+    establishments: "Niederlassungen",
+    establishments_count,
     officers: "Geschäftsleitung",
     accounts: "Publizierte Jahresrechnungen",
     turnover,
@@ -106,4 +110,12 @@ fn notices_total(n: i64) -> String {
 
 fn decisions_unavailable(error: &str) -> String {
     format!("Entscheide nicht verfügbar ({error}).")
+}
+
+fn establishments_count(total: i64, open: Option<i64>) -> String {
+    let total = group_thousands(&NUMBERS, total);
+    match open {
+        None => total,
+        Some(n) => format!("{total}, davon {} aktiv", group_thousands(&NUMBERS, n)),
+    }
 }

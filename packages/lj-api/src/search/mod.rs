@@ -26,14 +26,14 @@ pub use browse::keep_homes_warm;
 use std::collections::{HashMap, HashSet};
 
 use deadpool_postgres::Client;
-use lj_llm::backend::Embedder;
+use lj_llm::backend::{format_query, Embedder, LEGAL_QUERY_INSTRUCTION};
 use lj_store::repository::DecisionRepository;
 
 use crate::error::{ApiError, Result};
 use crate::referential::referential;
 use crate::rerank::{
-    cached_order, rerank_shortlist, DocScores, RerankItem, RERANK_BUDGET, RERANK_BUDGET_MCP,
-    RERANK_K,
+    cached_order, rerank_shortlist, DocScores, RerankDoc, Shortlist, INPUT, RERANK_BUDGET,
+    RERANK_BUDGET_MCP, RERANK_K,
 };
 use crate::signals;
 use crate::snippets;
@@ -48,7 +48,7 @@ use adaptive::compute_adaptive_weights;
 use aggregate::{aggregate_facets, Aggs, Scope};
 use hydrate::{
     assemble_page, display_seat, display_title, facets_from_counters, fetch_decision_paths,
-    hydrate_decisions, opt_tag, DecisionMeta,
+    header_title, hydrate_decisions, opt_tag, DecisionMeta,
 };
 use legs::{
     ann_leg, ann_within, bm25_leg, bm25_parse_leg, fuse_ranks, pool_max_per_decision,
@@ -59,7 +59,7 @@ use query::{
     quoted_constraint, without_quotes,
 };
 
-pub(crate) use dates::{parse_search_date, DateError, DATE_GE, DATE_LE};
+pub(crate) use dates::{parse_search_date, DateError};
 pub use query::{body_query_for_arm, BodyArm};
 
 // ── API des bancs offline ────────────────────────────────────────────────────
@@ -71,18 +71,131 @@ pub enum TitleLeg {
     Off,
 }
 
+/// A bench search, held to a reader's jurisdiction (`fr`, `ch`, `sn`) as the site holds it, or to none.
+fn bench_request(query: &str, home: Option<&str>) -> anyhow::Result<SearchRequest> {
+    Ok(serde_json::from_value(
+        serde_json::json!({ "query": query, "home": home }),
+    )?)
+}
+
+/// The decisions the search serves for `query` in `mode`, in order: its own
+/// resolution and retrieval, the page left out.
+pub async fn served_rank(
+    state: &AppState,
+    query: &str,
+    home: Option<&str>,
+    mode: lj_dtos::SearchMode,
+) -> anyhow::Result<Vec<i64>> {
+    let req: SearchRequest =
+        serde_json::from_value(serde_json::json!({ "query": query, "home": home, "mode": mode }))?;
+    let resolution = resolve(state, &req)
+        .await
+        .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
+    let (retrieval, _) = retrieve(
+        state,
+        &req,
+        resolution,
+        state.settings.leg_limit as i64,
+        state.settings.vchord_probes,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    Ok(retrieval.fused.into_iter().map(|(d, _, _)| d).collect())
+}
+
+/// What the search serves for `query` in `mode`, the rerank and the page left out.
+pub struct ServedPage {
+    pub mode: QueryMode,
+    pub card: Vec<i64>,
+    pub list: Vec<i64>,
+}
+
+pub async fn served_page(
+    state: &AppState,
+    query: &str,
+    home: Option<&str>,
+    mode: lj_dtos::SearchMode,
+) -> anyhow::Result<ServedPage> {
+    let req: SearchRequest =
+        serde_json::from_value(serde_json::json!({ "query": query, "home": home, "mode": mode }))?;
+    let resolution = resolve(state, &req)
+        .await
+        .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
+    let (retrieval, mode) = retrieve(
+        state,
+        &req,
+        resolution,
+        state.settings.leg_limit as i64,
+        state.settings.vchord_probes,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    Ok(ServedPage {
+        mode,
+        card: retrieval.pinned,
+        list: retrieval.fused.into_iter().map(|(d, _, _)| d).collect(),
+    })
+}
+
+/// What the live rerank would read for `query`: the served order, the resolved mode,
+/// and the documents of its head, with the title each carries in the list.
+pub struct RerankFixture {
+    pub mode: QueryMode,
+    pub served: Vec<i64>,
+    pub docs: Vec<RerankDoc>,
+    pub titles: HashMap<i64, String>,
+}
+
+pub async fn rerank_fixture(
+    state: &AppState,
+    query: &str,
+    home: Option<&str>,
+) -> anyhow::Result<RerankFixture> {
+    let req: SearchRequest =
+        serde_json::from_value(serde_json::json!({ "query": query, "home": home }))?;
+    let resolution = resolve(state, &req)
+        .await
+        .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
+    let (retrieval, mode) = retrieve(
+        state,
+        &req,
+        resolution,
+        state.settings.leg_limit as i64,
+        state.settings.vchord_probes,
+    )
+    .await
+    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    let served: Vec<i64> = retrieval.fused.iter().map(|(d, _, _)| *d).collect();
+    let head: Vec<i64> = served.iter().take(RERANK_K).copied().collect();
+    let conn = client(state).await?;
+    let meta = hydrate_decisions(&conn, &head, reader(&req)).await?;
+    let refs = referential(state).await?;
+    let docs = rerank_docs(&DecisionRepository::new(&conn), &meta, &head, &refs).await?;
+    let titles = docs
+        .iter()
+        .map(|d| (d.decision_id, display_title(&meta[&d.decision_id], &refs)))
+        .collect();
+    Ok(RerankFixture {
+        mode,
+        served,
+        docs,
+        titles,
+    })
+}
+
 /// Pure lexical retrieval for the offline ranking A/B: BM25 body leg (body built
 /// per `arm`), title leg, RRF at base weights, relative truncation.
 pub async fn lexical_rank_for_arm(
     conn: &Client,
     query: &str,
+    home: Option<&str>,
     arm: BodyArm,
     leg_limit: i64,
     title: TitleLeg,
 ) -> anyhow::Result<Vec<i64>> {
-    let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
+    let req = bench_request(query, home)?;
     let body_query = body_query_for_arm(query, arm);
-    let bm25_scores = bm25_parse_leg(conn, &req, &body_query, leg_limit).await?;
+    let bm25_scores = bm25_parse_leg(conn, &req, &body_query, None, leg_limit).await?;
     let title_scores = match title {
         TitleLeg::On => title_leg(conn, &req, leg_limit).await?,
         TitleLeg::Off => HashMap::new(),
@@ -104,22 +217,31 @@ pub async fn lexical_rank_for_arm(
 pub async fn hybrid_rank_for_arm(
     state: &AppState,
     query: &str,
+    home: Option<&str>,
     arm: BodyArm,
     title: TitleLeg,
 ) -> anyhow::Result<Vec<i64>> {
-    let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
+    let req = bench_request(query, home)?;
     let leg_limit = state.settings.leg_limit as i64;
     let vchord_probes = state.settings.vchord_probes;
 
     let query_vec = embed_query_cached(state, &req.query).await?;
+    let refs = crate::referential::referential(state).await?;
 
     let body_query = body_query_for_arm(query, arm);
     let bm25_conn = client(state).await?;
     let mut ann_conn = client(state).await?;
     let title_conn = client(state).await?;
     let (bm25_scores, ann_hits, title_scores) = tokio::try_join!(
-        bm25_parse_leg(&bm25_conn, &req, &body_query, leg_limit),
-        ann_leg(&mut ann_conn, &req, &query_vec, leg_limit, vchord_probes),
+        bm25_parse_leg(&bm25_conn, &req, &body_query, None, leg_limit),
+        ann_leg(
+            &mut ann_conn,
+            &refs,
+            &req,
+            &query_vec,
+            leg_limit,
+            vchord_probes
+        ),
         async {
             match title {
                 TitleLeg::On => title_leg(&title_conn, &req, leg_limit).await,
@@ -157,27 +279,29 @@ pub struct AnnFloorSweep {
 pub async fn hybrid_rank_ann_floor_sweep(
     state: &AppState,
     query: &str,
+    home: Option<&str>,
     floors: &[f64],
     ann_limit: i64,
 ) -> anyhow::Result<AnnFloorSweep> {
-    let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
+    let req = bench_request(query, home)?;
     let leg_limit = state.settings.leg_limit as i64;
 
     let query_vec = embed_query_cached(state, &req.query).await?;
+    let refs = crate::referential::referential(state).await?;
     let bm25_conn = client(state).await?;
     let mut ann_conn = client(state).await?;
-    let title_conn = client(state).await?;
-    let (bm25_scores, ann_hits, title_scores) = tokio::try_join!(
+    let (bm25_scores, ann_hits) = tokio::try_join!(
         bm25_leg(&bm25_conn, &req, leg_limit),
         ann_leg(
             &mut ann_conn,
+            &refs,
             &req,
             &query_vec,
             ann_limit,
             state.settings.vchord_probes
         ),
-        title_leg(&title_conn, &req, leg_limit),
     )?;
+    let title_scores: HashMap<i64, f64> = HashMap::new();
 
     let mut rankings = Vec::with_capacity(floors.len());
     for floor in floors {
@@ -277,7 +401,7 @@ async fn embed_query_cached(state: &AppState, text: &str) -> anyhow::Result<Vec<
             let owned = text.to_string();
             let arr = state
                 .embedder
-                .embed_query(std::slice::from_ref(&owned))
+                .embed_query(std::slice::from_ref(&owned), LEGAL_QUERY_INSTRUCTION)
                 .await
                 .map_err(|e| anyhow::anyhow!("embed: {e}"))?;
             let vec = std::sync::Arc::new(arr.row(0).to_owned());
@@ -291,6 +415,37 @@ async fn embed_query_cached(state: &AppState, text: &str) -> anyhow::Result<Vec<
     Ok(arr.iter().copied().collect())
 }
 
+/// The vector of a query read against another corpus than the decisions, under its
+/// `instruction`, cached under the text embedded, apart from the decisions' queries.
+pub(crate) async fn instructed_query_vector(
+    state: &AppState,
+    q: &str,
+    instruction: &str,
+) -> Result<Vec<f32>> {
+    let key = format_query(q, instruction);
+    let vector = match state.embedding_cache.get(&key).await {
+        Some(v) => {
+            crate::cache_metrics::record_access("embedding", true);
+            v
+        }
+        None => {
+            crate::cache_metrics::record_access("embedding", false);
+            let arr = state
+                .embedder
+                .embed_query(&[q.to_string()], instruction)
+                .await
+                .map_err(|e| ApiError::Internal(format!("embed: {e}")))?;
+            let v = std::sync::Arc::new(arr.row(0).to_owned());
+            state
+                .embedding_cache
+                .set(&key, std::sync::Arc::clone(&v))
+                .await;
+            v
+        }
+    };
+    Ok(vector.to_vec())
+}
+
 /// Latence isolée de la jambe BM25 body pour un bras — la seule jambe qui varie entre bras. Renvoie `(nb_hits, durée
 /// d'UN appel)` ; l'appelant boucle pour la statistique.
 pub async fn time_body_leg_for_arm(
@@ -302,7 +457,7 @@ pub async fn time_body_leg_for_arm(
     let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
     let body_query = body_query_for_arm(query, arm);
     let t = std::time::Instant::now();
-    let hits = bm25_parse_leg(conn, &req, &body_query, leg_limit).await?;
+    let hits = bm25_parse_leg(conn, &req, &body_query, None, leg_limit).await?;
     Ok((hits.len(), t.elapsed()))
 }
 
@@ -317,7 +472,7 @@ pub async fn body_leg_ranks(
 ) -> anyhow::Result<Vec<(i64, f64)>> {
     let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
     let body_query = body_query_for_arm(query, arm);
-    let scores = bm25_parse_leg(conn, &req, &body_query, leg_limit).await?;
+    let scores = bm25_parse_leg(conn, &req, &body_query, None, leg_limit).await?;
     let mut ranked: Vec<(i64, f64)> = scores.into_iter().collect();
     ranked.sort_by(|a, b| {
         b.1.partial_cmp(&a.1)
@@ -351,8 +506,9 @@ pub async fn time_ann_leg(
     let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
     let query_vec = embed_query_cached(state, &req.query).await?;
     let probes = state.settings.vchord_probes;
+    let refs = crate::referential::referential(state).await?;
     let t = std::time::Instant::now();
-    let hits = ann_leg(conn, &req, &query_vec, leg_limit, probes).await?;
+    let hits = ann_leg(conn, &refs, &req, &query_vec, leg_limit, probes).await?;
     Ok((hits.len(), t.elapsed()))
 }
 
@@ -808,7 +964,7 @@ async fn retrieve_boolean(
     leg_limit: i64,
 ) -> Result<Retrieval> {
     let bm25_conn = client(state).await?;
-    let bm25_scores = bm25_parse_leg(&bm25_conn, req, &lexical_parse(&req.query), leg_limit)
+    let bm25_scores = bm25_parse_leg(&bm25_conn, req, &lexical_parse(&req.query), None, leg_limit)
         .await
         .map_err(ApiError::Store)?;
     let empty: HashMap<i64, LegHit> = HashMap::new();
@@ -851,7 +1007,7 @@ async fn retrieve_hybrid(
             crate::cache_metrics::record_access("embedding", false);
             let arr = state
                 .embedder
-                .embed_query(std::slice::from_ref(&question))
+                .embed_query(std::slice::from_ref(&question), LEGAL_QUERY_INSTRUCTION)
                 .await
                 .map_err(|e| ApiError::Internal(format!("embed: {e}")))?;
             let vec = std::sync::Arc::new(arr.row(0).to_owned());
@@ -863,6 +1019,7 @@ async fn retrieve_hybrid(
         }
     };
     let query_vec: Vec<f32> = query_arr.iter().copied().collect();
+    let refs = referential(state).await?;
 
     // Les connexions des jambes sont relâchées dès le `join` fini, AVANT
     // `compute_adaptive_weights` qui en reprend 2 : le pic reste à
@@ -875,7 +1032,17 @@ async fn retrieve_hybrid(
                 Some(c) => {
                     ann_within(&mut ann_conn, req, c, &query_vec, leg_limit, vchord_probes).await
                 }
-                None => ann_leg(&mut ann_conn, req, &query_vec, leg_limit, vchord_probes).await,
+                None => {
+                    ann_leg(
+                        &mut ann_conn,
+                        &refs,
+                        req,
+                        &query_vec,
+                        leg_limit,
+                        vchord_probes,
+                    )
+                    .await
+                }
             }
         })
     };
@@ -977,16 +1144,14 @@ pub(crate) fn reranks(mode: QueryMode) -> bool {
     matches!(mode, QueryMode::Hybrid)
 }
 
-/// Ordre LLM du top-[`RERANK_K`] si le mode IA s'applique, sinon `None` (ordre RRF
-/// naturel). No-op silencieux si : `ai_mode` désactivé, mode servi hors hybride
-/// ([`reranks`]), sort ≠ relevance, clé Mistral absente, shortlist < 3, budget de
-/// rerank épuisé, ou échec du rerank.
+/// The LLM order of the top [`RERANK_K`] when the AI mode applies, else `None` and
+/// the RRF order. `None` too when the served mode is not hybrid ([`reranks`]), the
+/// sort is not relevance, fewer than three hits carry a summary, no account of the
+/// rerank pool has room, the caller's rerank budget is spent, or the rerank fails.
 ///
-/// Deux caches en série : l'ordre complet, keyé `(query, top-ids)` ; puis les
-/// notes, keyées `(query, document)`, indépendantes de la shortlist. Seuls les
-/// documents sous [`TARGET_SCORES`] repartent au LLM.
-///
-/// Body-source = `bundle.meta`, donc zéro requête DB ici.
+/// Two caches in series: the whole order, keyed `(query, top ids)`; then the
+/// scores, keyed `(query, document)`, independent of the shortlist. Only the
+/// documents under [`TARGET_SCORES`] go back to the LLM.
 async fn reranked_order(
     state: &AppState,
     req: &SearchRequest,
@@ -1007,84 +1172,164 @@ async fn reranked_order(
         .iter()
         .map(|(d, _, _)| *d)
         .collect();
-
-    let refs = referential(state).await?;
-    let items: Vec<RerankItem> = top_ids
+    let summarized: Vec<i64> = top_ids
         .iter()
-        .filter_map(|d| {
-            let m = bundle.meta.get(d)?;
-            let summary = m.summary.as_deref().filter(|s| !s.is_empty())?;
-            Some(RerankItem {
-                decision_id: *d,
-                title: display_title(m, &refs),
-                summary: lj_summary::summary_head(summary).to_string(),
-            })
+        .copied()
+        .filter(|d| {
+            bundle
+                .meta
+                .get(d)
+                .and_then(|m| m.summary.as_deref())
+                .is_some_and(|s| !s.is_empty())
         })
         .collect();
-    if items.len() < 3 {
+    if summarized.len() < 3 {
         return Ok(None);
     }
 
-    // Single-flight : `optionally_get_with` ne laisse qu'un appelant exécuter le
-    // rerank pour une clé donnée. Le `None` — mode IA renoncé, échec, budget épuisé —
-    // n'est pas mis en cache.
+    // Single flight: `optionally_get_with` lets one caller run the rerank for a key.
+    // A `None` (AI mode given up, failure, no room) is not cached.
     let key = rerank_cache_key(&req.query, reader(req), &top_ids);
     let order = state
         .rerank_cache
-        .optionally_get_with(key, llm_order(state, req, items, budget_key, budget))
+        .optionally_get_with(
+            key,
+            llm_order(state, req, bundle, summarized, budget_key, budget),
+        )
         .await;
     Ok(order)
 }
 
-/// Ordre LLM pour une shortlist qui n'est pas déjà dans le cache d'ordre : notes
-/// en cache d'abord, appels Mistral pour le reste. `None` = renoncement, et
-/// l'appelant sert l'ordre RRF.
+/// What the reranker reads of each of `ids` that carries a summary, in order: the
+/// summary under the header it was written from.
+pub(crate) async fn rerank_docs(
+    repo: &DecisionRepository<'_>,
+    meta: &HashMap<i64, DecisionMeta>,
+    ids: &[i64],
+    refs: &crate::referential::Referential,
+) -> std::result::Result<Vec<RerankDoc>, lj_store::error::StoreError> {
+    let contexts: HashMap<i64, lj_store::repository::SummaryContext> = repo
+        .summary_contexts(
+            ids,
+            &lj_summary::CONTEXT_SOURCES,
+            &lj_summary::CONTEXT_FIELDS,
+        )
+        .await?
+        .into_iter()
+        .map(|context| (context.decision_id, context))
+        .collect();
+    Ok(ids
+        .iter()
+        .filter_map(|d| {
+            let m = meta.get(d)?;
+            let summary = m.summary.as_deref().filter(|s| !s.is_empty())?;
+            let provenances: Vec<lj_summary::Provenance> = contexts
+                .get(d)
+                .map(|c| c.provenances.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|(source, fields)| lj_summary::Provenance { source, fields })
+                .collect();
+            let header = lj_summary::Header::new(
+                &m.jurisdiction_type,
+                header_title(m, refs),
+                m.case_name.clone(),
+                &provenances,
+            );
+            Some(RerankDoc {
+                decision_id: *d,
+                header: header.lines(),
+                summary: summary.to_string(),
+                body: lj_summary::summary_body(
+                    summary,
+                    m.summary_body.clone(),
+                    m.summary_quote.clone(),
+                ),
+            })
+        })
+        .collect())
+}
+
+/// Counts what became of an AI-mode search's rerank before any call left.
+fn admission(verdict: &'static str) {
+    lj_telemetry::meter()
+        .u64_counter("search.rerank.admission")
+        .with_description("AI-mode searches that reached the reranker, by admission verdict.")
+        .build()
+        .add(1, &[opentelemetry::KeyValue::new("verdict", verdict)]);
+}
+
+/// The LLM order of a shortlist the order cache does not hold: cached scores first,
+/// Mistral calls for the rest on one account with room. `None` gives up, and the
+/// caller serves the RRF order.
 async fn llm_order(
     state: &AppState,
     req: &SearchRequest,
-    items: Vec<RerankItem>,
+    bundle: &RankedResults,
+    ids: Vec<i64>,
     budget_key: Option<&crate::ratelimit::CallerKey>,
     budget: std::time::Duration,
 ) -> Option<std::sync::Arc<Vec<i64>>> {
     let qkey: std::sync::Arc<str> = std::sync::Arc::from(req.query.as_str());
     let mut scores: HashMap<i64, DocScores> = HashMap::new();
-    for it in &items {
-        if let Some(v) = state
-            .rerank_scores_cache
-            .get(&score_key(&qkey, it.decision_id))
-            .await
-        {
-            scores.insert(it.decision_id, v);
+    for d in &ids {
+        if let Some(v) = state.rerank_scores_cache.get(&score_key(&qkey, *d)).await {
+            scores.insert(*d, v);
         }
     }
-    if let Some(order) = cached_order(&items, &scores) {
+    if let Some(order) = cached_order(&ids, &scores) {
         return Some(std::sync::Arc::new(order));
     }
 
-    let client = {
+    let refs = match referential(state).await {
+        Ok(refs) => refs,
+        Err(err) => {
+            tracing::warn!(error = %err, "referential for the rerank, rerank dropped");
+            return None;
+        }
+    };
+    let (lanes, docs) = {
         let conn = match state.pool.get().await {
             Ok(conn) => conn,
             Err(err) => {
-                tracing::warn!(error = %err, "connection checkout for the Mistral pool, rerank dropped");
+                tracing::warn!(error = %err, "connection checkout for the rerank, rerank dropped");
                 return None;
             }
         };
-        state
-            .mistral
-            .client(&DecisionRepository::new(&conn))
-            .await?
+        let repo = DecisionRepository::new(&conn);
+        let Some(lanes) = state.rerank_pool.lanes(&repo).await else {
+            admission("no_key");
+            return None;
+        };
+        match rerank_docs(&repo, &bundle.meta, &ids, &refs).await {
+            Ok(docs) => (lanes, docs),
+            Err(err) => {
+                tracing::warn!(error = %err, "rerank headers, rerank dropped");
+                return None;
+            }
+        }
+    };
+    let shortlist = Shortlist::new(docs.iter().map(|d| d.item(INPUT)).collect(), &scores);
+    let grant = match lanes.admit(shortlist.calls(), shortlist.prompt_bytes(&req.query)) {
+        Ok(grant) => grant,
+        Err(refusal) => {
+            admission(refusal.as_str());
+            return None;
+        }
     };
 
     // One token is one rerank, whatever number of calls the score cache leaves it
-    // to make. The token is set on the worst case.
+    // to make.
     if state
         .budgets
         .take(crate::ratelimit::Cost::Rerank, budget_key)
         .await
         == crate::ratelimit::Verdict::Exhausted
     {
+        admission("caller_budget");
         return None;
     }
+    admission("admitted");
 
     let sink: crate::rerank::ScoreSink = {
         let cache = state.rerank_scores_cache.clone();
@@ -1106,16 +1351,17 @@ async fn llm_order(
     };
 
     let result = rerank_shortlist(
-        items,
+        shortlist,
         &req.query,
-        std::sync::Arc::clone(&client),
+        &grant,
         Some(tokio::time::Instant::now() + budget),
         &scores,
         sink,
     )
     .await;
+    drop(grant);
 
-    let spent = client.drain_spent_fingerprints();
+    let spent = lanes.drain_spent();
     if !spent.is_empty() {
         match state.pool.get().await {
             Ok(conn) => {
@@ -1136,7 +1382,7 @@ async fn llm_order(
     match result {
         Ok(new_ids) => Some(std::sync::Arc::new(new_ids)),
         Err(err) => {
-            tracing::warn!(error = %err, "rerank_shortlist failed — falling back to retrieval order");
+            tracing::warn!(error = %err, "rerank_shortlist failed, falling back to the retrieval order");
             None
         }
     }
@@ -1892,6 +2138,54 @@ pub async fn suggest_instruments(
     })
 }
 
+/// A query written in Arabic, with no court stated, searches the legal orders holding
+/// a decision text in Arabic in place of the reader's.
+pub async fn arabic_scope(state: &AppState, req: &mut SearchRequest) -> Result<()> {
+    if req.home.is_none()
+        || req.seat.is_some()
+        || req.jurisdiction_code.is_some()
+        || req.jurisdiction_type.is_some()
+        || !lj_textsearch::arabic::is_arabic(&req.query)
+    {
+        return Ok(());
+    }
+    scope_to(req, &arabic_decision_jurisdictions(state).await?);
+    Ok(())
+}
+
+/// Swaps the reader's home for the seats of `orders`, unless the home is one of them.
+fn scope_to(req: &mut SearchRequest, orders: &[String]) {
+    let home = req.home.as_deref().unwrap_or_default();
+    if orders.is_empty() || orders.iter().any(|o| o.eq_ignore_ascii_case(home)) {
+        return;
+    }
+    req.home = None;
+    req.seat = Some(
+        orders
+            .iter()
+            .flat_map(|o| crate::jurisdictions::scope_seats(o))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+    );
+}
+
+async fn arabic_decision_jurisdictions(state: &AppState) -> Result<std::sync::Arc<Vec<String>>> {
+    state
+        .arabic_scope_cache
+        .try_get_with("decisions".to_string(), async {
+            let conn = state.pool.get().await?;
+            let found = DecisionRepository::new(&conn)
+                .arabic_decision_jurisdictions(&lj_textsearch::arabic::PARTICLES.join(" "))
+                .await?;
+            Ok::<_, ApiError>(std::sync::Arc::new(found))
+        })
+        .await
+        .map_err(|e: std::sync::Arc<ApiError>| {
+            ApiError::Internal(format!("arabic decision jurisdictions: {e}"))
+        })
+}
+
 /// The search of a caller that will not come back for its count: the connector
 /// and the public door, whose output schema requires `total`. A count the base
 /// cannot finish leaves the decisions served as the total, without facets.
@@ -1923,6 +2217,25 @@ pub async fn search_with_count(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arabic_query_leaves_the_reader_home_for_the_orders_writing_arabic() {
+        let orders = vec!["MA".to_string()];
+        let mut french: SearchRequest =
+            serde_json::from_value(serde_json::json!({ "query": "الطعن في انتخاب", "home": "fr" }))
+                .unwrap();
+        scope_to(&mut french, &orders);
+        assert_eq!(french.home, None);
+        assert!(french.seat.as_ref().unwrap().contains(&"MA".to_string()));
+        assert!(!french.seat.as_ref().unwrap().contains(&"FR".to_string()));
+
+        let mut moroccan: SearchRequest =
+            serde_json::from_value(serde_json::json!({ "query": "الطعن في انتخاب", "home": "ma" }))
+                .unwrap();
+        scope_to(&mut moroccan, &orders);
+        assert_eq!(moroccan.home.as_deref(), Some("ma"));
+        assert_eq!(moroccan.seat, None);
+    }
 
     fn req(query: &str, mode: &str) -> SearchRequest {
         serde_json::from_value(serde_json::json!({ "query": query, "mode": mode })).unwrap()

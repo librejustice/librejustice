@@ -34,7 +34,7 @@ pub struct DayHead {
 
 /// One row of the seat vocabulary: a seat as written, the registry keys it came
 /// with, and the months the corpus spans under them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SeatSample {
     pub seat: lj_core::chamber::Seat,
     pub chamber: Option<String>,
@@ -43,7 +43,7 @@ pub struct SeatSample {
 }
 
 /// A named decision as the body-citation detector reads it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NamedCaseRow {
     pub keys: Vec<String>,
     pub jurisdiction_code: Option<String>,
@@ -285,7 +285,8 @@ impl DecisionRepository<'_> {
     }
 
     /// Takes each `(decision, key)` pair out of the decision's keys, and its
-    /// name with them when `source` wrote it and no key is left.
+    /// name with them when `source` wrote it and no key is left. A decision a
+    /// writer ranked above `source` named keeps its keys: they may be that writer's.
     pub async fn drop_case_name_keys(&self, source: &str, pairs: &[(i64, String)]) -> Result<u64> {
         let ids: Vec<i64> = pairs.iter().map(|(id, _)| *id).collect();
         let keys: Vec<&str> = pairs.iter().map(|(_, k)| k.as_str()).collect();
@@ -302,6 +303,7 @@ impl DecisionRepository<'_> {
                                          WHERE k <> ALL(p.cles) ORDER BY k), '{}') AS cles
                      FROM decisions d JOIN p ON d.id = p.id
                      WHERE d.case_name_keys && p.cles
+                       AND lj_case_name_rank(d.case_name_source) <= lj_case_name_rank($3)
                  )
                  UPDATE decisions d SET
                      case_name_keys = r.cles,

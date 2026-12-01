@@ -40,9 +40,14 @@ pub(super) async fn build_local_strict(settings: &Settings) -> Result<AnyEmbedde
         _ => {
             let mut links = Vec::new();
             for host in hosts(settings) {
-                if probe_host(host).await {
-                    tracing::info!(url = %host.url, "re-embed maintenance: host reachable, in the chain (strict)");
-                    links.push(Link::local(host));
+                match probe_host(host).await {
+                    Ok(()) => {
+                        tracing::info!(url = %host.url, "re-embed maintenance: host reachable, in the chain (strict)");
+                        links.push(Link::local(host));
+                    }
+                    Err(why) => {
+                        tracing::warn!(url = %host.url, why, "re-embed maintenance: host left out, its probe failed");
+                    }
                 }
             }
             if links.is_empty() {
@@ -129,9 +134,9 @@ fn build_cloudflare_embedder(settings: &Settings) -> Result<CloudflareWorkersAIE
 }
 
 /// Probes a local host: GET `…/v1/models`, derived from its URL, short timeout.
-/// A 2xx means usable, any error (network, timeout, non-2xx) means `false`, with
-/// no retry.
-async fn probe_host(host: &EmbedHost) -> bool {
+/// A 2xx means usable; any error (network, timeout, non-2xx) is returned as what
+/// the host answered, with no retry.
+async fn probe_host(host: &EmbedHost) -> std::result::Result<(), String> {
     let base = host
         .url
         .trim_end_matches('/')
@@ -142,7 +147,11 @@ async fn probe_host(host: &EmbedHost) -> bool {
     if let Some(key) = &host.api_key {
         req = req.bearer_auth(key);
     }
-    matches!(req.send().await, Ok(resp) if resp.status().is_success())
+    match req.send().await {
+        Ok(resp) if resp.status().is_success() => Ok(()),
+        Ok(resp) => Err(format!("{url} answers {}", resp.status())),
+        Err(e) => Err(format!("{url}: {e}")),
+    }
 }
 
 /// Tokenizer Qwen3-Embedding-0.6B, récupéré au build (`build.rs`) et figé dans le

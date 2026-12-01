@@ -26,6 +26,7 @@ fn ToolCard(state: &'static str, copy: &'static ToolCopy, href: &'static str) ->
 #[component]
 pub fn ToolsPage() -> impl IntoView {
     crate::pages::cache_public_5_min();
+    crate::components::own_page_description();
     let ui = &crate::i18n::use_ui().tools;
 
     view! {
@@ -55,6 +56,7 @@ pub fn ToolsPage() -> impl IntoView {
                     (ui.available, &ui.mcp, "/mcp-guide"),
                     (ui.available, &ui.api, "/api-guide"),
                     (ui.beta, &ui.redact, "/redact"),
+                    (ui.beta, &ui.quantum, crate::pages::quantum::PAGE_PATH),
                     (ui.beta, &ui.contribute, "/decision/contribute"),
                 ]
                     .into_iter()

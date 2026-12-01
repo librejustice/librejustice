@@ -4,18 +4,16 @@
 
 use lj_dtos::LawArticleResponse;
 
-use super::generic::CANONICAL_BASE;
-
 /// The canonical URL of a LEGI article (`/norm/{juris}/{code}/{num}`).
 /// A version at a date (`…/{date}`) is never canonical: every version
 /// canonicalises to the current article, so the SEO does not fragment.
 pub fn article_canonical_url(juris: &str, code: &str, num: &str) -> String {
-    format!("{CANONICAL_BASE}{}/{num}", lj_vocab::norm_path(juris, code))
+    crate::site::web_url(&format!("{}/{num}", lj_vocab::norm_path(juris, code)))
 }
 
 /// URL canonique d'un code (`/norm/{juris}/{code}`).
 pub fn code_canonical_url(juris: &str, code: &str) -> String {
-    format!("{CANONICAL_BASE}{}", lj_vocab::norm_path(juris, code))
+    crate::site::web_url(&lj_vocab::norm_path(juris, code))
 }
 
 /// `<meta description>` d'un article : début du texte de l'article (ou son

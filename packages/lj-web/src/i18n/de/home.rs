@@ -4,7 +4,7 @@ pub const HOME: HomeUi = HomeUi {
     eyebrow: "Frei zugänglich und kostenlos",
     headline,
     headline_accent: "für alle.",
-    tagline: "Durchsuchen Sie Gerichtsentscheide, Gesetze, Gesetzbücher, Gesamtarbeitsverträge und öffentliche Ausschreibungen oder das Verzeichnis der Parteien und der Anwältinnen und Anwälte.",
+    tagline,
     query_label: "Stichwörter oder Frage",
     query_placeholder: "Stichwörter, Frage oder exakte Wortfolge …",
     scope_label: "Suchbereich",
@@ -17,12 +17,19 @@ pub const HOME: HomeUi = HomeUi {
             "übermässige Immissionen Nachbarn Entschädigung",
         ]
     },
-    examples_texts: "Gesetze, Gesetzbücher, GAV",
-    examples_texts_queries: |_| {
-        &[
+    examples_texts: |juris| match juris {
+        "fr" => "Gesetze, Gesetzbücher, GAV",
+        _ => "Gesetze und Gesetzbücher",
+    },
+    examples_texts_queries: |juris| match juris {
+        "ch" => &[
+            "Gewährleistung versteckte Mängel Obligationenrecht",
+            "Kündigung während der Probezeit",
+        ],
+        _ => &[
             "Gewährleistung versteckte Mängel Obligationenrecht",
             "Feiertage Gesamtarbeitsvertrag Bäckerei",
-        ]
+        ],
     },
     examples_notices: "Ausschreibungen, Unternehmensmeldungen",
     examples_notices_queries: |juris| match juris {
@@ -34,7 +41,7 @@ pub const HOME: HomeUi = HomeUi {
         _ => &[],
     },
     mcp_eyebrow: "MCP-Connector",
-    mcp_pitch: "Verbinden Sie Ihre KI (Claude, ChatGPT, Perplexity, Mistral …) mit dem französischen Recht.",
+    mcp_pitch: "Verbinden Sie Ihre KI (Claude, ChatGPT, Perplexity, Mistral …) mit dem Recht.",
     mcp_setup: "Einrichten",
     stat_decisions: "Entscheide",
     stat_texts: "Erlasse",
@@ -44,5 +51,13 @@ fn headline(adjective: Option<&str>) -> String {
     match adjective {
         Some(adjective) => format!("Das {adjective} Recht, "),
         None => "Das Recht, ".to_string(),
+    }
+}
+
+fn tagline(juris: &str) -> &'static str {
+    match juris {
+        "fr" => "Durchsuchen Sie Gerichtsentscheide, Gesetze, Gesetzbücher, Gesamtarbeitsverträge und öffentliche Ausschreibungen oder das Verzeichnis der Parteien und der Anwältinnen und Anwälte.",
+        "ch" | "be" | "mg" | "dj" | "ma" | "tg" | "tn" => "Durchsuchen Sie Gerichtsentscheide, Gesetze, Gesetzbücher und das Amtsblatt.",
+        _ => "Durchsuchen Sie Gerichtsentscheide, Gesetze und Gesetzbücher.",
     }
 }

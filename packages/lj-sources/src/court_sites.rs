@@ -17,11 +17,14 @@ const TRANSPORT_PAUSES: [Duration; 3] = [
     Duration::from_secs(60),
     Duration::from_secs(120),
 ];
+/// The intermediate certificate `cour-constitutionnelle.dz` does not send.
+const CERTUM_DV_TLS_G2_R39: &[u8] = include_bytes!("../data/certum-dv-tls-g2-r39-ca.pem");
 
 pub struct CourtSiteClient {
     http: reqwest::Client,
     pace: Duration,
     last: Mutex<Option<Instant>>,
+    walled: bool,
 }
 
 impl CourtSiteClient {
@@ -37,17 +40,28 @@ impl CourtSiteClient {
             .proxy(reqwest::Proxy::all(proxy)?)
             .connect_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(180))
+            .tls_certs_merge([reqwest::Certificate::from_pem(CERTUM_DV_TLS_G2_R39)?])
             .build()?;
         Ok(Self {
             http,
             pace,
             last: Mutex::new(None),
+            walled: false,
         })
+    }
+
+    /// A client whose first refusal ends the request: the site's firewall refuses the gateway's
+    /// exit, which no pause lifts.
+    pub fn walled(self) -> Self {
+        Self {
+            walled: true,
+            ..self
+        }
     }
 
     /// The body `read` takes from the answer to `url`, a GET or, with `form`, a POST of that
     /// urlencoded form; `None` when the site answers one of `ends`. A transport failure, the body
-    /// cut included, sends the request again.
+    /// cut included, or a server error sends the request again.
     async fn get<T, F, Fut>(
         &self,
         url: &str,
@@ -85,7 +99,7 @@ impl CourtSiteClient {
                     let status = response.status().as_u16();
                     if matches!(status, 403 | 429 | 503) {
                         refusals += 1;
-                        if refusals == 3 {
+                        if refusals == 3 || self.walled {
                             return Err(SourceError::Invalid(format!(
                                 "court site answers {status} on {url}"
                             )));
@@ -97,11 +111,19 @@ impl CourtSiteClient {
                     if ends.contains(&status) {
                         return Ok(None);
                     }
-                    let body = read(response.error_for_status()?).await;
-                    *last = Some(Instant::now());
-                    match body {
-                        Ok(body) => return Ok(Some(body)),
+                    match response.error_for_status() {
+                        Err(e) if !e.status().is_some_and(|s| s.is_server_error()) => {
+                            return Err(e.into())
+                        }
                         Err(e) => e,
+                        Ok(response) => {
+                            let body = read(response).await;
+                            *last = Some(Instant::now());
+                            match body {
+                                Ok(body) => return Ok(Some(body)),
+                                Err(e) => e,
+                            }
+                        }
                     }
                 }
             };
@@ -136,11 +158,21 @@ impl CourtSiteClient {
 
     /// A file's bytes, `None` when the site answers 404.
     pub async fn file(&self, url: &str) -> Result<Option<Vec<u8>>> {
-        self.get(url, None, &[404], |r| async move {
-            r.bytes().await.map(|b| b.to_vec())
-        })
-        .await
+        let body = self
+            .get(url, None, &[404], |r| async move {
+                r.bytes().await.map(|b| b.to_vec())
+            })
+            .await?;
+        Ok(body.and_then(|b| crate::pdf::served(url, b)))
     }
+}
+
+/// The page of the ruling cassation.tn keys `id`: its search, which lists them, refuses robots.
+pub fn cassation_tn_ruling_url(id: usize) -> String {
+    format!(
+        "{}/%D9%81%D9%82%D9%87-%D8%A7%D9%84%D9%82%D8%B6%D8%A7%D8%A1/?tx_uploadexample_piexample%5Bexample%5D={id}&tx_uploadexample_piexample%5Baction%5D=show&tx_uploadexample_piexample%5Bcontroller%5D=Example",
+        lj_parse::CASSATION_TN_BASE
+    )
 }
 
 /// The URL of a page of the Cour constitutionnelle du Bénin's listing, newest first.
@@ -228,6 +260,15 @@ pub fn ccja_listing_url(category: &str, page: usize) -> String {
         "https://biblio.ohada.org/index.php?lvl=categ_see&id={category}&page={page}\
          &nb_per_page_custom={}",
         lj_parse::CCJA_PAGE
+    )
+}
+
+/// A page of the Cour constitutionnelle d'Algérie's posts, a hundred at a time, the last modified
+/// first: a decision is added as a panel of a post a year or a type holds.
+pub fn cc_dz_posts_url(page: usize) -> String {
+    format!(
+        "https://cour-constitutionnelle.dz/wp-json/wp/v2/posts?orderby=modified&order=desc\
+         &per_page=100&page={page}&_fields=id,link,title,content"
     )
 }
 

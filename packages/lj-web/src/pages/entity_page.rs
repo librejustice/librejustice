@@ -25,10 +25,9 @@ use crate::components::search::{CardView, ResultCard};
 use crate::helpers::{format_iso_date, group_thousands, split_entity_uid};
 use crate::i18n::{DirectoryUi, EntityUi};
 use crate::pages::decision_page::data::{sendable, PageError};
-use crate::seo::CANONICAL_BASE;
 
 /// Décisions citantes par page (offset-based).
-const PAGE_SIZE: i64 = 20;
+const PAGE_SIZE: i64 = lj_vocab::ENTITY_DECISIONS_PAGE_SIZE;
 
 fn client() -> ApiClient {
     ApiClient::from_context()
@@ -62,6 +61,12 @@ pub async fn fetch_entity_registre(ns: String, id: String) -> Option<EntityRegis
     if !matches!(ns.as_str(), "siren" | "rna") {
         return None;
     }
+    #[cfg(feature = "ssr")]
+    {
+        let parts = use_context::<axum::http::request::Parts>()?;
+        client().fetch_entity_registre(&ns, &id, &parts).await.ok()
+    }
+    #[cfg(not(feature = "ssr"))]
     client().fetch_entity_registre(&ns, &id).await.ok()
 }
 
@@ -128,7 +133,7 @@ pub fn EntityPage() -> impl IntoView {
             {move || Suspend::new(async move {
                 match entity.await {
                     Ok(data) => {
-                        set_cache_control(200);
+                        set_cache_control(200, &ns.get_untracked(), &id.get_untracked());
                         Either::Left(
                             view! {
                                 <EntityLoaded
@@ -141,7 +146,7 @@ pub fn EntityPage() -> impl IntoView {
                         )
                     }
                     Err(err) => {
-                        set_cache_control(err.status);
+                        set_cache_control(err.status, &ns.get_untracked(), &id.get_untracked());
                         Either::Right(view! { <EntityError err=err /> })
                     }
                 }
@@ -150,13 +155,15 @@ pub fn EntityPage() -> impl IntoView {
     }
 }
 
-/// `Cache-Control` de la réponse document (200 → 7 j au CDN, 404/400 → 5 min,
-/// 5xx → no-store). No-op côté hydrate.
+/// `Cache-Control` of the document: 7 days at the edge for a 200, 5 minutes for a
+/// 4xx, none for a 5xx or a render without the identity, the edge serving one copy to all.
 #[cfg(feature = "ssr")]
-fn set_cache_control(status: u16) {
+fn set_cache_control(status: u16, ns: &str, id: &str) {
     use axum::http::{header::CACHE_CONTROL, HeaderValue, StatusCode};
+    let withheld = use_context::<axum::http::request::Parts>()
+        .is_some_and(|parts| client().entity_registre_withheld(ns, id, &parts));
     let value = match status {
-        200 => "public, max-age=0, s-maxage=604800, stale-while-revalidate=86400",
+        200 if !withheld => "public, max-age=0, s-maxage=604800, stale-while-revalidate=86400",
         404 | 400 | 422 => "public, max-age=0, s-maxage=300",
         _ => "no-store",
     };
@@ -173,7 +180,7 @@ fn set_cache_control(status: u16) {
 }
 
 #[cfg(not(feature = "ssr"))]
-fn set_cache_control(_status: u16) {}
+fn set_cache_control(_status: u16, _ns: &str, _id: &str) {}
 
 #[component]
 fn EntityError(err: PageError) -> impl IntoView {
@@ -240,7 +247,7 @@ fn EntityLoaded(
     let category = namespace_label(ui, &ns);
     let title = header.denomination.clone();
     let page_title = format!("{title} - LibreJustice");
-    let url = format!("{CANONICAL_BASE}{base_path}");
+    let url = crate::site::web_url(&base_path);
     #[cfg(feature = "hydrate")]
     {
         let document = url.clone();
@@ -264,9 +271,9 @@ fn EntityLoaded(
         <Meta property="og:url" content=url.clone() />
         <Meta
             property="og:locale"
-            content=crate::i18n::use_reader_lang().get().og_locale()
+            content=crate::i18n::use_og_locale()
         />
-        <Meta property="og:image" content=crate::seo::OG_IMAGE />
+        <Meta property="og:image" content=crate::seo::og_image() />
         {is_lawyer.then(|| view! { <Meta name="robots" content="noindex" /> })}
         <crate::seo::Canonical href=url />
         <leptos_meta::Script type_="application/ld+json">{jsonld}</leptos_meta::Script>
@@ -312,6 +319,14 @@ fn format_siren(s: &str) -> String {
         format!("{} {} {}", &digits[0..3], &digits[3..6], &digits[6..9])
     } else {
         s.to_string()
+    }
+}
+
+/// Groups a SIRET as its SIREN 3-3-3 then its NIC (`552 032 534 00703`); a malformed one stays raw.
+fn format_siret(s: &str) -> String {
+    match s.len() == 14 && s.bytes().all(|b| b.is_ascii_digit()) {
+        true => format!("{} {}", format_siren(&s[..9]), &s[9..]),
+        false => s.to_string(),
     }
 }
 
@@ -563,6 +578,11 @@ fn abbreviate_jurisdiction(label: &str) -> String {
         ("Autorité de la concurrence", "Aut. conc."),
         ("Conseil de la concurrence", "Cons. conc."),
         ("Autorité des marchés financiers", "AMF"),
+        ("Commission d'accès aux documents administratifs", "CADA"),
+        ("Cour des comptes", "C. comptes"),
+        ("Cour d'appel financière", "CAF"),
+        ("Cour de discipline budgétaire et financière", "CDBF"),
+        ("Comité européen des droits sociaux", "CEDS"),
     ];
     if let Some((_, court)) = EXACT.iter().find(|(full, _)| *full == label) {
         return (*court).to_string();
@@ -577,6 +597,8 @@ fn abbreviate_jurisdiction(label: &str) -> String {
         ("Tribunal administratif ", "TA"),
         ("Tribunal de commerce ", "T. com."),
         ("Tribunal des activités économiques ", "TAE"),
+        ("Chambre régionale des comptes ", "CRC"),
+        ("Chambre territoriale des comptes ", "CTC"),
     ];
     for (famille, sigle) in FAMILLES {
         if let Some(rest) = label.strip_prefix(famille) {
@@ -696,6 +718,18 @@ fn entreprise_block(ui: &'static EntityUi, e: RegistreEntrepriseDto) -> AnyView 
     let mut identity: Vec<(&'static str, String)> = Vec::new();
     if let Some(adresse) = e.siege_adresse {
         identity.push((ui.head_office, adresse));
+    }
+    if let Some(siret) = e.siege_siret {
+        identity.push((ui.head_office_siret, format_siret(&siret)));
+    }
+    if !e.tva.is_empty() {
+        identity.push((ui.vat, e.tva.join(", ")));
+    }
+    if let Some(total) = e.etablissements {
+        identity.push((
+            ui.establishments,
+            (ui.establishments_count)(total, e.etablissements_ouverts),
+        ));
     }
     if let Some(naf) = e.activite_naf {
         identity.push((ui.activity, naf));

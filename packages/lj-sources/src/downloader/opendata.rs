@@ -6,7 +6,6 @@ use super::manifest::{default_status, Entry, Manifest};
 use super::sha256::sha256_of;
 use crate::error::{Result, SourceError};
 use chrono::{Datelike, Utc};
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use tracing::instrument;
@@ -43,16 +42,16 @@ fn build_opendata_url(jur: &str, yyyymm: &str) -> String {
 // sync_opendata (HTTP synchrone)
 // ----------------------------------------------------------------------------
 
-/// Sync incrémental opendata : télécharge les ZIP mensuels manquants/modifiés
-/// pour `{TA, CAA, CE}` de [`DEFAULT_EARLIEST`] au mois courant.
-///
-/// Reprise idempotente via le manifeste : conditional GET (`If-Modified-Since`),
-/// HEAD pour vérifier qu'un ZIP local est à jour, refetch des mois `not_found`.
-/// Client HTTP synchrone (`reqwest::blocking`) : reqwest-middleware est
-/// async-only, donc pas de span par requête ici. Le `#[instrument]` ouvre un
-/// span parent couvrant tout le sync opendata.
-#[instrument(skip(data_dir))]
-pub fn sync_opendata(data_dir: &Path, force: bool) -> Result<Manifest> {
+/// Syncs the monthly archives of `{TA, CAA, CE}` from [`DEFAULT_EARLIEST`] to the current month
+/// through the egress `proxy`, asking every month on every run.
+#[instrument(skip(data_dir, proxy))]
+pub fn sync_opendata(data_dir: &Path, proxy: &str, force: bool) -> Result<Manifest> {
+    if proxy.is_empty() {
+        return Err(SourceError::Invalid(
+            "opendata.justice-administrative.fr is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
+                .into(),
+        ));
+    }
     let source_dir = data_dir.join(OPENDATA_DIR);
     fs::create_dir_all(source_dir.join("zips"))?;
     let manifest_path = source_dir.join("manifest.json");
@@ -63,15 +62,13 @@ pub fn sync_opendata(data_dir: &Path, force: bool) -> Result<Manifest> {
 
     let client = reqwest::blocking::Client::builder()
         .user_agent(OPENDATA_USER_AGENT)
+        .proxy(reqwest::Proxy::all(proxy)?)
         .connect_timeout(std::time::Duration::from_secs(10))
-        // Timeout global (connexion + corps) : un body qui stalle pend indéfiniment
-        // sinon. L'erreur déclenchée est retentée par download_one.
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
 
     for jur in OPENDATA_JURISDICTIONS {
         download_reverses_csv(&client, jur, &source_dir)?;
-        let registry = load_reverses_registry(jur, &source_dir)?;
         for yyyymm in &months {
             let key = format!("{jur}/{yyyymm}");
             let url = build_opendata_url(jur, yyyymm);
@@ -84,33 +81,15 @@ pub fn sync_opendata(data_dir: &Path, force: bool) -> Result<Manifest> {
                 size: None,
                 sha256: None,
                 last_modified: None,
-                last_reversement: None,
                 fetched_at: None,
                 status: default_status(),
                 fully_ingested: false,
             });
 
-            // A ZIP already `ok` is fetched again only when the registry dates a
-            // republication after the stored watermark, whether it is still on disk
-            // or was deleted once ingested.
-            let reg_rev = registry.get(yyyymm).map(String::as_str);
             let abs_path = source_dir.join(&rel);
-            if entry.status == "ok"
-                && !force
-                && (entry.fully_ingested || abs_path.exists())
-                && entry.last_reversement.as_deref() == reg_rev
-            {
-                continue;
-            }
-            // Isolation par ZIP : un échec persistant (réseau / body tronqué) après les
-            // retries de download_one marque ce mois `error` et passe au suivant — il sera
-            // re-tenté au prochain sync (status != ok).
             if let Err(e) = download_one(&client, &mut entry, &abs_path, force) {
                 tracing::warn!(url = %entry.url, error = %e, "ZIP download failed, moving on");
                 entry.status = "error_download".to_string();
-            }
-            if entry.status == "ok" {
-                entry.last_reversement = reg_rev.map(str::to_string);
             }
             manifest.entries.insert(key.clone(), entry);
             manifest.save(&manifest_path)?;
@@ -120,72 +99,8 @@ pub fn sync_opendata(data_dir: &Path, force: bool) -> Result<Manifest> {
     Ok(manifest)
 }
 
-/// Charge le registry `documents_reverses` d'une juridiction et calcule, par
-/// mois `YYYYMM`, le `max(Date_de_reversement)` normalisé `YYYYMMDDHHMMSS`.
-///
-/// Source de vérité des modifications opendata : chaque ligne associe un
-/// document à son ZIP mensuel (`Nom_du_fichier__zip`) et à sa date de
-/// reversement. Le sync en dépend pour la détection de fraîcheur → registry
-/// absent/illisible = erreur franche (pas de fallback HEAD silencieux).
-fn load_reverses_registry(jur: &str, source_dir: &Path) -> Result<BTreeMap<String, String>> {
-    let (_, _, csv_name) = jurisdiction_meta(jur).expect("juridiction opendata connue");
-    let path = source_dir.join("documents_reverses").join(csv_name);
-    // CSV opendata non-UTF-8 (Latin-1/Windows-1252 : accents dans les noms de
-    // fichiers / numéros). Les colonnes lues (ZIP, date) sont ASCII → décodage lossy
-    // sans perte sur ce qui nous intéresse.
-    let bytes = fs::read(&path).map_err(|e| {
-        SourceError::Invalid(format!(
-            "registry documents_reverses absent/illisible ({}): {e}",
-            path.display()
-        ))
-    })?;
-    let content = String::from_utf8_lossy(&bytes);
-
-    // Entête : Nom_du_fichier__xml;Num;Date_de_lecture;Date_de_reversement;Nom_du_fichier__zip
-    let mut max_rev: BTreeMap<String, String> = BTreeMap::new();
-    for line in content.lines().skip(1) {
-        let cols: Vec<&str> = line.split(';').collect();
-        let (Some(rev_raw), Some(zip)) = (cols.get(3), cols.get(4)) else {
-            continue;
-        };
-        let (Some(yyyymm), Some(rev)) = (zip_to_yyyymm(zip), normalize_reversement(rev_raw)) else {
-            continue;
-        };
-        let slot = max_rev.entry(yyyymm).or_insert_with(|| rev.clone());
-        if rev > *slot {
-            *slot = rev;
-        }
-    }
-    Ok(max_rev)
-}
-
-/// `"CAA_202604.zip"` → `"202604"` (segment après le dernier `_`, sans `.zip`).
-/// `None` si la forme n'est pas un mois à 6 chiffres.
-fn zip_to_yyyymm(zip: &str) -> Option<String> {
-    let stem = zip.trim().strip_suffix(".zip")?;
-    let yyyymm = stem.rsplit('_').next()?;
-    (yyyymm.len() == 6 && yyyymm.bytes().all(|b| b.is_ascii_digit())).then(|| yyyymm.to_string())
-}
-
-/// `"01-05-2025 06:09:04:60"` / `"01-07-2025 05:45:14"` → `"20250501060904"`
-/// (`YYYYMMDDHHMMSS`, fraction de seconde ignorée) : tri lexical = chronologique.
-/// `None` si la forme `DD-MM-YYYY HH:MM:SS[:frac]` n'est pas respectée.
-fn normalize_reversement(raw: &str) -> Option<String> {
-    let mut parts = raw.split_whitespace();
-    let date = parts.next()?;
-    let time = parts.next()?;
-    let mut d = date.split('-');
-    let (dd, mm, yyyy) = (d.next()?, d.next()?, d.next()?);
-    let mut t = time.split(':');
-    let (hh, min, ss) = (t.next()?, t.next()?, t.next()?);
-    if yyyy.len() != 4 || dd.len() > 2 || mm.len() > 2 {
-        return None;
-    }
-    Some(format!("{yyyy}{mm:0>2}{dd:0>2}{hh:0>2}{min:0>2}{ss:0>2}"))
-}
-
-/// Télécharge un ZIP : conditional GET (`If-Modified-Since`), 304 → skip, 404 →
-/// `not_found`.
+/// Fetches an archive unless the version held, read whole or still on disk, is the one the source
+/// serves: its `Last-Modified` goes as `If-Modified-Since`, and the source answers 304.
 fn download_one(
     client: &reqwest::blocking::Client,
     entry: &mut Entry,
@@ -196,7 +111,8 @@ fn download_one(
         fs::create_dir_all(parent)?;
     }
     let mut req = client.get(&entry.url);
-    if !force && abs_path.exists() {
+    let held = entry.fully_ingested || abs_path.exists();
+    if !force && held {
         if let Some(lm) = &entry.last_modified {
             req = req.header(reqwest::header::IF_MODIFIED_SINCE, lm);
         }
@@ -223,6 +139,14 @@ fn download_one(
         return Ok(());
     }
     fs::rename(&part_path, abs_path)?;
+    if held {
+        tracing::info!(
+            url = %entry.url,
+            held = ?entry.last_modified,
+            served = ?last_mod,
+            "archive republished, fetched again"
+        );
+    }
 
     entry.size = Some(fs::metadata(abs_path)?.len());
     entry.sha256 = Some(sha256_of(abs_path)?);
@@ -262,6 +186,94 @@ fn download_reverses_csv(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// Serves one archive under a `Last-Modified` the test moves, answering 304 to an
+    /// `If-Modified-Since` that names it, and counts the bodies sent.
+    fn serve_archive(served: Arc<Mutex<&'static str>>, bodies: Arc<AtomicUsize>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/DTA/2023/12/TA_202312.zip",
+            listener.local_addr().unwrap()
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut since = None;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("if-modified-since") {
+                            since = Some(value.trim().to_string());
+                        }
+                    }
+                }
+                let last_modified = *served.lock().unwrap();
+                let response = if since.as_deref() == Some(last_modified) {
+                    "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    bodies.fetch_add(1, Ordering::SeqCst);
+                    format!(
+                        "HTTP/1.1 200 OK\r\nLast-Modified: {last_modified}\r\n\
+                         Content-Length: 2\r\nConnection: close\r\n\r\nPK"
+                    )
+                };
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn an_archive_read_is_fetched_again_once_its_last_modified_moves_and_not_before() {
+        let served = Arc::new(Mutex::new("Tue, 02 Jun 2026 22:42:23 GMT"));
+        let bodies = Arc::new(AtomicUsize::new(0));
+        let url = serve_archive(served.clone(), bodies.clone());
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("TA_202312.zip");
+        let mut entry = Entry {
+            juridiction: "TA".into(),
+            yyyymm: "202312".into(),
+            url,
+            path: "zips/TA/TA_202312.zip".into(),
+            size: None,
+            sha256: None,
+            last_modified: None,
+            fetched_at: None,
+            status: default_status(),
+            fully_ingested: false,
+        };
+
+        download_one(&client, &mut entry, &path, false).unwrap();
+        assert_eq!(bodies.load(Ordering::SeqCst), 1);
+        entry.fully_ingested = true;
+        fs::remove_file(&path).unwrap();
+
+        download_one(&client, &mut entry, &path, false).unwrap();
+        assert_eq!(bodies.load(Ordering::SeqCst), 1);
+        assert_eq!(entry.status, "ok");
+        assert!(entry.fully_ingested && !path.exists());
+
+        *served.lock().unwrap() = "Thu, 08 Oct 2026 22:14:09 GMT";
+        download_one(&client, &mut entry, &path, false).unwrap();
+        assert_eq!(bodies.load(Ordering::SeqCst), 2);
+        assert!(!entry.fully_ingested && path.exists());
+        assert_eq!(
+            entry.last_modified.as_deref(),
+            Some("Thu, 08 Oct 2026 22:14:09 GMT")
+        );
+    }
 
     #[test]
     fn build_opendata_url_paths_by_court_and_month() {
@@ -273,64 +285,5 @@ mod tests {
             build_opendata_url("CE", "202101"),
             "https://opendata.justice-administrative.fr/DCE/2021/01/CE_202101.zip"
         );
-    }
-
-    #[test]
-    fn zip_to_yyyymm_extracts_month() {
-        assert_eq!(zip_to_yyyymm("CAA_202604.zip"), Some("202604".to_string()));
-        assert_eq!(zip_to_yyyymm("TA_202207.zip"), Some("202207".to_string()));
-        assert_eq!(zip_to_yyyymm("CE_202112.zip"), Some("202112".to_string()));
-        assert_eq!(zip_to_yyyymm("CAA_2026.zip"), None); // pas 6 chiffres
-        assert_eq!(zip_to_yyyymm("garbage"), None);
-    }
-
-    #[test]
-    fn normalize_reversement_formats() {
-        assert_eq!(
-            normalize_reversement("01-05-2025 06:09:04:60"),
-            Some("20250501060904".to_string())
-        );
-        assert_eq!(
-            normalize_reversement("05-06-2026 04:59:12:595"),
-            Some("20260605045912".to_string())
-        );
-        assert_eq!(
-            normalize_reversement("01-07-2025 05:45:14"),
-            Some("20250701054514".to_string())
-        );
-        assert!(
-            normalize_reversement("31-12-2025 23:59:59").unwrap()
-                < normalize_reversement("01-01-2026 00:00:00").unwrap()
-        );
-        assert_eq!(normalize_reversement("pas une date"), None);
-    }
-
-    #[test]
-    fn registry_keeps_max_reversement_per_zip() {
-        let dir = tempfile::tempdir().unwrap();
-        let rev_dir = dir.path().join("documents_reverses");
-        fs::create_dir_all(&rev_dir).unwrap();
-        let csv =
-            "Nom_du_fichier__xml;Num;Date_de_lecture;Date_de_reversement;Nom_du_fichier__zip\n\
-            DCA_a.xml;a;01/01/2026;01-05-2025 06:09:04:60;CAA_202503.zip\n\
-            DCA_b.xml;b;01/01/2026;08-05-2025 06:14:10:77;CAA_202503.zip\n\
-            DCA_c.xml;c;01/01/2026;06-05-2025 06:07:24:29;CAA_202504.zip\n";
-        fs::write(rev_dir.join("CAA_documents_reverses.csv"), csv).unwrap();
-
-        let map = load_reverses_registry("CAA", dir.path()).unwrap();
-        assert_eq!(
-            map.get("202503").map(String::as_str),
-            Some("20250508061410")
-        );
-        assert_eq!(
-            map.get("202504").map(String::as_str),
-            Some("20250506060724")
-        );
-    }
-
-    #[test]
-    fn registry_absent_is_hard_error() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(load_reverses_registry("CAA", dir.path()).is_err());
     }
 }

@@ -26,7 +26,7 @@ pub struct SiteCourt {
     pub place: &'static str,
 }
 
-pub const SITE_COURTS: [SiteCourt; 16] = [
+pub const SITE_COURTS: [SiteCourt; 19] = [
     SiteCourt {
         source: "cc-bj",
         jurisdiction_type: "COUR_CONSTITUTIONNELLE",
@@ -139,6 +139,27 @@ pub const SITE_COURTS: [SiteCourt; 16] = [
         label: "Chambre constitutionnelle de la Cour suprême (Maroc)",
         place: "geo:MA",
     },
+    SiteCourt {
+        source: "cc-dz",
+        jurisdiction_type: "COUR_CONSTITUTIONNELLE",
+        code: "dz_cour_constitutionnelle",
+        label: "Cour constitutionnelle (Algérie)",
+        place: "geo:DZ",
+    },
+    SiteCourt {
+        source: "cc-dz",
+        jurisdiction_type: "COUR_CONSTITUTIONNELLE",
+        code: "dz_conseil_constitutionnel",
+        label: "Conseil constitutionnel (Algérie)",
+        place: "geo:DZ",
+    },
+    SiteCourt {
+        source: "cassation-tn",
+        jurisdiction_type: "COUR_CASSATION",
+        code: "tn_cour_cassation",
+        label: "Cour de cassation (Tunisie)",
+        place: "geo:TN",
+    },
 ];
 
 /// The bodies whose decisions the Cour constitutionnelle du Maroc publishes, by the name its
@@ -150,8 +171,15 @@ const CC_MA_COURTS: [(&str, &str); 3] = [
     ("الغرفة الدستورية", "ma_chambre_constitutionnelle"),
 ];
 
+/// The bodies whose decisions the Cour constitutionnelle d'Algérie publishes, folded: itself, and
+/// the Conseil constitutionnel it replaced.
+const CC_DZ_COURTS: [(&str, &str); 2] = [
+    ("cour constitutionnelle", "dz_cour_constitutionnelle"),
+    ("conseil constitutionnel", "dz_conseil_constitutionnel"),
+];
+
 /// The sites whose decisions are written in Arabic.
-const ARABIC_SITES: [&str; 1] = ["cc-ma"];
+const ARABIC_SITES: [&str; 2] = ["cc-ma", "cassation-tn"];
 
 /// The courts of a site publishing several, by the name its listing and their text give them,
 /// folded, the tribunals first: a tribunal's heading names its court of appeal above it.
@@ -192,6 +220,7 @@ fn folded_name(s: &str) -> String {
 fn named_court(source: &str, name: &str) -> Option<&'static SiteCourt> {
     let courts: &[(&str, &str)] = match source {
         "cc-ma" => &CC_MA_COURTS,
+        "cc-dz" => &CC_DZ_COURTS,
         _ => &CNDJ_CI_COURTS,
     };
     let name = folded_name(name);
@@ -325,12 +354,12 @@ fn inline_text(fragment: &str) -> String {
         .join(" ")
 }
 
-/// A French date written `8 octobre 2026`, `1er février 2006`, `jeudi 16 août 2007`,
-/// `21octobre 2026`, `22/05/2018` or `vingt-six mars deux mil dix-neuf`, as an ISO date. The OCR
-/// drops a weekday's last letter, `MARD 26 MARS 2019`.
+/// A French date written `8 octobre 2026`, `1er février 2006`, `1 er janvier 2007`, `jeudi 16
+/// août 2007`, `21octobre 2026`, `22/05/2018` or `vingt-six mars deux mil dix-neuf`, as an ISO
+/// date. The OCR drops a weekday's last letter, `MARD 26 MARS 2019`.
 fn french_date(s: &str) -> Option<String> {
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:lundi?|mardi?|mercredi?|jeudi?|vendredi?|samedi?|dimanche?),?\s+")
+        Regex::new(r"(?i)^(?:lundi?|mardi?|mercredi?|jeudi?|vendredi?|samedi?|dimanche?),?\s*")
             .expect("regex")
     });
     static SPELLED: LazyLock<Regex> = LazyLock::new(|| {
@@ -340,7 +369,8 @@ fn french_date(s: &str) -> Option<String> {
         .expect("regex")
     });
     static WRITTEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(\d{1,2})(?:er)?\s*([a-zéèêûô]+)\.?\s*(\d{4})\b").expect("regex")
+        Regex::new(r"(?i)^(\d{1,2})(?:\s?er)?\s*([a-zéèêûô]+)\.?\s*(?:de\s+l['’]an\s+)?(\d{4})\b")
+            .expect("regex")
     });
     static NUMERIC: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(\d{1,2})/(\d{1,2})/(\d{4})\b").expect("regex"));
@@ -905,15 +935,17 @@ fn ccja_number(number: &str, year: &str) -> String {
 }
 
 /// What a CCJA decision's heading states: its number and date from « ARRET N°002/2008 du 28
-/// février 2008 », the date of « Audience publique du 28 février 2008 » when that line has none.
-/// A notice's title on the site can carry another year than the decision's.
+/// février 2008 », the date of « Audience publique du 28 février 2008 », or of an « Audience foraine
+/// publique » held away from Abidjan, when that line has none. A notice's title on the site can
+/// carry another year than the decision's.
 fn ccja_heading(text: &str) -> Heading {
     static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\b(?:ARR[EÊ]T|ORDONNANCE|AVIS)\s*N\s*[°º]?\s*([0-9]{1,4})\s*/\s*([0-9]{4})\b")
             .expect("regex")
     });
-    static HEARING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)audience\s+publique\s+du\s+").expect("regex"));
+    static HEARING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)audience\s+(?:foraine\s+)?publique\s+du\s+").expect("regex")
+    });
     let head: String = text.chars().take(3000).collect();
     let numbered = NUMBERED.captures(&head);
     let date = numbered
@@ -1011,18 +1043,48 @@ fn heading(source: &str, entry: &SiteEntry, court: &SiteCourt, text: &str) -> He
         },
         "cc-dj" => {
             let head: String = text.chars().take(HEADING_CHARS).collect();
-            let number = DJ_NUMBER.captures(&head);
+            let found = DJ_NUMBER.captures(&head);
+            let number = found.as_ref().map(|n| dj_heading_number(&n[1]));
+            let after_number = found.as_ref().map_or("", |n| {
+                let rest = &head[n.get(1).expect("a number").end()..];
+                &rest[..rest.char_indices().nth(80).map_or(rest.len(), |(i, _)| i)]
+            });
+            let year = number.as_deref().and_then(|n| {
+                DJ_YEAR
+                    .find_iter(n)
+                    .map(|y| y.as_str())
+                    .find(|y| ("1977".."2100").contains(y))
+            });
             Heading {
-                date: number
+                date: found
                     .as_ref()
                     .and_then(|n| n.get(2))
                     .and_then(|du| french_date(&head[du.end()..]))
                     .or_else(|| {
+                        DJ_SHORT_DU
+                            .captures(after_number)
+                            .and_then(|d| lj_core::dates::parse_date_fr(&d[1]))
+                            .map(|d| d.to_string())
+                    })
+                    .or_else(|| {
                         DJ_DONE
                             .find_iter(text)
                             .find_map(|m| french_date(&text[m.end()..]))
+                    })
+                    .or_else(|| {
+                        let year = year?;
+                        DJ_DONE
+                            .find_iter(text)
+                            .find_map(|m| {
+                                let d = DJ_DAY_MONTH.captures(&text[m.end()..])?;
+                                lj_core::dates::parse_date_fr(&format!(
+                                    "{} {} {year}",
+                                    &d[1], &d[2]
+                                ))
+                            })
+                            .map(|d| d.to_string())
                     }),
-                number: number.map(|n| n[1].trim_end_matches(['.', ',', ':']).to_string()),
+                number,
             }
         }
         _ => Heading {
@@ -1032,15 +1094,52 @@ fn heading(source: &str, entry: &SiteEntry, court: &SiteCourt, text: &str) -> He
     }
 }
 
-/// A Djibouti Council ruling's number in its heading, and the « du » right after it.
+/// A Djibouti Council ruling's number in its heading, leading zeros OCR'd `O`, and its « du ».
 static DJ_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:d[ée]cision|proclamation)\s+n\s*[°º]\s*([0-9][^\s,;]*)(\s+du\s+)?")
-        .expect("regex")
+    Regex::new(
+        r"(?i)\b(?:d[ée]cision|proclamation)\s+n\s*[°º]\s*((?:[0-9]|O+[0-9])[^\s,;]*)(\s+du\s+)?",
+    )
+    .expect("regex")
 });
 /// Where a Djibouti Council ruling states the day it was given.
 static DJ_DONE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:fait\s+[àa]\s+djibouti,?\s+le|s[ée]ance\s+du)\s+").expect("regex")
+    Regex::new(
+        r"(?i)\b(?:fait\s+[àa]\s+djibouti\b[^\n]{0,60}?\ble|djibouti\s*,\s*le|s[ée]ance\s+du)\s+",
+    )
+    .expect("regex")
 });
+/// « du 03/01/05 » shortly after a heading's number.
+static DJ_SHORT_DU: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bdu\s+(\d{1,2}/\d{1,2}/\d{2})\b").expect("regex"));
+/// « 10 mars », its year left to the ruling's number.
+static DJ_DAY_MONTH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(\d{1,2})(?:er)?\s+([a-zéèêûô]+)\b").expect("regex"));
+static DJ_YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}").expect("regex"));
+
+/// A Djibouti Council upload whose heading numbers another ruling than its title does: the PDF
+/// is that other ruling, and the title's date is not its own.
+fn retitled(source: &str, entry: &SiteEntry, read: Option<&str>, listed: &str) -> bool {
+    let Some(read) = read.and_then(|n| dj_council_docket(n, listed)) else {
+        return false;
+    };
+    source == "cc-dj"
+        && !entry.numbers.is_empty()
+        && entry
+            .numbers
+            .iter()
+            .all(|n| dj_council_docket(n, listed).as_ref() != Some(&read))
+}
+
+/// A heading's number, « OO2 » read `002` and « 01/Conseil. Const./EXCEP » cut to `01`.
+fn dj_heading_number(raw: &str) -> String {
+    let zeros = raw.len() - raw.trim_start_matches(['O', 'o']).len();
+    let number = format!("{}{}", "0".repeat(zeros), &raw[zeros..]);
+    let kept: Vec<&str> = number
+        .split('/')
+        .take_while(|part| !part.chars().any(char::is_lowercase))
+        .collect();
+    kept.join("/").trim_end_matches(['.', ',', ':']).to_string()
+}
 
 /// A page of the Cour de cassation de Côte d'Ivoire's arrêts of one matter, on its e-services:
 /// cards holding the outcome, « ARRET N°249/24 », the subject, and the arrêt's PDF, named after
@@ -1327,6 +1426,182 @@ pub fn cc_ma_page(html: &str) -> Option<(String, Map<String, Value>)> {
     Some((html_text(body), fields))
 }
 
+/// The day of the Cour constitutionnelle d'Algérie's first decision; the Conseil
+/// constitutionnel it replaced gave its last on 5 August 2021.
+const CC_DZ_COUR_FROM: &str = "2021-11-28";
+
+/// A page of the Cour constitutionnelle d'Algérie's posts from its WordPress API, `_fields` id,
+/// link, title and content. A French post holds a decision or an avis titled « Décision n°
+/// 01/D.CC/23 du 29 Rabie Ethani 1445 correspondant au 13 novembre 2023 relative … », or an
+/// accordion of them, each panel a raw `[vc_tta_section title=… tab_id=…]` titled so. A decision
+/// is keyed by its Gregorian day and its number, else by its post and its rank there. The Arabic
+/// posts, the communiqués and the tables are left aside.
+pub fn cc_dz_listing(json: &str) -> Result<SiteListing> {
+    static PANEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)\[vc_tta_section\s+title=(.*?)\btab_id=[^\]]*\](.*?)\[/vc_tta_section\]")
+            .expect("regex")
+    });
+    static SHORTCODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[/?vc_[^\]]*\]").expect("regex"));
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(d[ée]cision|avis)(?:\s+du\s+conseil\s+constitutionnel)?\s+(?:n\s*[°º]\s*(.+?)\s*du\s*\d|du\s+\d)",
+        )
+        .expect("regex")
+    });
+    static GREGORIAN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)correspondant(?:\s+au)?\s+").expect("regex"));
+    static GLUED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d)(\pL)").expect("regex"));
+    let posts: Vec<Value> =
+        serde_json::from_str(json).map_err(|e| CoreError::Xml(format!("cc-dz posts: {e}")))?;
+    let mut listing = SiteListing::default();
+    for post in posts {
+        let rendered = |k: &str| {
+            post.get(k)
+                .and_then(|v| v.get("rendered"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (Some(id), Some(link)) = (
+            post.get("id").and_then(Value::as_i64),
+            post.get("link").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let title = inline_text(&rendered("title"));
+        if script_language(&title) == "ara" {
+            continue;
+        }
+        let content = rendered("content");
+        let mut items: Vec<(String, &str)> = PANEL
+            .captures_iter(&content)
+            .map(|p| {
+                let title = inline_text(p.get(1).map_or("", |m| m.as_str()));
+                let title = title.trim_matches(|c: char| {
+                    c.is_whitespace() || matches!(c, '»' | '«' | '"' | '″' | '“' | '”')
+                });
+                (title.to_string(), p.get(2).map_or("", |m| m.as_str()))
+            })
+            .collect();
+        if items.is_empty() {
+            items.push((title, content.as_str()));
+        }
+        for (rank, (title, body)) in items.into_iter().enumerate() {
+            let Some(heading) = HEADING.captures(&title) else {
+                continue;
+            };
+            let kind = heading[1].to_lowercase();
+            let number = heading.get(2).map(|n| {
+                n.as_str()
+                    .split_whitespace()
+                    .collect::<String>()
+                    .trim_matches('/')
+                    .to_string()
+            });
+            let spaced = GLUED.replace_all(&title, "$1 $2");
+            let date = match GREGORIAN.find(&spaced) {
+                Some(m) => french_date(&spaced[m.end()..]),
+                None => date_after_du(&spaced),
+            };
+            let Some(date) = date else {
+                listing.unread.push(format!("{id} {title}"));
+                continue;
+            };
+            let body = SHORTCODE.replace_all(body, "\n");
+            let opening = folded_name(&title.chars().take(30).collect::<String>());
+            let html = match folded_name(&html_text(&body)).starts_with(&opening) {
+                true => body.into_owned(),
+                false => format!("<p>{}</p>\n{body}", html_escape::encode_text(&title)),
+            };
+            let court = match date.as_str() < CC_DZ_COUR_FROM {
+                true => "Conseil constitutionnel",
+                false => "Cour constitutionnelle",
+            };
+            let mut fields = Map::new();
+            fields.insert("court".into(), Value::String(court.into()));
+            fields.insert("kind".into(), Value::String(kind));
+            fields.insert("title".into(), Value::String(title.clone()));
+            listing.entries.push(SiteEntry {
+                id: match &number {
+                    Some(number) => format!("{date}/{number}"),
+                    None => format!("{date}/{id}-{}", rank + 1),
+                },
+                numbers: number.into_iter().collect(),
+                date: Some(date),
+                body: SiteBody::Html { html, pdf: None },
+                page_url: link.to_string(),
+                fields,
+            });
+        }
+    }
+    Ok(listing)
+}
+
+pub const CASSATION_TN_BASE: &str = "http://www.cassation.tn";
+
+/// A ruling's page on cassation.tn, the site's key for it in its URL: its subject, its number
+/// « 69638.24 », its day « 27.11.2024 », its matter and its PDF. No entry when the site holds no
+/// ruling under that key.
+pub fn cassation_tn_ruling(html: &str, page_url: &str) -> SiteListing {
+    static KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"%5Bexample%5D=([0-9]+)").expect("regex"));
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"<h4><u>(رقم القرار|التاريخ|المادة)</u>:\s*([^<]*?)\s*</h4>").expect("regex")
+    });
+    static SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?s)class="tx-upload-example"\s*>\s*<h3>([^<]*)</h3>"#).expect("regex")
+    });
+    static PDF: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"href="/?(fileadmin/user_upload/[^"]+\.pdf)""#).expect("regex")
+    });
+    let mut listing = SiteListing::default();
+    let Some(id) = KEY.captures(page_url).map(|k| k[1].to_string()) else {
+        return listing;
+    };
+    let field = |label: &str| {
+        FIELD
+            .captures_iter(html)
+            .find(|f| &f[1] == label)
+            .map(|f| inline_text(&f[2]))
+    };
+    let Some(number) = field("رقم القرار").filter(|n| !n.is_empty()) else {
+        return listing;
+    };
+    let date = field("التاريخ").and_then(|d| {
+        let mut parts = d.split('.').map(str::parse::<i16>);
+        let (Some(Ok(day)), Some(Ok(month)), Some(Ok(year))) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        jiff::civil::Date::new(year, month as i8, day as i8)
+            .ok()
+            .map(|d| d.to_string())
+    });
+    let block = html.split_once("tx-upload-example").map_or("", |(_, b)| b);
+    let (Some(date), Some(pdf)) = (date, PDF.captures(block)) else {
+        listing.unread.push(id);
+        return listing;
+    };
+    let mut fields = Map::new();
+    if let Some(subject) = SUBJECT.captures(html).map(|s| inline_text(&s[1])) {
+        fields.insert("subject".into(), Value::String(subject));
+    }
+    if let Some(matter) = field("المادة") {
+        fields.insert("matter".into(), Value::String(matter));
+    }
+    listing.entries.push(SiteEntry {
+        id,
+        numbers: vec![number],
+        date: Some(date),
+        body: SiteBody::Pdf(format!("{CASSATION_TN_BASE}/{}", &pdf[1])),
+        page_url: page_url.to_string(),
+        fields,
+    });
+    listing
+}
+
 pub struct SiteParsed {
     pub decision: Decision,
     pub source_fields: Value,
@@ -1371,11 +1646,12 @@ pub fn parse_site_decision(
         }));
     }
     let stated = heading(source, entry, court, &text);
-    let date = match &entry.date {
-        Some(date) => date.clone(),
-        None => stated
-            .date
-            .ok_or_else(|| fail("no date in its listing nor its heading"))?,
+    let date = match (&entry.date, stated.date) {
+        (Some(listed), Some(read)) if retitled(source, entry, stated.number.as_deref(), listed) => {
+            read
+        }
+        (Some(listed), _) => listed.clone(),
+        (None, read) => read.ok_or_else(|| fail("no date in its listing nor its heading"))?,
     };
     let numbered = stated.number.is_some();
     let mut numbers = stated
@@ -1558,6 +1834,30 @@ mod tests {
     }
 
     #[test]
+    fn a_cassation_tn_ruling_page_gives_its_number_day_matter_and_pdf() {
+        let url = "http://www.cassation.tn/x/?tx_uploadexample_piexample%5Bexample%5D=5422&tx_uploadexample_piexample%5Baction%5D=show";
+        let html = r#"<div class="tx-upload-example">
+<div class="tx-upload-example" >
+	<h3>سقوط الدعوى بمرور الزمن يتعلّق بالدعوى وليس بأصل الحق </h3>
+	<h4><u>رقم القرار</u>: 69638.24</h4>
+	<h4><u>التاريخ</u>: 27.11.2024</h4>
+	<h4><u>المادة</u>: مدني عام</h4>
+	<pre>وحيث أنّ الدفع</pre>
+	<a href="fileadmin/user_upload/69638%D9%85.pdf">PDF</a>"#;
+        let entry = &cassation_tn_ruling(html, url).entries[0];
+        assert_eq!(entry.id, "5422");
+        assert_eq!(entry.numbers, ["69638.24"]);
+        assert_eq!(entry.date.as_deref(), Some("2024-11-27"));
+        assert_eq!(entry.fields["matter"], "مدني عام");
+        assert_eq!(
+            entry.body,
+            SiteBody::Pdf("http://www.cassation.tn/fileadmin/user_upload/69638%D9%85.pdf".into())
+        );
+        let empty = r#"<div class="tx-upload-example"></div>"#;
+        assert!(cassation_tn_ruling(empty, url).entries.is_empty());
+    }
+
+    #[test]
     fn a_djibouti_ruling_is_dated_after_its_number_else_by_its_post() {
         let ruling = ejo_ruling(&djibouti_ruling(
             "Décision n° 1/2018/CC du 19 Février 2018 statuant sur une requête",
@@ -1674,6 +1974,66 @@ mod tests {
     }
 
     #[test]
+    fn a_djibouti_council_scan_is_dated_by_what_its_ocr_reads() {
+        let upload = |numbers: &[&str], date: Option<&str>| SiteEntry {
+            id: "2300".to_string(),
+            numbers: numbers.iter().map(|n| n.to_string()).collect(),
+            date: date.map(str::to_string),
+            body: SiteBody::Pdf("https://www.conseil-constitutionnel.dj/D.pdf".to_string()),
+            page_url: "https://www.conseil-constitutionnel.dj/d/".to_string(),
+            fields: Map::new(),
+        };
+        let read = |entry: &SiteEntry, text: &str| {
+            let parsed = parse_site_decision("cc-dj", entry, text, true).expect("a ruling");
+            (
+                parsed.decision.date_lecture.unwrap(),
+                parsed.decision.numero_dossiers.unwrap_or_default(),
+            )
+        };
+        let retitled = format!(
+            "DÉCISION N° 03/2026/CC du 21 avril 2026 portant proclamation des résultats\n{BODY}"
+        );
+        assert_eq!(
+            read(&upload(&["02/2026"], Some("2026-03-12")), &retitled),
+            ("2026-04-21".to_string(), vec!["03/2026/CC".to_string()])
+        );
+        let at_the_seat = format!(
+            "DECISION N°01/2002 DU CONSEIL\nCONSTITUTIONNEL\n{BODY}\n\
+             Fait à Djibouti au siège du Conseil Constitutionnel le 28/12/2002"
+        );
+        assert_eq!(
+            read(&upload(&["01/2002"], None), &at_the_seat).0,
+            "2002-12-28"
+        );
+        let yearless = format!(
+            "DECISION N°02/2011\n{BODY}\nDélibéré par le Conseil Constitutionnel dans sa séance \
+             du 10 mars, où siégeaient : M. AHMED IBRAHIM ABDI\nFait à Djibouti, le\nLe Président"
+        );
+        assert_eq!(read(&upload(&["02/2011"], None), &yearless).0, "2011-03-10");
+        let zeros_as_letters = format!(
+            "Djibouti, le 09 mars 2005\n\nDECISION N° OO2 DU 09 MARS DE L'AN\n2005\n{BODY}"
+        );
+        assert_eq!(
+            read(&upload(&["2/2002"], None), &zeros_as_letters),
+            (
+                "2005-03-09".to_string(),
+                vec!["002".to_string(), "02/2005/CC".to_string()]
+            )
+        );
+        let short_year = format!(
+            "DECISION N°01/Conseil. Const./EXCEP INC/05 du 03/01/05\n\n\
+             L'AN DEUX MILLES CINQ ET LE TROIS JANVIER\n{BODY}"
+        );
+        assert_eq!(
+            read(&upload(&["01"], None), &short_year),
+            (
+                "2005-01-03".to_string(),
+                vec!["01".to_string(), "01/2005/CC".to_string()]
+            )
+        );
+    }
+
+    #[test]
     fn a_benin_listing_card_gives_the_number_the_date_and_the_labelled_lines() {
         let listing = cc_bj_listing(BJ_CARDS);
         assert_eq!(listing.total, Some(7470));
@@ -1753,6 +2113,102 @@ mod tests {
         assert_eq!(
             html_text(html),
             "La Haute Cour Constitutionnelle,\nVu la Constitution ;"
+        );
+    }
+
+    #[test]
+    fn an_algerian_constitutional_post_is_cut_into_its_panels_each_keyed_by_its_day_and_number() {
+        let year = "<div class=\"pdfprnt-buttons\"><a href=\"x?print=pdf\"></a></div>\
+            <p>[vc_row][vc_column][vc_tta_accordion active_section=\u{a0}»\u{a0}»]\
+            [vc_tta_section title=\u{a0}»Décision n° 05 /D .CC/14 du 11 Joumada El Oula 1435 \
+            correspondant au 13 mars 2014 portant rejet de candidature\u{a0}» \
+            tab_id=\u{a0}»1615762011885-ff8ead7d-1a3a\u{a0}»][vc_column_text]Le Conseil constitutionnel,</p>\
+            <p>Vu la Constitution&nbsp;;</p>[/vc_column_text][/vc_tta_section]\
+            [vc_tta_section title=\u{a0}»Décision n°01/ D.CC/ du 12 Dhou El Hidja 1427 correspondant \
+            au 1 er janvier 2007&Prime; tab_id=\u{a0}»1615762011885-ff8ead7d-1a3a&Prime;]\
+            [vc_column_text]Le Conseil constitutionnel,[/vc_column_text][/vc_tta_section]\
+            [vc_tta_section title=\u{a0}»Décision n° 02/D.CC/EI/19 du 23 Rabie El Aouel \
+            1441correspondant au 20 novembre 2019relative à une exception\u{a0}» \
+            tab_id=\u{a0}»1617-c\u{a0}»]\
+            [vc_column_text]Le Conseil constitutionnel,[/vc_column_text][/vc_tta_section]\
+            [vc_tta_section title=\u{a0}»Décision du 12 safar 1418 correspondant au 17 juin 1997 \
+            relative à la loi n° 89-13 du 7 août 1989\u{a0}» tab_id=\u{a0}»1617-a\u{a0}»]\
+            [vc_column_text]Le Conseil constitutionnel,[/vc_column_text][/vc_tta_section]\
+            [vc_tta_section title=\u{a0}»Tableaux détaillés des résultats\u{a0}» tab_id=\u{a0}»1617-b\u{a0}»]\
+            [vc_column_text]Wilaya[/vc_column_text][/vc_tta_section][/vc_tta_accordion]";
+        let posts = serde_json::json!([
+            {"id": 1193, "link": "https://cour-constitutionnelle.dz/annee-2014/",
+             "title": {"rendered": "Année 2014"}, "content": {"rendered": year}},
+            {"id": 15350, "link": "https://cour-constitutionnelle.dz/decision-01/",
+             "title": {"rendered": "Décision n° 01/D.CC/23 du 29 Rabie Ethani 1445 correspondant au 13 novembre 2023 relative au règlement"},
+             "content": {"rendered": "<p>Décision n° 01/D.CC/23 du 29 Rabie Ethani 1445 correspondant au 13 novembre 2023 relative au règlement</p><p>La Cour constitutionnelle,</p>"}},
+            {"id": 15351, "link": "https://cour-constitutionnelle.dz/ar-01/",
+             "title": {"rendered": "قرار رقم 01/ق.م.د/23"}, "content": {"rendered": "<p>إن المحكمة الدستورية</p>"}},
+            {"id": 21822, "link": "https://cour-constitutionnelle.dz/communique/",
+             "title": {"rendered": "Communiqué relatif à la visite officielle"}, "content": {"rendered": "<p>texte</p>"}},
+            {"id": 797, "link": "https://cour-constitutionnelle.dz/avis-2004/",
+             "title": {"rendered": "Avis n° 02/A.LO/CC/04 du 6 Radjab 1425 relatif à la loi organique"},
+             "content": {"rendered": "<p>texte</p>"}}
+        ]);
+        let listing = cc_dz_listing(&posts.to_string()).expect("posts");
+        let rows: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.id.as_str(),
+                    e.numbers.join(" "),
+                    e.fields["court"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "2014-03-13/05/D.CC/14",
+                    "05/D.CC/14".into(),
+                    "Conseil constitutionnel"
+                ),
+                (
+                    "2007-01-01/01/D.CC",
+                    "01/D.CC".into(),
+                    "Conseil constitutionnel"
+                ),
+                (
+                    "2019-11-20/02/D.CC/EI/19",
+                    "02/D.CC/EI/19".into(),
+                    "Conseil constitutionnel"
+                ),
+                (
+                    "1997-06-17/1193-4",
+                    String::new(),
+                    "Conseil constitutionnel"
+                ),
+                (
+                    "2023-11-13/01/D.CC/23",
+                    "01/D.CC/23".into(),
+                    "Cour constitutionnelle"
+                ),
+            ]
+        );
+        assert_eq!(
+            listing.unread,
+            ["797 Avis n° 02/A.LO/CC/04 du 6 Radjab 1425 relatif à la loi organique"]
+        );
+        let text = |i: usize| match &listing.entries[i].body {
+            SiteBody::Html { html, .. } => html_text(html),
+            other => panic!("an HTML body: {other:?}"),
+        };
+        assert_eq!(
+            text(0),
+            "Décision n° 05 /D .CC/14 du 11 Joumada El Oula 1435 correspondant au 13 mars 2014 \
+             portant rejet de candidature\nLe Conseil constitutionnel,\nVu la Constitution ;"
+        );
+        assert_eq!(
+            text(4),
+            "Décision n° 01/D.CC/23 du 29 Rabie Ethani 1445 correspondant au 13 novembre 2023 \
+             relative au règlement\nLa Cour constitutionnelle,"
         );
     }
 
@@ -2060,6 +2516,11 @@ mod tests {
         let parsed = parse_site_decision("ccja", plain, &text, false).expect("a decision");
         assert_eq!(parsed.decision.date_lecture.as_deref(), Some("2013-03-07"));
         assert!(parse_site_decision("ccja", plain, BODY, false).is_err());
+        let text = format!(
+            "COUR COMMUNE DE JUSTICE\nAudience foraine publique du 02 octobre 2025\nArrêt N° 232/2025 du 02 octobre 2025\n{BODY}"
+        );
+        let parsed = parse_site_decision("ccja", plain, &text, false).expect("a decision");
+        assert_eq!(parsed.decision.date_lecture.as_deref(), Some("2025-10-02"));
     }
 
     #[test]
@@ -2189,6 +2650,14 @@ mod tests {
         assert_eq!(
             plateau.body,
             SiteBody::Pdf("https://www.cndj.ci/download/decision/pdf/458-2019.pdf".into())
+        );
+    }
+
+    #[test]
+    fn a_weekday_glued_to_its_day_leaves_the_date() {
+        assert_eq!(
+            french_date("Lundi21 janvier 2019").as_deref(),
+            Some("2019-01-21")
         );
     }
 

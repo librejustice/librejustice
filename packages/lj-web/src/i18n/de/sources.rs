@@ -6,7 +6,7 @@ const LICENCE_OUVERTE: &str = "https://www.etalab.gouv.fr/licence-ouverte-open-l
 pub const SOURCES: SourcesUi = SourcesUi {
     title: "Daten & Quellen - LibreJustice",
     heading: "Daten & Quellen",
-    intro: "LibreJustice führt öffentliche Rechtsdaten zusammen: Gerichtsentscheide, Erlasse (Gesetzbücher, Gesetze, Staatsverträge, Unionsrecht), Ausschreibungen des öffentlichen Beschaffungswesens und Register. Jede Quelle wird unten mit ihrer Herkunft und ihren Bedingungen für die Weiterverwendung vorgestellt. LibreJustice verändert deren Inhalt nicht und garantiert weder die Vollständigkeit noch die Aktualität des Datenbestands.",
+    intro: "LibreJustice führt öffentliche Rechtsdaten zusammen: Gerichtsentscheide, Erlasse (Gesetzbücher, Gesetze, Staatsverträge, Unionsrecht), Ausschreibungen des öffentlichen Beschaffungswesens und Register. Jede Quelle wird unten mit ihrer Herkunft und ihren Bedingungen für die Weiterverwendung vorgestellt. Sofern nicht anders angegeben, wird jede Quelle täglich übernommen. LibreJustice verändert deren Inhalt nicht und garantiert weder die Vollständigkeit noch die Aktualität des Datenbestands.",
     reuse: "Bedingungen für die Weiterverwendung: ",
     case_law: "Rechtsprechung",
     norms: "Erlasse",
@@ -17,7 +17,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Judilibre, Cour de cassation",
         body: &[
             &[
-                Text("Die Cour de cassation stellt die Entscheide der ordentlichen Gerichtsbarkeit (Cour de cassation, Berufungsgerichte, erstinstanzliche Gerichte, Handelsgerichte und Arbeitsgerichte) über die API Judilibre als Open Data bereit; sie werden vor der Veröffentlichung pseudonymisiert. LibreJustice übernimmt den gesamten Datenstrom und gleicht ihn täglich ab. Das Open-Data-Angebot der Justiz wird schrittweise ausgebaut: Die Strafentscheide erster Instanz sollen 2027 folgen ("),
+                Text("Die Cour de cassation stellt die Entscheide der ordentlichen Gerichtsbarkeit (Cour de cassation, Berufungsgerichte, erstinstanzliche Gerichte, Handelsgerichte und Arbeitsgerichte) über die API Judilibre als Open Data bereit; sie werden vor der Veröffentlichung pseudonymisiert. LibreJustice übernimmt sie alle. Das Open-Data-Angebot der Justiz wird schrittweise ausgebaut: Die Strafentscheide erster Instanz sollen 2027 folgen ("),
                 Link("https://www.justice.gouv.fr/documentation/open-data-decisions-justice", "Zeitplan der Öffnung"),
                 Text(")."),
             ],
@@ -33,7 +33,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Open Data der Verwaltungsjustiz, Conseil d'État",
         body: &[
             &[
-                Text("Die Entscheide der Verwaltungsgerichtsbarkeit (Conseil d'État, Verwaltungsberufungsgerichte, Verwaltungsgerichte) verbreitet der Conseil d'État als ZIP-Archive im XML-Format, die täglich aktualisiert und vor der Veröffentlichung pseudonymisiert werden. LibreJustice gleicht sie täglich ab. Der Datenstrom liefert den Volltext der Entscheide, aber weder die Regesten noch die Schlussanträge der Rapporteurs publics, die nicht als Open Data verbreitet werden. Die Regesten stammen aus ArianeWeb, das weiter unten beschrieben ist."),
+                Text("Die Entscheide der Verwaltungsgerichtsbarkeit (Conseil d'État, Verwaltungsberufungsgerichte, Verwaltungsgerichte) verbreitet der Conseil d'État als Open Data, vor der Veröffentlichung pseudonymisiert. Das Open-Data-Angebot liefert den Volltext der Entscheide, aber weder die Regesten noch die Schlussanträge der Rapporteurs publics, die nicht als Open Data verbreitet werden. Die Regesten stammen aus ArianeWeb, das weiter unten beschrieben ist."),
             ],
         ],
         reuse: &[
@@ -47,7 +47,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ArianeWeb, Conseil d'État",
         body: &[
             &[
-                Text("ArianeWeb ist die Rechtsprechungsdatenbank des Conseil d'État. LibreJustice übernimmt daraus die Regesten, die zu seinen Entscheiden verfasst werden (Bestand AJCE), die Angabe, ob Schlussanträge des Rapporteur public vorliegen, und einige Entscheide, die in den anderen Kanälen fehlen. LibreJustice ordnet sie den Entscheiden zu und gleicht sie täglich ab. Die vom Conseil d'État veröffentlichte Liste der Leitentscheide liefert zudem den Namen der darin aufgeführten Entscheide."),
+                Text("ArianeWeb ist die Rechtsprechungsdatenbank des Conseil d'État. LibreJustice übernimmt daraus die Regesten, die zu seinen Entscheiden verfasst werden (Bestand AJCE), die Angabe, ob Schlussanträge des Rapporteur public vorliegen, und einige Entscheide, die in den anderen Kanälen fehlen. Die vom Conseil d'État veröffentlichte Liste der Leitentscheide liefert zudem den Namen der darin aufgeführten Entscheide."),
             ],
         ],
         reuse: &[
@@ -60,7 +60,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ConsiliaWeb, Conseil d'État",
         body: &[
             &[
-                Text("ConsiliaWeb ist die Datenbank der Gutachten, die der Conseil d'État der Regierung und dem Parlament zu Gesetzesentwürfen, Dekreten und den ihm vorgelegten Fragen erstattet. LibreJustice übernimmt täglich die Gutachten, welche die Datenbank veröffentlicht, mit dem Text ihres Originaldokuments und führt sie unter dem Conseil d'État in beratender Besetzung."),
+                Text("ConsiliaWeb ist die Datenbank der Gutachten, die der Conseil d'État der Regierung und dem Parlament zu Gesetzesentwürfen, Dekreten und den ihm vorgelegten Fragen erstattet. LibreJustice übernimmt die Gutachten, welche die Datenbank veröffentlicht."),
             ],
         ],
         reuse: &[
@@ -73,7 +73,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Websites der Verwaltungsgerichte und der Verwaltungsberufungsgerichte",
         body: &[
             &[
-                Text("Jedes Verwaltungsgericht und jedes Verwaltungsberufungsgericht veröffentlicht auf seiner Website unter «Dernières décisions» Entscheide, die erst später oder gar nicht ins Open-Data-Angebot gelangen. LibreJustice übernimmt jeden als PDF beigefügten Entscheid so, wie ihn das Gericht veröffentlicht hat. Sobald das Open-Data-Angebot denselben Entscheid enthält, tritt dessen Text an die Stelle des PDF. Die Übernahme erfolgt täglich."),
+                Text("Jedes Verwaltungsgericht und jedes Verwaltungsberufungsgericht veröffentlicht auf seiner Website unter «Dernières décisions» Entscheide, die erst später oder gar nicht ins Open-Data-Angebot gelangen. LibreJustice übernimmt jeden Entscheid so, wie ihn das Gericht veröffentlicht hat."),
             ],
         ],
         reuse: &[
@@ -84,7 +84,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Website des Conseil constitutionnel",
         body: &[
             &[
-                Text("Der Conseil constitutionnel veröffentlicht seine Entscheide auf seiner Website mehrere Wochen, bevor sie in den Bestand CONSTIT der DILA gelangen. LibreJustice übernimmt täglich die Entscheide, welche die Website ankündigt und die dieser Bestand noch nicht enthält. Sobald die DILA denselben Entscheid verbreitet, tritt ihr Text an die Stelle des bisherigen."),
+                Text("Der Conseil constitutionnel veröffentlicht seine Entscheide auf seiner Website mehrere Wochen, bevor sie in den Bestand CONSTIT der DILA gelangen. LibreJustice übernimmt die Entscheide, welche die Website ankündigt und die dieser Bestand noch nicht enthält."),
             ],
         ],
         reuse: &[
@@ -97,7 +97,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "CNDA, Cour nationale du droit d'asile",
         body: &[
             &[
-                Text("Die Entscheide der CNDA sind weder in Judilibre noch im Open-Data-Angebot der Verwaltungsjustiz enthalten. LibreJustice übernimmt jene, die das Gericht auf seiner Website veröffentlicht, samt der Regeste, die es dazu verfasst. Der Volltext wird aus dem beigefügten Dokument extrahiert. Die Übernahme erfolgt täglich."),
+                Text("Die Entscheide der CNDA sind weder in Judilibre noch im Open-Data-Angebot der Verwaltungsjustiz enthalten. LibreJustice übernimmt jene, die das Gericht auf seiner Website veröffentlicht, samt der Regeste, die es dazu verfasst."),
             ],
         ],
         reuse: &[
@@ -110,10 +110,10 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Défenseur des droits",
         body: &[
             &[
-                Text("Der Défenseur des droits veröffentlicht in seiner juristischen Datenbank seine Entscheide und jene der Behörden, deren Nachfolge er 2011 angetreten hat: die HALDE, die CNDS, der Défenseur des enfants und der Médiateur de la République. LibreJustice übernimmt daraus die Entscheide mit ihrer Kurzbeschreibung. Der Volltext wird aus dem beigefügten Dokument extrahiert. Die Übernahme erfolgt täglich."),
+                Text("Der Défenseur des droits veröffentlicht in seiner juristischen Datenbank seine Entscheide und jene der Behörden, deren Nachfolge er 2011 angetreten hat: die HALDE, die CNDS, der Défenseur des enfants und der Médiateur de la République. LibreJustice übernimmt daraus die Entscheide mit ihrer Kurzbeschreibung."),
             ],
             &[
-                Text("Dort veröffentlicht er auch die Urteile in Verfahren, an denen er sich beteiligt hat, von ihm selbst pseudonymisiert. LibreJustice übernimmt jene der französischen erstinstanzlichen Gerichte und der Berufungsgerichte, ausser in Verfahren, die eine minderjährige Person betreffen, und ordnet sie dem Entscheid zu, wenn dieser bereits aus einer anderen Quelle bekannt ist."),
+                Text("Dort veröffentlicht er auch die Urteile in Verfahren, an denen er sich beteiligt hat, von ihm selbst pseudonymisiert. LibreJustice übernimmt jene der französischen erstinstanzlichen Gerichte und der Berufungsgerichte, ausser in Verfahren, die eine minderjährige Person betreffen."),
             ],
         ],
         reuse: &[
@@ -126,7 +126,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Autorité de la concurrence",
         body: &[
             &[
-                Text("Die Autorité de la concurrence veröffentlicht auf data.gouv.fr den Volltext ihrer Entscheide und jener des Conseil de la concurrence seit 1988. LibreJustice übernimmt daraus die Entscheide in streitigen Verfahren, die vorsorglichen Massnahmen und die Entscheide der Zusammenschlusskontrolle. Die Gutachten werden nicht übernommen. Die Übernahme erfolgt wöchentlich, im Rhythmus des Datensatzes."),
+                Text("Die Autorité de la concurrence veröffentlicht auf data.gouv.fr den Volltext ihrer Entscheide und jener des Conseil de la concurrence seit 1988. LibreJustice übernimmt daraus die Entscheide in streitigen Verfahren, die vorsorglichen Massnahmen und die Entscheide der Zusammenschlusskontrolle. Die Gutachten werden nicht übernommen. Die Übernahme erfolgt wöchentlich."),
             ],
         ],
         reuse: &[
@@ -138,7 +138,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Autorité des marchés financiers",
         body: &[
             &[
-                Text("Die Entscheide der Commission des sanctions der AMF sind in keinem anderen Kanal verfügbar. LibreJustice übernimmt jene, welche die Behörde auf ihrer Website veröffentlicht. Der Volltext wird aus dem beigefügten Dokument extrahiert. Die Übernahme erfolgt täglich."),
+                Text("Die Entscheide der Commission des sanctions der AMF sind in keinem anderen Kanal verfügbar. LibreJustice übernimmt jene, welche die Behörde auf ihrer Website veröffentlicht."),
             ],
             &[
                 Text("Seit 2017 kann ein Entscheid festlegen, wie lange er ohne Anonymisierung online bleibt. LibreJustice entfernt ihn vor diesem Zeitpunkt und übernimmt danach die anonymisierte Fassung, welche die Behörde anschliessend veröffentlicht."),
@@ -150,11 +150,36 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text(". Quelle: Autorité des marchés financiers, amf-france.org, täglich aktualisiert. ©Autorité des marchés financiers, alle Rechte vorbehalten."),
         ],
     },
+    cada: SourceCopy {
+        title: "Commission d'accès aux documents administratifs",
+        body: &[
+            &[
+                Text("Die CADA veröffentlicht auf data.gouv.fr alle ihre Stellungnahmen und Ratschläge seit 2013 sowie eine Auswahl der früheren Jahre, etwa zwei Jahre nach ihrer Sitzung. Auf ihrer Website veröffentlicht sie zudem eine Auswahl ihrer jüngsten Stellungnahmen. LibreJustice übernimmt beides."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte"),
+            Text(" für die Datei auf data.gouv.fr; frei weiterverwendbare öffentliche Informationen im Sinne des Code des relations entre le public et l'administration für die Stellungnahmen der Website."),
+        ],
+    },
+    ccomptes: SourceCopy {
+        title: "Juridictions financières",
+        body: &[
+            &[
+                Text("Der Cour des comptes veröffentlicht auf seiner Website neben seinen Berichten die Entscheidungen der französischen Finanzgerichte: Urteile der regionalen und territorialen Rechnungskammern, Urteile des Cour des comptes, des Cour d'appel financière seit 2023 und des Cour de discipline budgétaire et financière bis 2022. LibreJustice übernimmt diese Entscheidungen, jede mit Datum, Gericht und Link zu ihrer Seite."),
+            ],
+        ],
+        reuse: &[
+            Text("Wiedergabe erlaubt mit Angabe von www.ccomptes.fr als Quelle, mit Datum, Titel und Spruchkörper jedes Dokuments, ohne Inhalt oder Tragweite zu verändern, gemäß den "),
+            Link("https://www.ccomptes.fr/fr/mentions-legales", "rechtlichen Hinweisen des Cour des comptes"),
+            Text("."),
+        ],
+    },
     dila_case_law: SourceCopy {
         title: "DILA, Rechtsprechungsbestände",
         body: &[
             &[
-                Text("Die Direction de l'information légale et administrative verbreitet auch Bestände von Entscheiden. LibreJustice übernimmt daraus JADE (Verwaltungsrechtsprechung, darunter der Conseil d'État mit seinen Regesten), CONSTIT (Entscheide des Conseil constitutionnel), CNIL (Beschlüsse der CNIL, darunter ihre Sanktionen) sowie die Bestände CASS, INCA und CAPP der ordentlichen Gerichtsbarkeit. JADE, CONSTIT und CNIL werden täglich abgeglichen. Ein Entscheid, der über mehrere Kanäle eingeht, hat nur einen Eintrag."),
+                Text("Die Direction de l'information légale et administrative verbreitet auch Bestände von Entscheiden. LibreJustice übernimmt daraus JADE (Verwaltungsrechtsprechung, darunter der Conseil d'État mit seinen Regesten), CONSTIT (Entscheide des Conseil constitutionnel), CNIL (Beschlüsse der CNIL, darunter ihre Sanktionen) sowie die Bestände CASS, INCA und CAPP der ordentlichen Gerichtsbarkeit."),
             ],
         ],
         reuse: &[
@@ -166,12 +191,51 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "HUDOC, Europäischer Gerichtshof für Menschenrechte",
         body: &[
             &[
-                Text("Der Europäische Gerichtshof für Menschenrechte verbreitet seine Urteile und Entscheide in seiner Datenbank HUDOC. LibreJustice übernimmt daraus die französische und die englische Fassung und gleicht sie täglich ab."),
+                Text("Der Europäische Gerichtshof für Menschenrechte verbreitet seine Urteile und Entscheide in seiner Datenbank HUDOC. LibreJustice übernimmt daraus die französische und die englische Fassung."),
             ],
         ],
         reuse: &[
             Text("Der Gerichtshof erlaubt die Wiedergabe seiner Texte mit Quellenangabe, unentgeltlich und zu privaten, Informations- und Bildungszwecken. Jede andere Nutzung bedarf seiner schriftlichen Genehmigung ("),
             Link("https://www.echr.coe.int/fr/copyright-and-disclaimer", "Bedingungen des Gerichtshofs"),
+            Text(")."),
+        ],
+    },
+    hudoc_esc: SourceCopy {
+        title: "HUDOC, Europäischer Ausschuss für soziale Rechte",
+        body: &[
+            &[
+                Text("Der Europarat verbreitet die Entscheide des Europäischen Ausschusses für soziale Rechte über Kollektivbeschwerden, zu Zulässigkeit, Begründetheit und Sofortmassnahmen, in seiner Datenbank HUDOC. LibreJustice übernimmt daraus die französische und die englische Fassung, mit den Sondervoten."),
+            ],
+        ],
+        reuse: &[
+            Text("Der Europarat erlaubt die Wiedergabe der Inhalte seiner Websites mit Quellenangabe, unentgeltlich und zu privaten, Informations- und Bildungszwecken. Jede andere Nutzung bedarf seiner schriftlichen Genehmigung ("),
+            Link("https://www.coe.int/fr/web/portal/copyright-licensing-permissions", "Bedingungen des Europarats"),
+            Text(")."),
+        ],
+    },
+    undl: SourceCopy {
+        title: "Digitale Bibliothek der Vereinten Nationen",
+        body: &[
+            &[
+                Text("Auffassungen und Entscheide der acht UN-Ausschüsse, die Individualbeschwerden prüfen, vom Menschenrechtsausschuss bis zum Ausschuss gegen das Verschwindenlassen, und Stellungnahmen der Arbeitsgruppe für willkürliche Inhaftierungen, verbreitet in der Digitalen Bibliothek der Vereinten Nationen. LibreJustice übernimmt daraus die französische und die englische Fassung."),
+            ],
+        ],
+        reuse: &[
+            Text("Die Dokumente mit einem UN-Dokumentensymbol sind gemeinfrei ("),
+            Link("https://undocs.org/ST/AI/189/Add.9/Rev.2", "Verwaltungsanweisung ST/AI/189/Add.9/Rev.2"),
+            Text(")."),
+        ],
+    },
+    icj: SourceCopy {
+        title: "Internationaler Gerichtshof",
+        body: &[
+            &[
+                Text("Urteile, Gutachten und Beschlüsse des Internationalen Gerichtshofs seit 1948, mit den Sondervoten und Erklärungen seiner Richter, veröffentlicht auf der Website des Gerichtshofs. LibreJustice übernimmt daraus die französische und die englische Fassung, ohne die Beschlüsse, die Fristen festsetzen oder verlängern."),
+            ],
+        ],
+        reuse: &[
+            Text("Die Informationen der Website des Gerichtshofs dürfen nicht zu gewerblichen Zwecken wiedergegeben oder genutzt werden ("),
+            Link("https://www.icj-cij.org/disclaimer", "Nutzungsbedingungen"),
             Text(")."),
         ],
     },
@@ -190,7 +254,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "DILA, Rechtsdatenbanken des Staates",
         body: &[
             &[
-                Text("Die Direction de l'information légale et administrative verbreitet die Datenbanken des französischen Rechts als Open Data. LibreJustice übernimmt daraus LEGI (konsolidierte Gesetzbücher und Gesetze, artikelweise versioniert: Jeder Artikel lässt sich in der geltenden Fassung oder zu einem früheren Datum lesen), das JORF (Journal officiel, darunter die durch Dekret veröffentlichten Staatsverträge), KALI (nationale Gesamtarbeitsverträge) und CIRCULAIRES (Kreisschreiben und Weisungen der Ministerien). Diese Bestände werden täglich anhand der Änderungslieferungen der DILA abgeglichen."),
+                Text("Die Direction de l'information légale et administrative verbreitet die Datenbanken des französischen Rechts als Open Data. LibreJustice übernimmt daraus LEGI (konsolidierte Gesetzbücher und Gesetze, artikelweise versioniert: Jeder Artikel lässt sich in der geltenden Fassung oder zu einem früheren Datum lesen), das JORF (Journal officiel, darunter die durch Dekret veröffentlichten Staatsverträge), KALI (nationale Gesamtarbeitsverträge) und CIRCULAIRES (Kreisschreiben und Weisungen der Ministerien)."),
             ],
         ],
         reuse: &[
@@ -202,7 +266,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "EUR-Lex, Unionsrecht und EuGH",
         body: &[
             &[
-                Text("Das Amt für Veröffentlichungen der Europäischen Union verbreitet das Unionsrecht und die Rechtsprechung der Unionsgerichte. LibreJustice übernimmt daraus die Verordnungen und Richtlinien und, bei konsolidierten Rechtsakten, deren aufeinanderfolgende Fassungen: Jeder Artikel lässt sich zum gewünschten Datum lesen. Zudem übernimmt LibreJustice die Urteile, Beschlüsse und Schlussanträge der Generalanwältinnen und Generalanwälte des Gerichtshofs der Europäischen Union, in der Verfahrenssprache, auf Französisch und auf Englisch. Beide Bestände werden täglich abgeglichen."),
+                Text("Das Amt für Veröffentlichungen der Europäischen Union verbreitet das Unionsrecht und die Rechtsprechung der Unionsgerichte. LibreJustice übernimmt daraus die Verordnungen und Richtlinien und, bei konsolidierten Rechtsakten, deren aufeinanderfolgende Fassungen: Jeder Artikel lässt sich zum gewünschten Datum lesen. Zudem übernimmt LibreJustice die Urteile, Beschlüsse und Schlussanträge der Generalanwältinnen und Generalanwälte des Gerichtshofs der Europäischen Union, in der Verfahrenssprache, auf Französisch und auf Englisch."),
             ],
         ],
         reuse: &[
@@ -210,6 +274,227 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Link("https://eur-lex.europa.eu/content/legal-notice/legal-notice.html", "rechtlichen Hinweis von EUR-Lex"),
             Text(". Die konsolidierten Fassungen stehen unter der Lizenz CC BY 4.0."),
         ],
+    },
+    service_public: SourceCopy {
+        title: "Service-Public, praktische Merkblätter",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Merkblätter « Vos droits » von Service-Public, der Website der französischen Verwaltung."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte 2.0"),
+            Text(", mit Angabe der Quelle und des Datums der letzten Aktualisierung."),
+        ],
+    },
+    fedlex: SourceCopy {
+        title: "Fedlex, Bundesrecht der Schweiz",
+        body: &[
+            &[
+                Text("Fedlex ist die Publikationsplattform des Bundesrechts, betrieben von der Bundeskanzlei. LibreJustice übernimmt daraus die geltenden Erlasse der Systematischen Rechtssammlung auf Französisch, mit ihren aufeinanderfolgenden Fassungen, und die Erlasse der Amtlichen Sammlung, die sie veröffentlicht oder geändert haben."),
+            ],
+        ],
+        reuse: &[
+            Text("Gesetze und andere amtliche Erlasse sind nach schweizerischem Urheberrecht nicht geschützt (Art. 5 URG)."),
+        ],
+    },
+    swiss_cantons: SourceCopy {
+        title: "Kantonale Gesetzgebungen der Schweiz",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die geltenden Erlasse der Schweizer Kantone mit ihren Fassungen: jene von neunzehn Kantonen aus LexWork, jene der Waadt aus der BLV und jene von Genf, Zürich, dem Tessin, Neuenburg, Schwyz und dem Jura aus den Kopien von LexFind."),
+            ],
+        ],
+        reuse: &[
+            Text("Amtliche Erlasse sind nach schweizerischem Urheberrecht nicht geschützt (Art. 5 URG)."),
+        ],
+    },
+    justel: SourceCopy {
+        title: "Justel und Belgisches Staatsblatt, belgisches Recht",
+        body: &[
+            &[
+                Text("Justel, die Gesetzgebungsdatenbank des FÖD Justiz, und das Belgische Staatsblatt veröffentlichen das Recht des Föderalstaats, der Regionen und der Gemeinschaften. LibreJustice übernimmt daraus die föderalen, Brüsseler und gemeinschaftlichen Erlasse mit ihren Fassungen und ihrer Veröffentlichung im Staatsblatt."),
+            ],
+        ],
+        reuse: &[
+            Text("Amtliche Akte der Behörden sind nicht urheberrechtlich geschützt (Art. XI.172 § 2 des belgischen Wirtschaftsgesetzbuches)."),
+        ],
+    },
+    vlaamse_codex: SourceCopy {
+        title: "Vlaamse Codex, flämisches Recht",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Erlasse der Flämischen Region und der Flämischen Gemeinschaft, die der Vlaamse Codex veröffentlicht."),
+            ],
+        ],
+        reuse: &[
+            Text("Modellicentie Gratis Hergebruik v1.0 der flämischen Regierung, mit Angabe der Quelle."),
+        ],
+    },
+    gallilex_dglex: SourceCopy {
+        title: "Gallilex und DGLex, Französische und Deutschsprachige Gemeinschaft",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Erlasse der Französischen Gemeinschaft, die Justel nicht führt, aus "),
+                Link("https://gallilex.cfwb.be/", "Gallilex"),
+                Text(", und den deutschen Text jener der Deutschsprachigen Gemeinschaft aus "),
+                Link("https://ostbelgienlive.be/", "DGLex"),
+                Text("."),
+            ],
+        ],
+        reuse: &[
+            Text("Amtliche Akte der Behörden sind nicht urheberrechtlich geschützt (Art. XI.172 § 2 des belgischen Wirtschaftsgesetzbuches)."),
+        ],
+    },
+    legilux: SourceCopy {
+        title: "Legilux, luxemburgisches Recht",
+        body: &[
+            &[
+                Text("Legilux ist das offizielle Portal des luxemburgischen Rechts. LibreJustice übernimmt daraus die geltenden Erlasse, jene, die nur das Mémorial veröffentlicht, und die Urteile des Verfassungsgerichtshofs."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/licenses/by/4.0/deed.fr", "CC BY 4.0"),
+            Text("."),
+        ],
+    },
+    wetten_overheid: SourceCopy {
+        title: "wetten.overheid.nl, niederländisches Recht",
+        body: &[
+            &[
+                Text("wetten.overheid.nl veröffentlicht das konsolidierte niederländische Recht, das Basiswettenbestand. LibreJustice übernimmt daraus die Regelungen."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/publicdomain/zero/1.0/deed.fr", "CC0 1.0"),
+            Text("."),
+        ],
+    },
+    justice_laws: SourceCopy {
+        title: "Justice Laws, kanadisches Bundesrecht",
+        body: &[
+            &[
+                Text("Die Justice Laws Website des kanadischen Justizministeriums veröffentlicht die konsolidierten Bundesgesetze und -verordnungen. LibreJustice übernimmt jedes Gesetz und jede Verordnung auf Französisch und Englisch, mit ihren früheren Fassungen."),
+            ],
+        ],
+        reuse: &[
+            Text("Open Government Licence (Kanada). Das Dekret über die Vervielfältigung der Bundesgesetzgebung und der Entscheide der vom Bund errichteten Gerichte (TR/97-5) erlaubt die Wiedergabe der Bundesgesetze und -verordnungen ohne Kosten und ohne Genehmigung, sofern deren Richtigkeit gewährleistet ist und die Wiedergabe nicht als amtliche Fassung ausgegeben wird."),
+        ],
+    },
+    canada_treaties: SourceCopy {
+        title: "Verträge Kanadas",
+        body: &[
+            &[
+                Text("Global Affairs Canada veröffentlicht die bilateralen und multilateralen Verträge Kanadas. LibreJustice übernimmt ihren französischen Text."),
+            ],
+        ],
+        reuse: &[],
+    },
+    canadian_provinces: SourceCopy {
+        title: "Gesetze der kanadischen Provinzen und Territorien",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Gesetze und Verordnungen von "),
+                Link("https://www.ontario.ca/lois", "Ontario"),
+                Text(", "),
+                Link("https://www.bclaws.gov.bc.ca/", "British Columbia"),
+                Text(", "),
+                Link("https://kings-printer.alberta.ca/", "Alberta"),
+                Text(", "),
+                Link("https://lois.gnb.ca/", "New Brunswick"),
+                Text(" und "),
+                Link("https://laws.yukon.ca/", "Yukon"),
+                Text(", auf Französisch, wo eine Fassung besteht."),
+            ],
+        ],
+        reuse: &[
+            Text("Freie Wiedergabe nach den Bedingungen jeder Provinz; King's Printer Licence für British Columbia."),
+        ],
+    },
+    algeria_journal: SourceCopy {
+        title: "Amtsblatt der Republik Algerien",
+        body: &[
+            &[
+                Text("Das Generalsekretariat der Regierung veröffentlicht das Amtsblatt auf Französisch und auf Arabisch, der massgebenden Fassung. LibreJustice übernimmt die seit 1962 erschienenen Ausgaben in beiden Fassungen, in Erlasse aufgeteilt."),
+            ],
+        ],
+        reuse: &[],
+    },
+    benin_laws: SourceCopy {
+        title: "Nationalversammlung und Generalsekretariat der Regierung, beninisches Recht",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Gesetze Benins, die das "),
+                Link("https://documentation-anbenin.org/", "Dokumentationszentrum der Nationalversammlung"),
+                Text(" veröffentlicht, und die Gesetze und Ordonnances, die das "),
+                Link("https://sgg.gouv.bj/", "Generalsekretariat der Regierung"),
+                Text(" veröffentlicht."),
+            ],
+        ],
+        reuse: &[],
+    },
+    cnlegis: SourceCopy {
+        title: "CNLEGIS, madagassisches Recht",
+        body: &[
+            &[
+                Text("Das CNLEGIS veröffentlicht die Gesetzes- und Verordnungstexte Madagaskars. LibreJustice übernimmt daraus die Gesetze, Ordonnances, Dekrete und Arrêtés auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    adala: SourceCopy {
+        title: "Adala, marokkanisches Recht",
+        body: &[
+            &[
+                Text("Adala, das Rechtsportal des marokkanischen Justizministeriums, veröffentlicht die Gesetzes- und Verordnungstexte. LibreJustice übernimmt daraus die Texte auf Französisch, mit ihrer arabischen Fassung, wo sie besteht."),
+            ],
+        ],
+        reuse: &[],
+    },
+    morocco_bulletin: SourceCopy {
+        title: "Amtsblatt des Königreichs Marokko",
+        body: &[
+            &[
+                Text("Das Generalsekretariat der Regierung veröffentlicht das Bulletin officiel auf Arabisch und in seiner amtlichen französischen Übersetzung. LibreJustice übernimmt die französische Ausgabe seit 1949, in Erlasse aufgeteilt."),
+            ],
+        ],
+        reuse: &[],
+    },
+    senegallii: SourceCopy {
+        title: "SenegalLII, senegalesisches Recht",
+        body: &[
+            &[
+                Text("SenegalLII veröffentlicht die Gesetzgebung Senegals. LibreJustice übernimmt daraus die Texte."),
+            ],
+        ],
+        reuse: &[],
+    },
+    togo_journal: SourceCopy {
+        title: "Amtsblatt der Republik Togo",
+        body: &[
+            &[
+                Text("Die Website des Amtsblatts von Togo veröffentlicht seine Ausgaben mit ihrem Text und ihrem Inhaltsverzeichnis. LibreJustice übernimmt die Ausgaben, in Erlasse aufgeteilt."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_codes: SourceCopy {
+        title: "Justizministerium, tunesische Gesetzbücher",
+        body: &[
+            &[
+                Text("Das tunesische Justizministerium veröffentlicht die geltenden Gesetzbücher. LibreJustice übernimmt daraus acht Gesetzbücher auf Französisch und Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_journal: SourceCopy {
+        title: "Amtsblatt der Republik Tunesien",
+        body: &[
+            &[
+                Text("jort.tn veröffentlicht das Amtsblatt der Republik Tunesien seit 1957 in französischer Übersetzung und auf Arabisch, der massgebenden Fassung. LibreJustice übernimmt die französische Ausgabe und die arabische Ausgabe jener Nummern, die jort.tn nicht auf Französisch veröffentlicht, in Erlasse aufgeteilt."),
+            ],
+        ],
+        reuse: &[],
     },
     curia: SourceCopy {
         title: "Curia, Website des Gerichtshofs der Europäischen Union",
@@ -228,7 +513,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Europäische Kommission, Wettbewerbsfälle",
         body: &[
             &[
-                Text("Die Europäische Kommission veröffentlicht ihre Entscheide zu Kartellen und zum Missbrauch einer marktbeherrschenden Stellung, zu Zusammenschlüssen, staatlichen Beihilfen, digitalen Märkten und drittstaatlichen Subventionen. LibreJustice übernimmt jeden veröffentlichten Entscheid mit seinem Dokument, in der Originalsprache, auf Französisch und auf Englisch. Die Übernahme erfolgt täglich."),
+                Text("Die Europäische Kommission veröffentlicht ihre Entscheide zu Kartellen und zum Missbrauch einer marktbeherrschenden Stellung, zu Zusammenschlüssen, staatlichen Beihilfen, digitalen Märkten und drittstaatlichen Subventionen. LibreJustice übernimmt jeden veröffentlichten Entscheid mit seinem Dokument, in der Originalsprache, auf Französisch und auf Englisch."),
             ],
         ],
         reuse: &[
@@ -242,10 +527,10 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "JuriCAF, Association des hautes juridictions de cassation francophones",
         body: &[
             &[
-                Text("JuriCAF ist die Rechtsprechungsdatenbank der AHJUCAF, die von den angeschlossenen obersten Gerichten gespeist wird. LibreJustice übernimmt daraus die Entscheide, die keine offizielle Quelle online verbreitet: oberste Gerichte von rund dreissig Ländern sowie regionale afrikanische Gerichte (OHADA, UEMOA, CEMAC, CEDEAO, Afrikanischer Gerichtshof für Menschenrechte und Rechte der Völker). Die Übernahme erfolgt täglich."),
+                Text("JuriCAF ist die Rechtsprechungsdatenbank der AHJUCAF, die von den angeschlossenen obersten Gerichten gespeist wird. LibreJustice übernimmt daraus die Entscheide, die keine offizielle Quelle online verbreitet: oberste Gerichte von rund dreissig Ländern sowie regionale afrikanische Gerichte (OHADA, UEMOA, CEMAC, CEDEAO, Afrikanischer Gerichtshof für Menschenrechte und Rechte der Völker)."),
             ],
             &[
-                Text("Liefert JuriCAF zu einem Entscheid nur die Referenz, übernimmt LibreJustice den Text aus einer Kopie des Entscheids, wie ihn das Gericht gefällt hat. Die Urteile der Cour suprême de Madagascar und die marokkanischen Entscheide in arabischer Sprache, die jurisprudence.ma veröffentlicht hat, stammen aus Kopien, die das Internet Archive aufbewahrt. Die Urteile der Gerichte von Burkina Faso und Kongo werden so übernommen, wie das jeweilige Gericht sie gefällt hat."),
+                Text("Die Urteile der Cour suprême de Madagascar und die marokkanischen Entscheide in arabischer Sprache, die jurisprudence.ma veröffentlicht hat, stammen aus Kopien, die das Internet Archive aufbewahrt."),
             ],
         ],
         reuse: &[
@@ -293,7 +578,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Juportal, belgische Rechtsprechung",
         body: &[
             &[
-                Text("Juportal ist die öffentliche Datenbank der belgischen Rechtsprechung, betrieben vom FÖD Justiz. LibreJustice übernimmt daraus die auf Französisch ergangenen Entscheide: Kassationshof, Verfassungsgerichtshof, Staatsrat, Appellationshöfe, Arbeitsgerichtshöfe und Gerichte. Die Übernahme erfolgt täglich."),
+                Text("Juportal ist die öffentliche Datenbank der belgischen Rechtsprechung, betrieben vom FÖD Justiz. LibreJustice übernimmt daraus die auf Französisch und Niederländisch ergangenen Entscheide: Kassationshof, Verfassungsgerichtshof, Staatsrat, Appellationshöfe, Arbeitsgerichtshöfe und Gerichte."),
             ],
         ],
         reuse: &[
@@ -304,7 +589,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Rechtspraak.nl, niederländische Rechtsprechung",
         body: &[
             &[
-                Text("Rechtspraak.nl ist die Website der niederländischen Justiz, die die pseudonymisierten Entscheide der Gerichte als offene Daten veröffentlicht. LibreJustice übernimmt daraus die Entscheide des Hoge Raad, des Raad van State, der Centrale Raad van Beroep, des College van Beroep voor het bedrijfsleven, der Berufungsgerichte und der Bezirksgerichte. Die Übernahme erfolgt täglich."),
+                Text("Rechtspraak.nl ist die Website der niederländischen Justiz, die die pseudonymisierten Entscheide der Gerichte als offene Daten veröffentlicht. LibreJustice übernimmt daraus die Entscheide des Hoge Raad, des Raad van State, der Centrale Raad van Beroep, des College van Beroep voor het bedrijfsleven, der Berufungsgerichte und der Bezirksgerichte."),
             ],
         ],
         reuse: &[
@@ -315,7 +600,18 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "CCE, Rat für Ausländerstreitsachen (Belgien)",
         body: &[
             &[
-                Text("Der Rat für Ausländerstreitsachen ist das belgische Verwaltungsgericht für das Aufenthalts- und Asylrecht der Ausländerinnen und Ausländer. Er veröffentlicht seine Urteile anonymisiert auf seiner Website. LibreJustice übernimmt daraus die Urteile auf Französisch, Niederländisch und Deutsch, deren Text aus dem veröffentlichten PDF extrahiert wird. Die Übernahme erfolgt täglich."),
+                Text("Der Rat für Ausländerstreitsachen ist das belgische Verwaltungsgericht für das Aufenthalts- und Asylrecht der Ausländerinnen und Ausländer. Er veröffentlicht seine Urteile anonymisiert auf seiner Website. LibreJustice übernimmt daraus die Urteile auf Französisch, Niederländisch und Deutsch, deren Text aus dem veröffentlichten PDF extrahiert wird."),
+            ],
+        ],
+        reuse: &[
+            Text("Amtliche Akte der Behörden sind nicht urheberrechtlich geschützt (Art. XI.172 § 2 des belgischen Wirtschaftsgesetzbuches)."),
+        ],
+    },
+    raadvst_consetat: SourceCopy {
+        title: "Staatsrat (Belgien)",
+        body: &[
+            &[
+                Text("Der Staatsrat ist das oberste Verwaltungsgericht Belgiens. Er veröffentlicht seine Entscheide auf seiner Website, auf Französisch, Niederländisch und Deutsch, mit ihren Übersetzungen. LibreJustice übernimmt daraus die Entscheide, deren Text aus dem veröffentlichten PDF extrahiert wird."),
             ],
         ],
         reuse: &[
@@ -326,7 +622,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "data.public.lu, luxemburgische Rechtsprechung",
         body: &[
             &[
-                Text("Die Justizverwaltung des Grossherzogtums Luxemburg veröffentlicht wöchentlich auf data.public.lu, dem luxemburgischen Portal für offene Daten, die pseudonymisierten Entscheide der ordentlichen Gerichtsbarkeit. LibreJustice übernimmt daraus die Entscheide der Cour de cassation, der Cour d'appel, der Bezirksgerichte Luxemburg und Diekirch, der Friedensgerichte und des Conseil supérieur de la sécurité sociale. Die Übernahme erfolgt täglich."),
+                Text("Die Justizverwaltung des Grossherzogtums Luxemburg veröffentlicht wöchentlich auf data.public.lu, dem luxemburgischen Portal für offene Daten, die pseudonymisierten Entscheide der ordentlichen Gerichtsbarkeit. LibreJustice übernimmt daraus die Entscheide der Cour de cassation, der Cour d'appel, der Bezirksgerichte Luxemburg und Diekirch, der Friedensgerichte und des Conseil supérieur de la sécurité sociale."),
             ],
         ],
         reuse: &[
@@ -336,15 +632,27 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text("."),
         ],
     },
-    supreme_court_canada: SourceCopy {
-        title: "Cour suprême du Canada",
+    canadian_court_sites: SourceCopy {
+        title: "Websites kanadischer Gerichte",
         body: &[
             &[
-                Text("Die Website der Cour suprême du Canada verbreitet deren seit 1970 gefällte Urteile auf Französisch und Englisch. LibreJustice übernimmt daraus die französische Fassung. Die Übernahme erfolgt täglich."),
+                Text("Die "),
+                Link("https://decisions.scc-csc.ca/scc-csc/scc-csc/fr/nav_date.do", "Cour suprême du Canada"),
+                Text(", die "),
+                Link("https://decisions.fca-caf.gc.ca/fca-caf/decisions/fr/nav_date.do", "Cour d'appel fédérale"),
+                Text(", die "),
+                Link("https://decisions.fct-cf.gc.ca/fc-cf/decisions/fr/nav_date.do", "Cour fédérale"),
+                Text(", die "),
+                Link("https://decision.tcc-cci.gc.ca/tcc-cci/decisions/fr/nav_date.do", "Cour canadienne de l'impôt"),
+                Text(" und die "),
+                Link("https://decisions.cmac-cacm.ca/cmac-cacm/cmac-cacm/fr/nav_date.do", "Cour d'appel de la cour martiale du Canada"),
+                Text(" veröffentlichen ihre Entscheide auf ihrer Website auf Französisch und Englisch, der "),
+                Link("https://coadecisions.ontariocourts.ca/coa/coa/en/nav_date.do", "Court of Appeal for Ontario"),
+                Text(" auf Englisch. LibreJustice übernimmt daraus die neueren Entscheide."),
             ],
         ],
         reuse: &[
-            Text("Das Dekret über die Vervielfältigung der Bundesgesetzgebung und der Entscheide der vom Bund errichteten Gerichte (TR/97-5) erlaubt ihre Wiedergabe ohne Kosten und ohne Genehmigung, sofern deren Richtigkeit gewährleistet ist und die Wiedergabe nicht als amtliche Fassung ausgegeben wird."),
+            Text("Das Dekret über die Vervielfältigung der Bundesgesetzgebung und der Entscheide der vom Bund errichteten Gerichte (TR/97-5) erlaubt die Wiedergabe der Entscheide der Bundesgerichte ohne Kosten und ohne Genehmigung, sofern deren Richtigkeit gewährleistet ist und die Wiedergabe nicht als amtliche Fassung ausgegeben wird."),
         ],
     },
     a2aj: SourceCopy {
@@ -360,23 +668,93 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text("."),
         ],
     },
-    african_court_sites: SourceCopy {
-        title: "Websites afrikanischer Gerichte",
+    algeria_courts: SourceCopy {
+        title: "Cour constitutionnelle (Algerien)",
         body: &[
             &[
-                Text("Mehrere Gerichte veröffentlichen ihre Entscheide auf ihrer eigenen Website: die "),
-                Link("https://courconstitutionnelle.bj/fr/decisions", "Cour constitutionnelle du Bénin"),
-                Text(", der "),
-                Link("https://www.conseil-constitutionnel.ci/decisions", "Conseil constitutionnel de Côte d'Ivoire"),
-                Text(", der "),
-                Link("https://www.conseil-constitutionnel.dj/decisions/", "Conseil constitutionnel de Djibouti"),
-                Text(", die "),
-                Link("https://www.hcc.gov.mg/", "Haute Cour constitutionnelle de Madagascar"),
-                Text(", die "),
-                Link("https://jurisprudence.justice.gov.mg/", "Cour de cassation de Madagascar"),
-                Text(" und der "),
-                Link("https://www.african-court.org/ajudata/latest-decisions/judgments", "Afrikanische Gerichtshof für Menschenrechte und Rechte der Völker"),
-                Text(". LibreJustice übernimmt daraus die auf Französisch ergangenen Entscheide so, wie das jeweilige Gericht sie veröffentlicht hat."),
+                Text("Die Cour constitutionnelle Algeriens veröffentlicht auf ihrer Website ihre Entscheide und Gutachten seit 2021 sowie jene des Conseil constitutionnel, der ihr vorausging, seit 1989. LibreJustice übernimmt die auf Französisch veröffentlichten Entscheide und Gutachten."),
+            ],
+        ],
+        reuse: &[],
+    },
+    benin_courts: SourceCopy {
+        title: "Cour constitutionnelle (Benin)",
+        body: &[
+            &[
+                Text("Die Cour constitutionnelle von Benin veröffentlicht ihre Entscheide auf ihrer Website. LibreJustice übernimmt sie auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    cote_divoire_courts: SourceCopy {
+        title: "Gerichte von Côte d'Ivoire",
+        body: &[
+            &[
+                Text("Der "),
+                Link("https://www.conseil-constitutionnel.ci/decisions", "Conseil constitutionnel"),
+                Text(" und die "),
+                Link("https://eservices.courdecassation.ci/search/stoppages?matter=civ_com", "Cour de cassation"),
+                Text(" von Côte d'Ivoire veröffentlichen ihre Entscheide auf ihrer Website. Das "),
+                Link("https://www.cndj.ci/jurisprudences", "Centre national de documentation juridique"),
+                Text(" stellt Sammlungen von Entscheiden frei zugänglich bereit, die 2017 bis 2019 in Abidjan von der Cour d'appel und dem Tribunal de commerce gefällt wurden. LibreJustice übernimmt diese Entscheide auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    djibouti_courts: SourceCopy {
+        title: "Conseil constitutionnel (Dschibuti)",
+        body: &[
+            &[
+                Text("Der Conseil constitutionnel von Dschibuti veröffentlicht seine Entscheide auf seiner Website. LibreJustice übernimmt sie auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    madagascar_courts: SourceCopy {
+        title: "Gerichte Madagaskars",
+        body: &[
+            &[
+                Text("Die "),
+                Link("https://www.hcc.gov.mg/", "Haute Cour constitutionnelle"),
+                Text(" und die "),
+                Link("https://jurisprudence.justice.gov.mg/", "Cour de cassation"),
+                Text(" von Madagaskar veröffentlichen ihre Entscheide auf ihrer Website. LibreJustice übernimmt sie auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    morocco_courts: SourceCopy {
+        title: "Cour constitutionnelle (Marokko)",
+        body: &[
+            &[
+                Text("Die Cour constitutionnelle von Marokko veröffentlicht auf ihrer Website ihre Entscheide seit 2017, jene des Conseil constitutionnel von 1994 bis 2017 und jene der Verfassungskammer der Cour suprême von 1963 bis 1994. LibreJustice übernimmt sie auf Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    tunisia_courts: SourceCopy {
+        title: "Cour de cassation (Tunesien)",
+        body: &[
+            &[
+                Text("Die Cour de cassation von Tunesien veröffentlicht auf ihrer Website ihre seit 1991 gefällten Urteile. LibreJustice übernimmt sie auf Arabisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    ccja: SourceCopy {
+        title: "OHADA, Gemeinsamer Gerichtshof für Justiz und Schiedsgerichtsbarkeit",
+        body: &[
+            &[
+                Text("Die OHADA veröffentlicht die Entscheide ihres Gemeinsamen Gerichtshofs für Justiz und Schiedsgerichtsbarkeit in ihrer digitalen Bibliothek. LibreJustice übernimmt sie auf Französisch."),
+            ],
+        ],
+        reuse: &[],
+    },
+    african_court: SourceCopy {
+        title: "Afrikanischer Gerichtshof für Menschenrechte und Rechte der Völker",
+        body: &[
+            &[
+                Text("Der Afrikanische Gerichtshof für Menschenrechte und Rechte der Völker veröffentlicht seine Urteile und Gutachten auf seiner Website. LibreJustice übernimmt sie auf Französisch."),
             ],
         ],
         reuse: &[],
@@ -387,7 +765,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
             &[
                 Text("Das "),
                 Link("https://www.journalofficiel.dj/", "Amtsblatt der Republik Dschibuti"),
-                Text(" veröffentlicht seine seit 1900 erschienenen Ausgaben online. LibreJustice übernimmt jeden Text mit der Ausgabe, in der er erschienen ist, und ordnet die Entscheide des Conseil constitutionnel der Rechtsprechung zu. LibreJustice gleicht es täglich ab."),
+                Text(" veröffentlicht seine seit 1900 erschienenen Ausgaben online. LibreJustice übernimmt jeden Text und ordnet die Entscheide des Conseil constitutionnel der Rechtsprechung zu."),
             ],
         ],
         reuse: &[],
@@ -396,7 +774,29 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Legalis, Digitalrecht",
         body: &[
             &[
-                Text("Legalis veröffentlicht seit 1995 Gerichtsentscheide zum Digitalrecht, die es selbst pseudonymisiert. LibreJustice übernimmt daraus den Text der Entscheide und ordnet ihn dem Entscheid zu, wenn dieser bereits aus einer anderen Quelle bekannt ist. Die Übernahme erfolgt täglich."),
+                Text("Legalis veröffentlicht seit 1995 Gerichtsentscheide zum Digitalrecht, die es selbst pseudonymisiert. LibreJustice übernimmt daraus die Entscheide."),
+            ],
+        ],
+        reuse: &[],
+    },
+    gallica: SourceCopy {
+        title: "Gallica, Recueil des arrêts du Conseil d'État",
+        body: &[
+            &[
+                Text("Gallica, die digitale Bibliothek der Bibliothèque nationale de France, stellt die Bände des Recueil des arrêts du Conseil d'État, des sogenannten Recueil Lebon, von 1848 bis 1954 bereit. LibreJustice teilt den Text, den Gallica auf ihren Seiten erkannt hat, in Entscheide des Conseil d'État und des Tribunal des conflits auf, mit Nummer, Datum, Spruchkörper und Seite des Recueil."),
+            ],
+        ],
+        reuse: &[
+            Text("Quellenangabe « Source gallica.bnf.fr / BnF » ("),
+            Link("https://gallica.bnf.fr/edit/und/conditions-dutilisation-des-contenus-de-gallica", "Nutzungsbedingungen von Gallica"),
+            Text(")."),
+        ],
+    },
+    rgd: SourceCopy {
+        title: "Revue générale du droit",
+        body: &[
+            &[
+                Text("Die Revue générale du droit veröffentlicht online Entscheide des Conseil d'État und des Tribunal des conflits vom 19. Jahrhundert bis heute, unter dem Namen, unter dem man sie zitiert. LibreJustice übernimmt daraus den Text und diesen Namen."),
             ],
         ],
         reuse: &[],
@@ -417,7 +817,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BOSS, Verwaltungspraxis zu den Sozialabgaben",
         body: &[
             &[
-                Text("Das Bulletin officiel de la sécurité sociale enthält die Verwaltungspraxis zu den Sozialversicherungsbeiträgen und Sozialabgaben, die für die Verwaltung verbindlich ist. LibreJustice übernimmt daraus jede Rubrik, Randziffer für Randziffer, mit den früheren Fassungen, welche die Website aufbewahrt: Jede Randziffer lässt sich in der geltenden Fassung oder zu einem früheren Datum lesen. Die Übernahme erfolgt täglich."),
+                Text("Das Bulletin officiel de la sécurité sociale enthält die Verwaltungspraxis zu den Sozialversicherungsbeiträgen und Sozialabgaben, die für die Verwaltung verbindlich ist. LibreJustice übernimmt daraus jede Rubrik, Randziffer für Randziffer, mit den früheren Fassungen, welche die Website aufbewahrt: Jede Randziffer lässt sich in der geltenden Fassung oder zu einem früheren Datum lesen."),
             ],
         ],
         reuse: &[
@@ -433,7 +833,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
             &[
                 Text("Die Ministerien veröffentlichen ihre Kreisschreiben, Weisungen und Mitteilungen auf den Websites, die "),
                 Local("/norm/fr/code-des-relations-entre-le-public-et-l-administration/d312-11", "Artikel D. 312-11 des Code des relations entre le public et l'administration"),
-                Text(" bezeichnet. LibreJustice übernimmt die Amtsblätter der Ministerien für Ökologie, Justiz, Streitkräfte, Landwirtschaft, Gesundheit und Arbeit, Kultur, auswärtige Angelegenheiten, Bildung, Hochschulwesen, Sport, Inneres und Wirtschaft sowie die Kreisschreiben des öffentlichen Dienstes. Jeder Text wird mit seinen Daten, seiner NOR-Nummer, falls vorhanden, und dem Link zu seiner Publikation übernommen. Die Übernahme erfolgt täglich."),
+                Text(" bezeichnet. LibreJustice übernimmt die Amtsblätter der Ministerien für Ökologie, Justiz, Streitkräfte, Landwirtschaft, Gesundheit und Arbeit, Kultur, auswärtige Angelegenheiten, Bildung, Hochschulwesen, Sport, Inneres und Wirtschaft sowie die Kreisschreiben des öffentlichen Dienstes."),
             ],
         ],
         reuse: &[
@@ -446,13 +846,27 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "ACPR, amtliches Register",
         body: &[
             &[
-                Text("Die Autorité de contrôle prudentiel et de résolution veröffentlicht ihre Rechtsakte in ihrem amtlichen Register. LibreJustice übernimmt jeden dieser Rechtsakte; die Weisungen, Empfehlungen, Stellungnahmen, Merkblätter und Leitlinien erscheinen zudem unter den Erlassen, wobei ihr Text aus dem veröffentlichten PDF gelesen wird. Die Übernahme erfolgt täglich."),
+                Text("Die Autorité de contrôle prudentiel et de résolution veröffentlicht ihre Rechtsakte in ihrem amtlichen Register. LibreJustice übernimmt jeden dieser Rechtsakte; die Weisungen, Empfehlungen, Stellungnahmen, Merkblätter und Leitlinien erscheinen zudem unter den Erlassen."),
             ],
         ],
         reuse: &[
             Text("frei weiterverwendbare öffentliche Informationen ("),
             Local("/norm/fr/code-des-relations-entre-le-public-et-l-administration/l321-1", "Artikel L. 321-1 des Code des relations entre le public et l'administration"),
             Text(")."),
+        ],
+    },
+    cnil: SourceCopy {
+        title: "CNIL, Website cnil.fr",
+        body: &[
+            &[
+                Text("Die Commission nationale de l'informatique et des libertés veröffentlicht auf ihrer Website ihre Merkblätter, Leitfäden, Fragen und Antworten, die Antworten von CNIL Direct, Musterschreiben und Mitteilungen. LibreJustice übernimmt jede dieser Seiten; die Merkblätter, Leitfäden und Antworten erscheinen zudem unter den Erlassen, neben den Beschlüssen der CNIL."),
+            ],
+        ],
+        reuse: &[
+            Link("https://creativecommons.org/licenses/by-nd/4.0/deed.de", "CC BY-ND 4.0"),
+            Text(", gemäss den "),
+            Link("https://www.cnil.fr/fr/mentions-legales", "rechtlichen Hinweisen der CNIL"),
+            Text("; jede übernommene Seite nennt ihre Adresse und den Tag ihres Abrufs."),
         ],
     },
     jafbase: SourceCopy {
@@ -483,7 +897,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Cairn",
         body: &[
             &[
-                Text("Die Entscheidbesprechungen in Droit Ouvrier und in der Revue critique de droit international privé werden anhand der Metadaten, die Cairn veröffentlicht, mit den besprochenen Entscheiden verknüpft. Die Artikel bleiben auf Cairn, einige davon nur für Abonnentinnen und Abonnenten zugänglich, und LibreJustice übernimmt nur den Link."),
+                Text("Die Entscheidbesprechungen in Droit Ouvrier und in der Revue critique de droit international privé werden mit den besprochenen Entscheiden verknüpft. Die Artikel bleiben auf Cairn, einige davon nur für Abonnentinnen und Abonnenten zugänglich, und LibreJustice übernimmt nur den Link."),
             ],
         ],
         reuse: &[
@@ -498,7 +912,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
                 Link("https://dsf.hypotheses.org/", "Droit du travail et de la protection sociale"),
                 Text(" und "),
                 Link("https://m2dsplille.hypotheses.org/", "Droit de la protection sociale"),
-                Text(" der Universität Lille werden auf dieselbe Weise verknüpft, anhand der Metadaten, die OpenEdition veröffentlicht."),
+                Text(" der Universität Lille werden auf dieselbe Weise verknüpft."),
             ],
         ],
         reuse: &[
@@ -509,7 +923,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Actualité juridique du dommage corporel",
         body: &[
             &[
-                Text("Die Kommentare dieser Zeitschrift der Universität Lumière Lyon 2 werden anhand der Seite des jeweiligen Artikels mit den Entscheiden verknüpft, die sie besprechen."),
+                Text("Die Kommentare dieser Zeitschrift der Universität Lumière Lyon 2 werden mit den Entscheiden verknüpft, die sie besprechen."),
             ],
         ],
         reuse: &[
@@ -520,7 +934,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BOAMP",
         body: &[
             &[
-                Text("Die laufenden Ausschreibungen und die Zuschläge des Bulletin officiel des annonces des marchés publics werden täglich erfasst."),
+                Text("Die laufenden Ausschreibungen und die Zuschläge des Bulletin officiel des annonces des marchés publics."),
             ],
         ],
         reuse: &[
@@ -532,7 +946,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "TED",
         body: &[
             &[
-                Text("Die französischen Publikationen von TED, dem Supplement zum Amtsblatt der Europäischen Union, werden täglich erfasst."),
+                Text("Die französischen Publikationen von TED, dem Supplement zum Amtsblatt der Europäischen Union."),
             ],
         ],
         reuse: &[
@@ -557,7 +971,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Plattformen der Auftraggeber",
         body: &[
             &[
-                Text("LibreJustice erfasst auch die elektronischen Beschaffungsplattformen der Auftraggeber, auf denen viele Aufträge im vereinfachten Verfahren erscheinen, die im BOAMP fehlen. Eine Ausschreibung, die über mehrere Kanäle erscheint, ergibt einen einzigen Eintrag, der auf die Unterlagen auf der Plattform des Auftraggebers verweist."),
+                Text("LibreJustice erfasst auch die elektronischen Beschaffungsplattformen der Auftraggeber, auf denen viele Aufträge im vereinfachten Verfahren erscheinen, die im BOAMP fehlen. Jede Ausschreibung verweist auf die Unterlagen auf der Plattform des Auftraggebers."),
             ],
         ],
         reuse: &[],
@@ -602,7 +1016,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "API Recherche d'entreprises",
         body: &[
             &[
-                Text("Diese staatliche Schnittstelle speist das Annuaire des entreprises. Beim Aufruf liest die Seite eines Unternehmens dort dessen aktuelle Identitätsdaten, seine Leitungsorgane und seine Finanzdaten ab."),
+                Text("Diese staatliche Schnittstelle speist das Annuaire des entreprises. Die Seite eines Unternehmens zeigt von dort dessen aktuelle Identitätsdaten, seine Leitungsorgane und seine Finanzdaten."),
             ],
         ],
         reuse: &[],
@@ -611,7 +1025,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "BODACC",
         body: &[
             &[
-                Text("Das von der DILA herausgegebene Bulletin officiel des annonces civiles et commerciales macht die Eintragungen, Änderungen, Verkäufe und Insolvenzverfahren der Unternehmen bekannt. Die Seite eines Unternehmens zeigt diese Meldungen in zeitlicher Abfolge, abgerufen im Moment der Anzeige."),
+                Text("Das von der DILA herausgegebene Bulletin officiel des annonces civiles et commerciales macht die Eintragungen, Änderungen, Verkäufe und Insolvenzverfahren der Unternehmen bekannt. Die Seite eines Unternehmens zeigt diese Meldungen in zeitlicher Abfolge."),
             ],
         ],
         reuse: &[

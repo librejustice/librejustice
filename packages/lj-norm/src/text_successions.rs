@@ -36,14 +36,15 @@ static SUCCESSIONS: LazyLock<Vec<Succession>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The text a citation of `uid` naming no version reads in a decision of `date`: the
-/// predecessor before `since`, none until `settled` or without a date, else `uid`.
+/// The text a citation of `uid` naming no version reads in a decision of `date`: what its
+/// predecessor reads on that date before `since`, none until `settled` or without a date,
+/// else `uid`.
 pub fn version_on(uid: &str, date: Option<Date>) -> Option<&str> {
     let Some(s) = SUCCESSIONS.iter().find(|s| s.successor == uid) else {
         return Some(uid);
     };
     match date? {
-        d if d < s.since => Some(s.predecessor),
+        d if d < s.since => version_on(s.predecessor, Some(d)),
         d if d < s.settled => None,
         _ => Some(uid),
     }
@@ -55,6 +56,14 @@ pub fn replaced_on(uid: &str) -> Option<Date> {
         .iter()
         .find(|s| s.predecessor == uid)
         .map(|s| s.since)
+}
+
+/// The text that replaced `uid` under its name.
+pub fn successor_of(uid: &str) -> Option<&'static str> {
+    SUCCESSIONS
+        .iter()
+        .find(|s| s.predecessor == uid)
+        .map(|s| s.successor)
 }
 
 /// The day `uid` came into force replacing its predecessor.
@@ -81,5 +90,16 @@ mod tests {
         assert_eq!(on("2023-05-16"), Some(AUS_2010));
         assert_eq!(version_on(AUS_2010, None), None);
         assert_eq!(version_on(AUS_1997, None), Some(AUS_1997));
+    }
+
+    #[test]
+    fn a_code_replaced_twice_reads_the_one_in_force_on_the_decision_date() {
+        let on = |d: &str| version_on("MA/CODE-PROCEDURE-CIVILE", Some(d.parse().unwrap()));
+        assert_eq!(on("1970-06-01"), Some("MA/CODE-PROCEDURE-CIVILE-1913"));
+        assert_eq!(on("1976-06-01"), None);
+        assert_eq!(on("1990-06-01"), Some("MA/CODE-PROCEDURE-CIVILE-1974"));
+        assert_eq!(on("2026-08-22"), Some("MA/CODE-PROCEDURE-CIVILE-1974"));
+        assert_eq!(on("2027-06-01"), None);
+        assert_eq!(on("2031-08-23"), Some("MA/CODE-PROCEDURE-CIVILE"));
     }
 }

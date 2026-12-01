@@ -65,6 +65,35 @@ struct Rows {
     bindings: Vec<HashMap<String, Value>>,
 }
 
+/// A treaty Luxembourg is party to, as the Ministry of Foreign Affairs files it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LuTreaty {
+    /// `ST2014008`, the Ministry's number.
+    pub id: String,
+    pub page: String,
+    /// Its French title, its place and day of signature at its end.
+    pub title: String,
+    /// `2014-12-16`.
+    pub signed: Option<String>,
+    pub bilateral: bool,
+    /// The French PDF of the act approving it, the Mémorial printing the treaty after the act.
+    pub approval_pdf: Option<String>,
+}
+
+/// A ruling of the Cour constitutionnelle, as the Mémorial publishes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LuRuling {
+    /// Its work's ELI after `eli/etat/leg/`: `acc/2026/07/03/a323`.
+    pub key: String,
+    pub day: NaiveDate,
+    pub title: String,
+    pub issue: String,
+    pub hid: Option<String>,
+    /// None when the issue's PDF is its only file.
+    pub xml_url: Option<String>,
+    pub modified: Option<NaiveDate>,
+}
+
 /// An act in force, with its states: its consolidated ones, else the file it was published as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegiluxWork {
@@ -157,6 +186,185 @@ SELECT ?date ?url ?modified WHERE {{
         self.paced.text(url).await
     }
 
+    /// The Mémorial issue's PDF, `None` when the portal answers 404.
+    pub async fn issue_pdf(&self, issue: &str) -> Result<Option<Vec<u8>>> {
+        let url = issue_pdf_url(issue)?;
+        self.paced.send_found(|| self.paced.http.get(&url)).await
+    }
+
+    /// Every treaty the Ministry of Foreign Affairs files, with the French PDF of the act approving it.
+    pub async fn treaties(&self) -> Result<Vec<LuTreaty>> {
+        let mut treaties: Vec<LuTreaty> = Vec::new();
+        for r in self
+            .table(
+                r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
+SELECT ?t ?id ?title ?sig ?bil (SAMPLE(?u) AS ?pdf) WHERE {
+  ?t a jolux:TreatyProcess ; jolux:titleTreaty ?title ; jolux:treatyId ?id .
+  OPTIONAL { ?t jolux:treatySignatureDate ?sig }
+  OPTIONAL { ?t jolux:bilateral ?bil }
+  OPTIONAL {
+    ?t jolux:approbationAct ?act . ?act jolux:isRealizedBy ?e .
+    ?e jolux:language <http://publications.europa.eu/resource/authority/language/FRA> ; jolux:isEmbodiedBy ?m .
+    ?m jolux:userFormat ?fmt ; jolux:isExemplifiedBy ?u .
+    FILTER(?fmt IN (<http://data.legilux.public.lu/resource/authority/user-format/pdf>, <http://data.legilux.public.lu/resource/authority/user-format/pdfa>))
+  }
+} GROUP BY ?t ?id ?title ?sig ?bil"#,
+            )
+            .await?
+        {
+            let (Some(page), Some(id), Some(title)) = (r.get("t"), r.get("id"), r.get("title"))
+            else {
+                continue;
+            };
+            treaties.push(LuTreaty {
+                id: id.trim().to_string(),
+                page: page.replacen("http://", "https://", 1),
+                title: title.split_whitespace().collect::<Vec<_>>().join(" "),
+                signed: r.get("sig").map(|d| d.chars().take(10).collect()),
+                bilateral: r.get("bil").is_some_and(|b| b == "1" || b == "true"),
+                approval_pdf: r.get("pdf").map(|u| filestore(u)),
+            });
+        }
+        treaties.sort_by(|a, b| a.id.cmp(&b.id));
+        treaties.dedup_by(|a, b| a.id == b.id);
+        Ok(treaties)
+    }
+
+    /// Every ruling of the Cour constitutionnelle the Mémorial published, oldest first.
+    pub async fn rulings(&self) -> Result<Vec<LuRuling>> {
+        let mut rulings = Vec::new();
+        for r in self
+            .table(
+                r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
+SELECT ?act ?date ?title ?issue ?hid (SAMPLE(?u) AS ?xml) (MAX(?mod) AS ?modified) WHERE {
+  ?act a jolux:Act ; jolux:typeDocument <http://data.legilux.public.lu/resource/authority/resource-type/ACC> ;
+       jolux:dateDocument ?date ; jolux:isPartOf ?issue ; jolux:isRealizedBy ?e .
+  OPTIONAL { ?act jolux:historicalLegalId ?hid }
+  ?e jolux:language <http://publications.europa.eu/resource/authority/language/FRA> ; jolux:title ?title .
+  OPTIONAL { ?e jolux:isEmbodiedBy ?m . ?m jolux:userFormat ?f ; jolux:isExemplifiedBy ?u .
+             FILTER(?f IN (<http://data.legilux.public.lu/resource/authority/user-format/xml>, <http://data.legilux.public.lu/resource/authority/user-format/xml-akomantoso>))
+             OPTIONAL { ?m <http://purl.org/dc/terms/modified> ?mod } }
+} GROUP BY ?act ?date ?title ?issue ?hid"#,
+            )
+            .await?
+        {
+            let (Some(act), Some(date), Some(title), Some(issue)) =
+                (r.get("act"), r.get("date"), r.get("title"), r.get("issue"))
+            else {
+                continue;
+            };
+            let key = act
+                .strip_suffix("/jo")
+                .map(work_key)
+                .transpose()?
+                .ok_or_else(|| SourceError::Invalid(format!("not a Legilux act: {act:?}")))?;
+            rulings.push(LuRuling {
+                key,
+                day: literal_day(date)?,
+                title: title.split_whitespace().collect::<Vec<_>>().join(" "),
+                issue: issue.clone(),
+                hid: r.get("hid").cloned(),
+                xml_url: r.get("xml").map(|u| filestore(u)),
+                modified: r.get("modified").map(|m| literal_day(m)).transpose()?,
+            });
+        }
+        rulings.sort_by(|a, b| (a.day, &a.key).cmp(&(b.day, &b.key)));
+        Ok(rulings)
+    }
+
+    /// A file of the portal, `None` when it answers 404.
+    pub async fn file(&self, url: &str) -> Result<Option<Vec<u8>>> {
+        self.paced.send_found(|| self.paced.http.get(url)).await
+    }
+
+    /// Every act of the Mémorial issues that publish the works `keys`, with its page id and title.
+    pub async fn issue_acts(&self, keys: &[String]) -> Result<Vec<IssueAct>> {
+        let mut acts = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for chunk in keys.chunks(200) {
+            let values: String = chunk
+                .iter()
+                .map(|k| format!("<{ELI}{}/jo> ", work_path(k)))
+                .collect();
+            for r in self
+                .table(&format!(
+                    r#"PREFIX jolux: <http://data.legilux.public.lu/resource/ontology/jolux#>
+SELECT DISTINCT ?issue ?act ?hid ?title WHERE {{
+  VALUES ?target {{ {values}}}
+  ?target jolux:isPartOf ?issue .
+  ?act jolux:isPartOf ?issue ; jolux:historicalLegalId ?hid .
+  OPTIONAL {{ ?act jolux:isRealizedBy ?e . ?e jolux:language <http://publications.europa.eu/resource/authority/language/FRA> ; jolux:title ?title }}
+}}"#
+                ))
+                .await?
+            {
+                let (Some(issue), Some(act), Some(hid)) = (r.get("issue"), r.get("act"), r.get("hid"))
+                else {
+                    continue;
+                };
+                if !seen.insert(act.clone()) {
+                    continue;
+                }
+                let key = act
+                    .strip_suffix("/jo")
+                    .map(work_key)
+                    .transpose()?
+                    .unwrap_or_else(|| act.clone());
+                acts.push(IssueAct {
+                    key,
+                    issue: issue.clone(),
+                    hid: hid.clone(),
+                    title: r.get("title").cloned().unwrap_or_default(),
+                });
+            }
+        }
+        Ok(acts)
+    }
+}
+
+/// An act of a Mémorial issue; `hid` is `1854B0081A`: year, series, printed page, place on it.
+#[derive(Debug, Clone)]
+pub struct IssueAct {
+    pub key: String,
+    pub issue: String,
+    pub hid: String,
+    pub title: String,
+}
+
+impl IssueAct {
+    /// The printed page the act opens on, and its place there.
+    pub fn page(&self) -> Option<(u32, String)> {
+        let rest = self.hid.get(5..)?;
+        Some((rest.get(..4)?.parse().ok()?, rest.get(4..)?.to_string()))
+    }
+}
+
+fn work_path(key: &str) -> String {
+    match key.starts_with("adm/") {
+        true => key.to_string(),
+        false => format!("leg/{key}"),
+    }
+}
+
+/// `eli-etat-leg-memorial-1872-a13-fr-pdf.pdf`, the name the portal files an issue's PDF under.
+pub fn issue_pdf_name(issue: &str) -> Result<String> {
+    let path = issue
+        .strip_prefix(ELI)
+        .ok_or_else(|| SourceError::Invalid(format!("not a Legilux issue: {issue:?}")))?;
+    Ok(format!("eli-etat-{}-fr-pdf.pdf", path.replace('/', "-")))
+}
+
+/// Where the portal serves the issue's PDF.
+pub fn issue_pdf_url(issue: &str) -> Result<String> {
+    let path = issue.strip_prefix(ELI).unwrap_or_default();
+    Ok(format!(
+        "{}eli/etat/{path}/fr/pdf/{}",
+        FILESTORE.1,
+        issue_pdf_name(issue)?
+    ))
+}
+
+impl LegiluxClient {
     async fn table(&self, query: &str) -> Result<Vec<HashMap<String, String>>> {
         let body = self
             .paced

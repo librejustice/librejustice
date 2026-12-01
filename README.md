@@ -1,13 +1,13 @@
 # LibreJustice
 
-**[librejustice.fr](https://librejustice.fr)**: a free search engine for French-language and European law, plus current public notices. It links case law from France's administrative and judicial courts to consolidated legal texts and makes them searchable in plain language on the web and through **MCP**.
+**[librejustice.fr](https://librejustice.fr)**: a free search engine for the case law, legal texts and official journals of European (France, Switzerland, Belgium, Luxembourg, the Netherlands, Monaco…) and African (Senegal, Morocco, Tunisia, Mali…) countries, Canada, the European Union, the Council of Europe and OHADA, plus current public notices. It links each decision to the texts it cites and makes them searchable in plain language on the web and through **MCP**.
 
-Free and open source. **~3.9 million decisions, ~2.1 million legal articles in force and ~1.8 million historical versions** in one database, linked article by article, resynchronised daily. That is the whole point: texts and case law live together, so there is no second server to plug in for the codes and no third one for the citation graph.
+Free and open source. **~5.9 million decisions and ~6.3 million legal articles in force** in one database, linked article by article, resynchronised daily. That is the whole point: texts and case law live together, so there is no second server to plug in for the codes and no third one for the citation graph.
 
 ## What you search
 
-- **Case law**: Conseil d'État, Cour de cassation, cours d'appel, administrative and judicial first-instance courts, Conseil constitutionnel, CNIL, CNDA (publicly released decisions only), Défenseur des droits, Autorité de la concurrence, Autorité des marchés financiers, Tribunal des conflits, ECHR, CJEU, European Commission competition decisions. Filters by court, date, outcome and cited articles.
-- **Legal texts**: codes and statutes **as they stood on any date** (consolidated versions with per-article history), the full Journal officiel, EU law, treaties and bilateral accords, collective agreements, BOFiP, circulaires, and the codes of 59 foreign countries.
+- **Case law**: Conseil d'État, Cour de cassation, cours d'appel, administrative and judicial first-instance courts, Conseil constitutionnel, CNIL, CNDA (publicly released decisions only), Défenseur des droits, Autorité de la concurrence, Autorité des marchés financiers, Commission d'accès aux documents administratifs, Tribunal des conflits, the financial courts (Cour des comptes, regional and territorial chambers of accounts, Cour d'appel financière, Cour de discipline budgétaire et financière), ECHR, European Committee of Social Rights, the UN treaty bodies and the Working Group on Arbitrary Detention, the International Court of Justice, CJEU, European Commission competition decisions, and the courts of other European (Switzerland, Belgium, Luxembourg, the Netherlands, Monaco) and African (Senegal, Morocco, Tunisia, Mali…) countries, of Canada and of OHADA. Filters by court, date, outcome and cited articles.
+- **Legal texts**: codes and statutes **as they stood on any date** (consolidated versions with per-article history), the full Journal officiel, EU law, treaties and bilateral accords, collective agreements, BOFiP, circulaires, Swiss, Belgian, Dutch, Luxembourg and Canadian law, the texts and journals of African states (Tunisia, Djibouti, Mali…), and the codes of 58 countries (family, personal status, civil…), many in French translation.
 - **Public notices**: open public procurement opportunities from BOAMP and buyer platforms, deduplicated with submission links and deadlines.
 - **Directory**: lawyers, companies and courts, linked to their litigation.
 
@@ -25,16 +25,16 @@ Public databases are silos, each with a search engine bounded by its own fonds (
 
 ## Using LibreJustice from an AI assistant
 
-The public MCP server is `https://librejustice.fr/mcp` (OAuth 2.1 with dynamic client registration: no API key to configure). Four tools: `search_decisions`, `get_decision`, `search_norms`, `get_norm`.
+The public MCP server is `https://librejustice.fr/mcp` (OAuth 2.1 with dynamic client registration: no API key to configure). Eight tools: `search_decisions`, `get_decision`, `search_norms`, `get_norm`, `search_notices`, `get_notice`, `search_entities`, `get_entity`.
 
-With Claude Code, the plugin installs the connector and the usage skills:
+With Claude Code, the plugin installs the connector and the research skill:
 
 ```
 /plugin marketplace add librejustice/librejustice
 /plugin install librejustice@librejustice
 ```
 
-The skills alone (without the MCP connector) install into any compatible agent through [skills](https://skills.sh):
+The skill alone (without the MCP connector) installs into any compatible agent through [skills](https://skills.sh):
 
 ```
 npx skills add librejustice/librejustice

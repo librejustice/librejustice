@@ -102,7 +102,10 @@ fn auth_error(code: &str) -> Option<&'static str> {
         "google_sans_email" | "microsoft_sans_email" => {
             "Ce compte n'expose pas d'adresse e-mail : impossible de créer un compte LibreJustice avec."
         }
-        "id_token_invalide" | "etat_invalide" => "La connexion n'a pas abouti. Réessayez.",
+        "id_token_invalide" | "etat_invalide" | "provider_error" => "La connexion n'a pas abouti. Réessayez.",
+        "consent_declined" => {
+            "L'accès n'a pas été accordé. Si votre organisation exige l'accord d'un administrateur, connectez-vous par e-mail."
+        }
         "tour_expire" => "Cette connexion a expiré ou a déjà servi. Relancez-la.",
         "google_non_configure" | "microsoft_non_configure" => {
             "Cette connexion n'est pas disponible pour le moment."

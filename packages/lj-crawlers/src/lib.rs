@@ -163,6 +163,9 @@ pub const CRAWLERS: &[(&str, Category)] = &[
     // "Exa is a search engine [...] This index allows users to find, retrieve, and
     // cite your content" (crawler.exa.ai).
     ("ExaSearchBot", Category::Search),
+    // "the crawler Epochal uses to discover and index pages on the public web. This
+    // index lets users of Epochal find, retrieve, and cite your content" (crawler.epochal.com).
+    ("Epochal-Search", Category::Search),
     // ── Fetch à l'initiative de l'utilisateur ───────────────────────────────
     ("ChatGPT-User", Category::UserFetch),
     ("Claude-User", Category::UserFetch),
@@ -187,7 +190,7 @@ pub const CRAWLERS: &[(&str, Category)] = &[
 ];
 
 /// Agents refused sitewide for their crawl rate, whatever they do with the data.
-pub const BANNED: &[&str] = &["Baiduspider"];
+pub const BANNED: &[&str] = &["Baiduspider", "ShapBot"];
 
 /// Token of the [`BANNED`] agent a `User-Agent` names.
 pub fn banned_of(user_agent: &str) -> Option<&'static str> {
@@ -213,14 +216,9 @@ pub enum Admission {
     Caller,
 }
 
-/// Crawlers held by the slots all crawlers share, never by a cap of their own.
-pub const UNCAPPED: &[&str] = &[
-    "Googlebot",
-    "Bingbot",
-    "OAI-SearchBot",
-    "Claude-SearchBot",
-    "PerplexityBot",
-];
+/// Crawlers held by the slots all crawlers share, never by a cap of their own, and the
+/// only ones that may take the last of those slots.
+pub const UNCAPPED: &[&str] = &["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot"];
 
 pub fn admission_of(user_agent: &str) -> Admission {
     match entry_of(user_agent) {
@@ -624,7 +622,8 @@ mod tests {
             ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; KeenableBot/1.0; +https://keenable.ai/bot)", Admission::Crawler("KeenableBot")),
             ("Mozilla/5.0 (compatible; Baiduspider-render/2.0; +http://www.baidu.com/search/spider.html)", Admission::Crawler("Baiduspider")),
             ("Mozilla/5.0 (compatible; MJ12bot/v1.4.8; http://mj12bot.com/)", Admission::Crawler("MJ12bot")),
-            ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ShapBot/0.1.0", undeclared("shapbot")),
+            ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 (compatible; Epochal-Search/1.0; +https://crawler.epochal.com)", Admission::Crawler("Epochal-Search")),
+            ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ShapBot/0.1.0", Admission::Crawler("ShapBot")),
             ("Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Reflectionbot/1.0; +https://reflection.ai/bot) Chrome/151.0.0.0 Safari/537.36", undeclared("reflectionbot")),
             ("LinkupBot/1.0 (LinkupBot for web indexing; https://linkup.so/bot; bot@linkup.so)", undeclared("linkupbot")),
             ("toolpin-crawler/0.1 (+https://toolpin.dev; contact: support@toolpin.dev)", undeclared("toolpin-crawler")),

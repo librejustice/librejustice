@@ -21,11 +21,11 @@ use lj_dtos::{
     JurisdictionYearResponse, LawArticleResponse, LawCodeSummary, LawCompareResponse,
     LawSectionResponse, NormCatalogueResponse, NormFondResponse, NormYearResponse,
     OpenSourceResponse, PlaceCorpusResponse, PlacesResponse, PublicationNotice, ReaderJurisdiction,
-    SearchContext, SearchRequest, SearchResponse, SimilarDecisionsResponse, SuggestResponse,
+    SearchContext, SearchRequest, SearchResponse, SuggestResponse,
 };
 // Types portés uniquement par les routes client (`/me`, hover cards).
 #[cfg(feature = "hydrate")]
-use lj_dtos::{AccountSummary, DecisionPreview, UserProfile};
+use lj_dtos::{AccountSummary, DecisionPreview, SimilarDecisionsResponse, UserProfile};
 
 /// Fenetre de pagination offset-based des listes « Mon activite ».
 #[derive(Debug, Clone, Copy)]
@@ -187,13 +187,6 @@ pub trait Backend: Send + Sync {
     /// The decision `id`, its text picked for the reader's language `lang` first.
     async fn fetch_decision(&self, id: &str, lang: Option<&str>) -> ApiResult<DecisionDetail>;
 
-    /// `lang` is the reader's, the language the summaries are served in when held.
-    async fn fetch_similar_decisions(
-        &self,
-        id: &str,
-        lang: &str,
-    ) -> ApiResult<SimilarDecisionsResponse>;
-
     /// Article LEGI à une date (`date = Some`) ou en vigueur (`date = None`),
     /// avec sa timeline. Slug inconnu / article absent ⇒ 404.
     async fn fetch_legi_article(
@@ -285,15 +278,19 @@ pub trait Backend: Send + Sync {
     /// The third-party components of the published code, with their licences.
     async fn fetch_open_source(&self) -> ApiResult<OpenSourceResponse>;
 
+    /// One head of the bodily-injury survey, served from the process cache.
+    async fn fetch_quantum_head(&self, poste: &str) -> ApiResult<lj_dtos::QuantumHeadResponse>;
+
     /// Hub d'une juridiction : années couvertes + volume.
     async fn fetch_juridiction_hub(&self, code: &str) -> ApiResult<JurisdictionHubResponse>;
 
-    /// Page paginée des décisions d'une juridiction×année.
+    /// Page paginée des décisions d'une juridiction×année, their summaries in the reader's `lang`.
     async fn fetch_juridiction_year(
         &self,
         code: &str,
         year: i32,
         page: u32,
+        lang: &str,
     ) -> ApiResult<JurisdictionYearResponse>;
 
     /// Catalogue des normes par fond. Servi depuis le cache process-local 12 h.
@@ -372,8 +369,22 @@ pub trait Backend: Send + Sync {
         page_size: i64,
     ) -> ApiResult<EntityDecisionsResponse>;
 
-    /// Volet registre de l'entité (APIs publiques à l'affichage).
-    async fn fetch_entity_registre(&self, ns: &str, id: &str) -> ApiResult<EntityRegistreResponse>;
+    /// Volet registre de l'entité (APIs publiques à l'affichage), for the caller
+    /// `parts` names.
+    async fn fetch_entity_registre(
+        &self,
+        ns: &str,
+        id: &str,
+        parts: &axum::http::request::Parts,
+    ) -> ApiResult<EntityRegistreResponse>;
+
+    /// Whether that answer, for that caller, goes without the company's identity.
+    fn entity_registre_withheld(
+        &self,
+        ns: &str,
+        id: &str,
+        parts: &axum::http::request::Parts,
+    ) -> bool;
 
     /// Acteurs (parties + conseils) extraits d'une décision (encart « Parties »).
     async fn fetch_decision_parties(&self, id: &str) -> ApiResult<DecisionPartiesResponse>;
@@ -803,6 +814,12 @@ impl ApiClient {
             .await
     }
 
+    /// One head of the bodily-injury survey.
+    pub async fn fetch_quantum_head(&self, poste: &str) -> ApiResult<lj_dtos::QuantumHeadResponse> {
+        let builder = self.request(Method::GET, &format!("/quantum/{poste}"));
+        self.send_json(builder, "quantum fetch failed", None).await
+    }
+
     /// Hub d'une juridiction : années couvertes + volume.
     pub async fn fetch_juridiction_hub(&self, code: &str) -> ApiResult<JurisdictionHubResponse> {
         let path = format!("/juridictions/{code}");
@@ -817,8 +834,12 @@ impl ApiClient {
         code: &str,
         year: i32,
         page: u32,
+        lang: &str,
     ) -> ApiResult<JurisdictionYearResponse> {
-        let path = format!("/juridictions/{code}/{year}?page={page}");
+        let path = format!(
+            "/juridictions/{code}/{year}?page={page}&lang={}",
+            url_encode(lang)
+        );
         let builder = self.request(Method::GET, &path);
         self.send_json(builder, "juridiction year fetch failed", None)
             .await

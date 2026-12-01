@@ -15,6 +15,7 @@ pub const DOCTRINE_ADMIN_NATURES: &[&str] = &[
     "BOSS",
     "CIRCULAIRE",
     "CNIL",
+    "CNIL_GUIDE",
     "INSTRUCTION",
     "INSTRUCTIONEURO",
     "LETTREEURO",

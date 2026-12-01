@@ -11,12 +11,14 @@ pub mod redact;
 pub mod rpc;
 
 pub const SERVER_INSTRUCTIONS: &str =
-    "Search French, European, Swiss and Belgian case law: all French courts plus, among \
+    "Search European (France, Switzerland, Benelux, Monaco…), African (Senegal, Morocco, \
+Tunisia, Mali…) and Canadian case law: all French courts plus, among \
 others, the CNDA, the Conseil constitutionnel, the CNIL, the \
-Défenseur des droits, the CEDH and the CJUE; and read legal texts at any date: codes, laws, \
-Journal officiel, collective agreements, EU law, treaties, foreign \
+Défenseur des droits, the CEDH, the CJUE and OHADA's CCJA; and read legal texts at any date: codes, laws, \
+Journal officiel, collective agreements, EU law, treaties, other countries' \
 codes, Service-Public sheets; and search the official journals: Journal officiel, \
-ministry bulletins, foreign journals, public procurement, BODACC, JOAFE. The engine understands meaning, not just keywords: \
+ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, company deeds; and find French companies, public bodies and \
+associations by name or SIREN. The engine understands meaning, not just keywords: \
 phrase the query as a natural question or a list of descriptive terms; \
 synonyms and reformulations are handled. Typical workflow: \
 search_decisions for a shortlist, then get_decision to read candidates \
@@ -24,7 +26,8 @@ in full. Previews, facets and chronologies are machine-made and only \
 orient: never judge relevance, quote, or state what a decision holds \
 from them. Iterate by refining the \
 query or filters. Open any `url` with the matching tool: /decision/ \
-links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice. When \
+links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice, \
+/entity/ links with get_entity. When \
 mentioning a decision, hyperlink its `title` (or a conventional \
 citation) to its `url`.";
 
@@ -95,15 +98,45 @@ pub fn tool_definitions() -> Vec<Value> {
             "outputSchema": get_notice_output_schema(),
             "annotations": read_only_annotations(),
         }),
+        json!({
+            "name": "search_entities",
+            "title": "Search Entities",
+            "description": SEARCH_ENTITIES_DESC,
+            "inputSchema": search_entities_schema(),
+            "outputSchema": search_entities_output_schema(),
+            "annotations": read_only_annotations(),
+        }),
+        json!({
+            "name": "get_entity",
+            "title": "Get Entity",
+            "description": GET_ENTITY_DESC,
+            "inputSchema": get_entity_schema(),
+            "outputSchema": get_entity_output_schema(),
+            "annotations": read_only_annotations(),
+        }),
     ]
 }
 
-/// The journals `search_notices` offers, a subset of the Journaux search's fonds.
-pub const NOTICE_FUNDS: [&str; 4] = [
+/// The `search_notices` fund of the deeds a company filed at the register, read from the INPI.
+pub const DEED_FUND: &str = "rne";
+
+/// The funds `search_notices` offers: the Journaux search's fonds, and the deeds.
+pub const NOTICE_FUNDS: [&str; 6] = [
     lj_vocab::JOURNAL_FOND_MARCHE,
     lj_vocab::JOURNAL_FOND_BODACC,
     lj_vocab::JOURNAL_FOND_JOAFE,
     lj_vocab::JOURNAL_FOND_JO,
+    lj_vocab::JOURNAL_FOND_RAA,
+    DEED_FUND,
+];
+
+/// The `search_entities` categories, each a directory category of the site.
+pub const ENTITY_CATEGORIES: [&str; 5] = [
+    "company",
+    "public_body",
+    "association",
+    "law_firm",
+    "lawyer",
 ];
 
 /// Suffixes of the `nature_marche:*` uids.
@@ -258,7 +291,7 @@ fn get_decision_schema() -> Value {
             "url": {
                 "type": "string",
                 "minLength": 1,
-                "description": "A librejustice.fr decision URL, from a search_decisions hit or an inline citation link; search_decisions first if you have neither.",
+                "description": "A LibreJustice decision URL, from a search_decisions hit or an inline citation link; search_decisions first if you have neither.",
             },
         },
     })
@@ -304,7 +337,7 @@ fn search_norms_schema() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": lj_dtos::QUERY_MAX_CHARS,
-                "description": "French query over legal articles. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
+                "description": "Query over legal articles, in their language. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
             },
             "code": nullable(
                 json!({"type": "string"}),
@@ -312,7 +345,7 @@ fn search_norms_schema() -> Value {
             ),
             "jurisdiction": nullable(
                 json!({"type": "string"}),
-                json!({"description": "Filter by country/legal order, as an ISO 3166 alpha-2 country code: \"FR\" (France, the bulk of the corpus) or a foreign code (\"SN\", \"DZ\", \"MA\", \"VN\", \"PE\", …); plus \"EU\" for EU law and \"INTL\" for treaties/international law. A dotted path narrows to a type of text: \"FR.LOI\", \"FR.DECRET\", \"EU.DIRECTIVE\", \"INTL.TREATY\", as in facets.jurisdiction."}),
+                json!({"description": "Filter by country/legal order, as an ISO 3166 alpha-2 country code: \"FR\" (France, the bulk of the corpus) or another (\"CH\", \"BE\", \"LU\", \"CA\", \"SN\", \"MA\", …); plus \"EU\" for EU law and \"INTL\" for treaties/international law. A dotted path narrows to a type of text: \"FR.LOI\", \"FR.DECRET\", \"EU.DIRECTIVE\", \"INTL.TREATY\", as in facets.jurisdiction."}),
             ),
             "scope": nullable(
                 json!({"type": "string", "enum": enum_values(&lj_vocab::NORM_CATEGORIES)}),
@@ -400,9 +433,10 @@ pub fn get_decision_output_schema() -> Value {
     json!({
         "additionalProperties": false,
         "type": "object",
-        "required": ["title", "url", "jurisdiction_type", "standing", "text"],
+        "required": ["title", "citation", "url", "jurisdiction_type", "standing", "text"],
         "properties": {
             "title": {"type": "string"},
+            "citation": {"type": "string"},
             "url": {"type": "string"},
             "official_url": nullable(json!({"type": "string"}), json!({})),
             "date": nullable(json!({"type": "string"}), json!({"format": "date"})),
@@ -438,6 +472,19 @@ pub fn get_decision_output_schema() -> Value {
                 "type": "array",
                 "items": commentaire_schema(),
             },
+            "cited_by": {
+                "type": "array",
+                "items": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": ["title", "url"],
+                    "properties": {
+                        "title": {"type": "string"},
+                        "url": {"type": "string"},
+                    },
+                },
+            },
+            "cited_by_total": nullable(json!({"type": "integer"}), json!({})),
             "text": {"type": "string"},
         },
     })
@@ -606,12 +653,12 @@ fn search_notices_schema() -> Value {
         "properties": {
             "query": nullable(
                 json!({"type": "string", "maxLength": lj_dtos::QUERY_MAX_CHARS}),
-                json!({"description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices, an RNA an association's JOAFE notices. Without it, `jo` answers only when `fund` names it."}),
+                json!({"description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo` and `raa` answer only when `fund` names them."}),
             ),
             "fund": {
                 "type": "array",
-                "items": enum_values(&NOTICE_FUNDS),
-                "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; joafe: associations. All when absent.",
+                "items": {"type": "string", "enum": enum_values(&NOTICE_FUNDS)},
+                "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils. All when absent.",
             },
             "zone": {
                 "type": "array",
@@ -624,7 +671,7 @@ fn search_notices_schema() -> Value {
             ),
             "nature": {
                 "type": "array",
-                "items": enum_values(&TENDER_NATURES),
+                "items": {"type": "string", "enum": enum_values(&TENDER_NATURES)},
                 "description": "Kind of contract, procurement only: TRAVAUX (works), SERVICES, FOURNITURES (supplies), AUTRES.",
             },
             "cpv": {
@@ -635,6 +682,14 @@ fn search_notices_schema() -> Value {
             "closing_within_days": nullable(
                 json!({"type": "integer", "minimum": 1, "maximum": 365}),
                 json!({"description": "Only tenders whose bid deadline falls within N days; tenders with no known deadline are left out."}),
+            ),
+            "date_from": nullable(
+                json!({"type": "string"}),
+                json!({"description": "Earliest publication date, inclusive (YYYY-MM-DD)."}),
+            ),
+            "date_to": nullable(
+                json!({"type": "string"}),
+                json!({"description": "Latest publication date, inclusive (YYYY-MM-DD)."}),
             ),
             "limit": {
                 "type": "integer",
@@ -693,7 +748,7 @@ fn get_notice_schema() -> Value {
             "url": {
                 "type": "string",
                 "minLength": 1,
-                "description": "A librejustice.fr /notice/ URL.",
+                "description": "A LibreJustice /notice/ URL.",
             },
         },
     })
@@ -764,6 +819,8 @@ pub fn get_notice_output_schema() -> Value {
             "visas": text(),
             "articles": {"type": "array", "items": article},
             "body": text(),
+            "pages": text(),
+            "page_count": nullable(json!({"type": "integer"}), json!({})),
             "signatories": text(),
             "corrigendum": text(),
             "repeal": text(),
@@ -778,6 +835,168 @@ pub fn get_notice_output_schema() -> Value {
             "criteria": {"type": "array", "items": {"type": "string"}},
             "estimated_amount": nullable(json!({"type": "number"}), json!({})),
             "currency": text(),
+        },
+    })
+}
+
+fn search_entities_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["query"],
+        "properties": {
+            "query": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 200,
+                "description": "Its name from the start (« Société générale »), a former name whole, or its SIREN, SIRET, VAT number or RNA.",
+            },
+            "category": nullable(
+                json!({"type": "string", "enum": enum_values(&ENTITY_CATEGORIES)}),
+                json!({}),
+            ),
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20,
+                "default": 10,
+                "description": "Maximum number of results (default 10).",
+            },
+        },
+    })
+}
+
+/// Mirrors `McpEntitySearchResponse`.
+pub fn search_entities_output_schema() -> Value {
+    let text = || nullable(json!({"type": "string"}), json!({}));
+    json!({
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["hits"],
+        "properties": {
+            "hits": {
+                "type": "array",
+                "items": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": ["name", "url", "active", "decision_count"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "url": {"type": "string"},
+                        "legal_form": text(),
+                        "siren": text(),
+                        "rna": text(),
+                        "active": {"type": "boolean"},
+                        "decision_count": {"type": "integer"},
+                    },
+                },
+            },
+        },
+    })
+}
+
+fn get_entity_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url"],
+        "properties": {
+            "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A LibreJustice /entity/ URL.",
+            },
+        },
+    })
+}
+
+/// Mirrors `McpEntity`: a decisions page past the first serves the name, the url
+/// and the decisions alone.
+pub fn get_entity_output_schema() -> Value {
+    let text = || nullable(json!({"type": "string"}), json!({}));
+    let integer = || nullable(json!({"type": "integer"}), json!({}));
+    let object = |required: Value, properties: Value| {
+        json!({
+            "additionalProperties": false,
+            "type": "object",
+            "required": required,
+            "properties": properties,
+        })
+    };
+    let name = object(
+        json!(["name"]),
+        json!({"name": {"type": "string"}, "from": text(), "to": text()}),
+    );
+    let officer = object(
+        json!(["name"]),
+        json!({"name": {"type": "string"}, "role": text()}),
+    );
+    let accounts = object(
+        json!(["year"]),
+        json!({"year": {"type": "string"}, "turnover": integer(), "net_income": integer()}),
+    );
+    let court = object(
+        json!(["court", "count"]),
+        json!({"court": {"type": "string"}, "count": {"type": "integer"}}),
+    );
+    let decision = object(
+        json!(["title", "url"]),
+        json!({
+            "title": {"type": "string"},
+            "url": {"type": "string"},
+            "role": nullable(json!({"type": "string", "enum": ["applicant", "defendant", "counsel"]}), json!({})),
+            "ruling": text(),
+        }),
+    );
+    let notice = object(
+        json!(["title", "published", "url"]),
+        json!({
+            "title": {"type": "string"},
+            "published": {"type": "string"},
+            "url": {"type": "string"},
+            "deadline": text(),
+        }),
+    );
+    let notices = object(
+        json!(["label", "total", "hits"]),
+        json!({
+            "label": {"type": "string"},
+            "total": {"type": "integer"},
+            "hits": {"type": "array", "items": notice},
+        }),
+    );
+    json!({
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "url", "decision_count", "decisions"],
+        "properties": {
+            "name": {"type": "string"},
+            "url": {"type": "string"},
+            "acronym": text(),
+            "legal_form": text(),
+            "active": nullable(json!({"type": "boolean"}), json!({})),
+            "siren": text(),
+            "rna": text(),
+            "siret": text(),
+            "vat_numbers": {"type": "array", "items": {"type": "string"}},
+            "address": text(),
+            "activity": text(),
+            "created": text(),
+            "workforce": text(),
+            "establishments": integer(),
+            "open_establishments": integer(),
+            "name_history": {"type": "array", "items": name},
+            "officers": {"type": "array", "items": officer},
+            "accounts": {"type": "array", "items": accounts},
+            "official_url": text(),
+            "decision_count": {"type": "integer"},
+            "as_applicant": integer(),
+            "as_defendant": integer(),
+            "by_year": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "by_court": {"type": "array", "items": court},
+            "decisions": {"type": "array", "items": decision},
+            "next_page": text(),
+            "notices": {"type": "array", "items": notices},
         },
     })
 }
@@ -822,8 +1041,8 @@ labelled links right after the span. `case_chronology` lists the prior AND \
 subsequent decisions of the same case, international courts included, each \
 with its solution. `standing` reads that chain: NO_KNOWN_REVIEW means \
 no known later step settles it, not that the decision is final. `commentaries` lists documents around the decision \
-(conclusions, reports…). `official_url` is the \
-decision at its official publisher, proof of its authenticity.";
+(conclusions, reports…). `cited_by` lists decisions citing this one, the \
+most authoritative first. `official_url` is the decision at its official publisher, proof of its authenticity.";
 
 const GET_NORM_DESC: &str = "Fetch a legal text, or one of its articles, as it stood on a given \
 date. Returns the version in force at `as_of` (omit for today): full \
@@ -839,7 +1058,7 @@ the `url` of an article's `section`, or of a `section` entry of \
 const SEARCH_NORMS_DESC: &str =
     "Find legal articles from their subject, their wording, or an article \
 number with no code named; returns a shortlist with highlighted \
-snippets and the exact `total`. Query in French, descriptive terms (« \
+snippets and the exact `total`. Query in the texts' language, descriptive terms (« \
 délai de recours contentieux refus implicite »); put the code in the \
 `code` filter (slug or exact name), keep the query for the subject. \
 With no `query`, hits are whole texts, the most recently changed first. \
@@ -849,15 +1068,22 @@ verbatim to refine. Chain a hit into get_norm with its \
 `url`, plus `as_of` when the dispute is governed by an earlier version.";
 
 const SEARCH_NOTICES_DESC: &str = "Search the official journals: the Journal officiel (JORF), \
-ministry bulletins and foreign journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) \
-and association notices (JOAFE). Open a hit's `url` with get_notice.";
+ministry bulletins and other countries' journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and deeds (RNE), \
+association notices (JOAFE) and the acts of prefectures' recueils (RAA). Open a hit's `url` with get_notice.";
 
 const GET_NOTICE_DESC: &str =
     "Read one notice as its journal printed it: an official journal's text \
 with its visas, articles and signatures, a tender with its lots and deadline, a BODACC or JOAFE \
-notice with the company or association it names.";
+notice with the company or association it names, a company's deed.";
 
-const LAW_URL_DESC: &str = "A librejustice.fr article URL \
+const SEARCH_ENTITIES_DESC: &str = "Find a French company, public body, association, law \
+firm or lawyer; those named in decisions come first. Open a hit's `url` with get_entity.";
+
+const GET_ENTITY_DESC: &str = "Read an entity's page: registry identity, name history, officers \
+and published accounts, litigation counts, the decisions naming it, newest first with its role, \
+and its latest notices.";
+
+const LAW_URL_DESC: &str = "A LibreJustice article URL \
 `/norm/{jurisdiction}/{code}/{article}`: take it from a search_norms hit \
 or an inline citation link, or compose it: {jurisdiction} is the enacting state \
 as ISO 3166-1 alpha-2 lowercase (\"fr\", \"be\"), \"eu\" for the Union, its \

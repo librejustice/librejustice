@@ -6,7 +6,6 @@ use leptos_meta::Link;
 use leptos_router::hooks::use_location;
 
 use crate::i18n::{address_default, address_jurisdiction, in_lang, use_reader_lang, use_ui, Lang};
-use crate::seo::CANONICAL_BASE;
 
 fn several_open() -> bool {
     Lang::open().nth(1).is_some()
@@ -93,8 +92,8 @@ pub fn LangAlternates() -> impl IntoView {
         move || {
             let path = location.pathname.get();
             let url = location.search.with(|search| match search.is_empty() {
-                true => format!("{CANONICAL_BASE}{path}"),
-                false => format!("{CANONICAL_BASE}{path}?{search}"),
+                true => crate::site::web_url(&path),
+                false => crate::site::web_url(&format!("{path}?{search}")),
             });
             let jurisdiction = address_jurisdiction(&path);
             Lang::open()
@@ -128,7 +127,7 @@ pub fn LangOffer() -> impl IntoView {
             let ui = &lang.ui().shell;
             view! {
                 <div
-                    lang=lang.tag()
+                    lang=lang.code()
                     class="flex items-center justify-center gap-3 border-b border-[var(--color-rule)] bg-[var(--color-vellum)] px-4 py-1.5 text-sm text-[var(--color-ink)]"
                 >
                     <span>{ui.lang_offer}</span>

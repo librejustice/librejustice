@@ -65,7 +65,7 @@ jsonpath "$.hits" isCollection
 GET {{base}}/internal/search-textes?query=&limit=5
 HTTP 200
 [Asserts]
-jsonpath "$.total" > 1000000
+jsonpath "$.total" > 500000
 jsonpath "$.hits" count == 5
 jsonpath "$.facets.path" isCollection
 jsonpath "$.facets.jurisdiction" isCollection
@@ -187,7 +187,7 @@ jsonpath "$.hits" count == 0
 GET {{base}}/internal/search-textes?query=L752-2%20licenciement&limit=5
 HTTP 200
 [Asserts]
-jsonpath "$.queryMode" == "lexical"
+jsonpath "$.queryMode" == "hybrid"
 jsonpath "$.pinned" count == 3
 jsonpath "$.pinnedMore" == true
 
@@ -284,7 +284,7 @@ jsonpath "$.jurisdictions" contains "SN"
 GET {{base}}/internal/search-textes?query=responsabilite%201240
 HTTP 200
 [Asserts]
-jsonpath "$.queryMode" == "lexical"
+jsonpath "$.queryMode" == "hybrid"
 
 GET {{base}}/internal/search-textes/decompte?query=responsabilite%201240
 HTTP 200

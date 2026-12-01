@@ -301,12 +301,16 @@ pub enum DecisionType {
 
 /// Court type of a decision: `TA` `CAA` `CE` `TC` `CONSTIT` (administrative and
 /// supreme), `CC` `CA` `TJ` `TCOM` `CPH` (judicial), `ASSISES` `CCD` (the cours d'assises and the
-/// cours criminelles départementales), `CEDH` `CJUE` (European),
+/// cours criminelles départementales), `CEDH` `CJUE` (European), `CEDS` (the European Committee
+/// of Social Rights), `ONU` (the United Nations bodies ruling on communications), `CIJ` (the International Court
+/// of Justice),
 /// `CNDA` (asylum court), `CNIL` (CNIL deliberations), `DDD` (the Défenseur des droits and the
 /// authorities it succeeded), `ADLC` (the Autorité de la concurrence and the Conseil before it),
-/// `AMF` (the Autorité des marchés financiers' Commission des sanctions), `COMEU` (the European
-/// Commission's competition decisions), then the families of the foreign courts, whose code
-/// starts with their place.
+/// `AMF` (the Autorité des marchés financiers' Commission des sanctions), `CADA` (the Commission
+/// d'accès aux documents administratifs), `CCOMPTES` `CAF` `CRTC` `CDBF` (the Cour des comptes,
+/// the Cour d'appel financière, the regional and territorial chambers of accounts, the Cour de
+/// discipline budgétaire et financière), `COMEU` (the European Commission's competition
+/// decisions), then the families of the foreign courts, whose code starts with their place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum JurisdictionType {
     #[serde(rename = "TA")]
@@ -337,6 +341,12 @@ pub enum JurisdictionType {
     Cedh,
     #[serde(rename = "CJUE")]
     Cjue,
+    #[serde(rename = "CEDS")]
+    Ceds,
+    #[serde(rename = "ONU")]
+    Onu,
+    #[serde(rename = "CIJ")]
+    Cij,
     #[serde(rename = "CNDA")]
     Cnda,
     #[serde(rename = "CNIL")]
@@ -347,6 +357,16 @@ pub enum JurisdictionType {
     Adlc,
     #[serde(rename = "AMF")]
     Amf,
+    #[serde(rename = "CADA")]
+    Cada,
+    #[serde(rename = "CCOMPTES")]
+    Ccomptes,
+    #[serde(rename = "CAF")]
+    Caf,
+    #[serde(rename = "CRTC")]
+    Crtc,
+    #[serde(rename = "CDBF")]
+    Cdbf,
     #[serde(rename = "COMEU")]
     Comeu,
     #[serde(rename = "COUR_SUPREME")]
@@ -379,7 +399,7 @@ pub enum JurisdictionType {
 
 impl JurisdictionType {
     /// Toutes les variantes, dans l'ordre de déclaration.
-    pub const ALL: [JurisdictionType; 33] = [
+    pub const ALL: [JurisdictionType; 41] = [
         JurisdictionType::Ta,
         JurisdictionType::Caa,
         JurisdictionType::Ce,
@@ -394,11 +414,19 @@ impl JurisdictionType {
         JurisdictionType::Ccd,
         JurisdictionType::Cedh,
         JurisdictionType::Cjue,
+        JurisdictionType::Ceds,
+        JurisdictionType::Onu,
+        JurisdictionType::Cij,
         JurisdictionType::Cnda,
         JurisdictionType::Cnil,
         JurisdictionType::Ddd,
         JurisdictionType::Adlc,
         JurisdictionType::Amf,
+        JurisdictionType::Cada,
+        JurisdictionType::Ccomptes,
+        JurisdictionType::Caf,
+        JurisdictionType::Crtc,
+        JurisdictionType::Cdbf,
         JurisdictionType::Comeu,
         JurisdictionType::CourSupreme,
         JurisdictionType::CourCassation,
@@ -420,7 +448,10 @@ impl JurisdictionType {
     pub fn url_segment(self, jurisdiction_code: Option<&str>) -> String {
         match self {
             JurisdictionType::Cjue | JurisdictionType::Comeu => "eu".to_string(),
-            JurisdictionType::Cedh => "intl".to_string(),
+            JurisdictionType::Cedh
+            | JurisdictionType::Ceds
+            | JurisdictionType::Onu
+            | JurisdictionType::Cij => "intl".to_string(),
             JurisdictionType::Ta
             | JurisdictionType::Caa
             | JurisdictionType::Ce
@@ -437,7 +468,12 @@ impl JurisdictionType {
             | JurisdictionType::Cnil
             | JurisdictionType::Ddd
             | JurisdictionType::Adlc
-            | JurisdictionType::Amf => "fr".to_string(),
+            | JurisdictionType::Amf
+            | JurisdictionType::Cada
+            | JurisdictionType::Ccomptes
+            | JurisdictionType::Caf
+            | JurisdictionType::Crtc
+            | JurisdictionType::Cdbf => "fr".to_string(),
             foreign => lj_vocab::url_segment(&lj_vocab::courts::foreign_order(
                 jurisdiction_code
                     .unwrap_or_else(|| panic!("a foreign court without a code: {foreign:?}")),
@@ -463,63 +499,6 @@ impl JurisdictionType {
     }
 }
 
-/// Abréviations de citation : tête de nom de juridiction (minuscules) →
-/// abréviation doctrinale. Couvre tous les libellés du référentiel
-/// `jurisdiction` (y compris les « Tribunal des activités économiques » issus
-/// de la réforme 2025, rattachés au type TCOM). Les préfixes emboîtés sont
-/// classés du plus long au plus court (« cour administrative d'appel » avant
-/// « cour d'appel »).
-const JURISDICTION_ABBREVIATIONS: [(&str, &str); 24] = [
-    ("cour administrative d'appel", "CAA"),
-    ("cour nationale du droit d'asile", "CNDA"),
-    ("cour européenne des droits de l'homme", "CEDH"),
-    ("cour de justice de l'union européenne", "CJUE"),
-    ("cour de cassation", "Cass."),
-    ("cour d'appel", "CA"),
-    ("cour d'assises", "C. assises"),
-    ("cour criminelle départementale", "CCD"),
-    ("tribunal administratif", "TA"),
-    ("tribunal des activités économiques", "TAE"),
-    ("tribunal de commerce", "T. com."),
-    ("tribunal des conflits", "T. confl."),
-    ("tribunal judiciaire", "TJ"),
-    ("conseil d'état", "CE"),
-    ("conseil d'etat", "CE"),
-    ("conseil constitutionnel", "Cons. const."),
-    (
-        "commission nationale de l'informatique et des libertés",
-        "CNIL",
-    ),
-    ("défenseur des droits", "DDD"),
-    (
-        "haute autorité de lutte contre les discriminations et pour l'égalité",
-        "HALDE",
-    ),
-    ("commission nationale de déontologie de la sécurité", "CNDS"),
-    ("autorité de la concurrence", "Aut. conc."),
-    ("conseil de la concurrence", "Cons. conc."),
-    ("autorité des marchés financiers", "AMF"),
-    ("commission européenne", "Comm. UE"),
-];
-
-/// Nom de juridiction abrégé pour une citation : la tête du nom est remplacée
-/// par son abréviation doctrinale, le reste (ville) est conservé — « Tribunal
-/// judiciaire de Nanterre » → « TJ de Nanterre », « Cour de cassation » →
-/// « Cass. ». Nom hors table rendu tel quel. Consommée par la référence courte
-/// (`lj-web` : citation copiée, nom de PDF, topbar) et le nom de fichier
-/// d'export (`lj-api`).
-pub fn abbreviate_jurisdiction_name(name: &str) -> String {
-    let lower = name.to_lowercase();
-    for (head, abbr) in JURISDICTION_ABBREVIATIONS {
-        // `to_lowercase` préserve la longueur en octets sur ces alphabets
-        // (é/É : 2 octets) — le slice sur `name` reste aligné sur `head`.
-        if lower.starts_with(head) {
-            return format!("{abbr}{}", &name[head.len()..]);
-        }
-    }
-    name.to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,56 +510,6 @@ mod tests {
             let court = lj_vocab::courts::foreign_court_code("sn", code, &[]);
             assert_eq!(kind.url_segment(Some(&court)), "sn", "{code}");
         }
-    }
-
-    #[test]
-    fn abbreviate_all_corpus_jurisdictions() {
-        // One case per name head of the `jurisdiction` referential.
-        for (name, expected) in [
-            ("Tribunal administratif de Caen", "TA de Caen"),
-            ("Cour administrative d'appel de Bordeaux", "CAA de Bordeaux"),
-            ("Conseil d'État", "CE"),
-            ("Cour d'appel d'Aix-en-Provence", "CA d'Aix-en-Provence"),
-            ("Cour de cassation", "Cass."),
-            ("Tribunal judiciaire du Mans", "TJ du Mans"),
-            ("Cour d'assises de Paris", "C. assises de Paris"),
-            (
-                "Cour criminelle départementale du Vaucluse",
-                "CCD du Vaucluse",
-            ),
-            ("Tribunal de commerce d'Agen", "T. com. d'Agen"),
-            (
-                "Tribunal des activités économiques de Nanterre",
-                "TAE de Nanterre",
-            ),
-            ("Tribunal des conflits", "T. confl."),
-            ("Conseil constitutionnel", "Cons. const."),
-            ("Cour nationale du droit d'asile", "CNDA"),
-            ("Cour européenne des droits de l'homme", "CEDH"),
-            ("Cour de justice de l'Union européenne", "CJUE"),
-            (
-                "Commission nationale de l'informatique et des libertés",
-                "CNIL",
-            ),
-            ("Défenseur des droits", "DDD"),
-            (
-                "Haute autorité de lutte contre les discriminations et pour l'égalité",
-                "HALDE",
-            ),
-            ("Commission nationale de déontologie de la sécurité", "CNDS"),
-            ("Autorité de la concurrence", "Aut. conc."),
-            ("Conseil de la concurrence", "Cons. conc."),
-        ] {
-            assert_eq!(abbreviate_jurisdiction_name(name), expected, "{name}");
-        }
-    }
-
-    #[test]
-    fn abbreviate_unknown_name_passthrough() {
-        assert_eq!(
-            abbreviate_jurisdiction_name("Juridiction nationale des activités foraines"),
-            "Juridiction nationale des activités foraines"
-        );
     }
 
     fn ser<T: Serialize>(v: &T) -> String {

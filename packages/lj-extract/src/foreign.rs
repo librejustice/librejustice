@@ -22,7 +22,7 @@ pub(crate) struct ForeignArticle {
     pub surface: String,
     pub num_key: String,
     pub sigle: Option<Sigle>,
-    /// Where a law's Dutch name may begin, after « van de ».
+    /// Where a law's name may begin: after « van de », or after « de la » before « loi ».
     pub law_at: Option<usize>,
     /// Its article word opens a line, as an annex sets an article under its law's name.
     pub heads_line: bool,
@@ -56,7 +56,8 @@ impl Text {
 }
 
 static RE_ART_WORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:[Aa]rt(?:ikelen|ikel|icolo|icoli|icles|icle|t)?\b\.?|ART\.)|§§?").unwrap()
+    Regex::new(r"\b(?:[Aa]rt(?:ikelen|ikel|icolo|icoli|icles|icle|t)?\b\.?|ART\.|ARTICLES?\b)|§§?")
+        .unwrap()
 });
 static RE_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -81,6 +82,7 @@ static RE_QUALIFIER: LazyLock<Regex> = LazyLock::new(|| {
               (?:\s*(?:,|en|tot\s+en\s+met)\s*(?:eerste|tweede|derde|vierde|vijfde|zesde|zevende|achtste|negende|tiende|elfde|twaalfde))*
               \s+(?:lid|leden|volzin|zin)\b
           | aanhef\b
+          | \d{1,3}[a-z]?°(?:\s*(?:(?:et|en|à)\s+|[-\x{2013}]\s*)\d{1,3}[a-z]?°)*
           | en\s+(?:onder|sub)\s+(?:\d{1,3}[a-z]?°|\d{1,3}[a-z]?\b|[a-z]\b)
           | §\s*\d{1,3}(?:er|bis|ter|quater)?\b
           | (?:ss|ff|f|segg|sv|s)\.?(?:\s|,|$)
@@ -112,7 +114,7 @@ static RE_DEFINED: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RE_SIGLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^\s*,?\s*((?:oud|nieuw)\s+BW|Ger\.\s?W\.|W\.\s?Venn\.|C\.\s?(?:civ|jud|pén|pen|com|soc|[iI]\.\s?[cC]r)\.|[A-Z](?:\.[A-Z]){1,5}\.?|[an]?[A-ZÄÖÜ][A-Za-zÄÖÜäöüéè]{0,11}(?:[-/][A-Z]{1,4})?\.?)",
+        r"^\s*,?\s*((?:oud|nieuw)\s+BW|Ger\.\s?W\.|W\.\s?Venn\.|C\.\s?(?:civ|jud|pén|pen|com|soc|[iI]\.\s?[cC]r|[Pp]roc?\s?\.\s?[Pp][ée]n)\.|[A-Z](?:\.[A-Z]){1,5}\.?|[an]?[A-ZÄÖÜ][A-Za-zÄÖÜäöüéè]{0,11}(?:[-/][A-Z]{1,4})?\.?)",
     )
     .unwrap()
 });
@@ -135,6 +137,9 @@ pub(crate) fn foreign_articles(
     let mut from = 0;
     while let Some(m) = RE_ART_WORD.find_at(text, from) {
         from = m.end();
+        // In capitals every word reads as an abbreviation (« ARTICLE 785 DU CODE CIVIL »): only
+        // one the place carries closes the article (« ARTICLE 45 AUPSRVE »).
+        let capitals = m.as_str().starts_with("ARTICLE");
         let heads_line = t.byte2char[m.start()]
             .checked_sub(1)
             .is_none_or(|i| breaks[i]);
@@ -193,13 +198,32 @@ pub(crate) fn foreign_articles(
         let genitive = RE_GENITIVE.find(&text[pos..]);
         let after = genitive.map_or(pos, |g| pos + g.end());
         if genitive.is_some_and(|g| {
-            g.as_str()
-                .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
-                .starts_with("van")
+            let g = g
+                .as_str()
+                .trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+            g.starts_with("van") || (g.starts_with("de la") && law_word(&text[after..]))
         }) {
             for a in &mut group {
                 a.law_at = Some(t.byte2char[after]);
             }
+        }
+        if capitals {
+            if let Some((ss, se)) =
+                sigle_at(text, after, known).filter(|&(ss, se)| known(&text[ss..se]))
+            {
+                let sigle = Sigle {
+                    s: t.byte2char[ss],
+                    e: t.byte2char[se],
+                    text: text[ss..se].to_string(),
+                    defined: None,
+                };
+                for a in &mut group {
+                    a.sigle = Some(sigle.clone());
+                }
+                from = from.max(se);
+                out.extend(group);
+            }
+            continue;
         }
         let found = sigle_at(text, after, known).map(|f| (f, None)).or_else(|| {
             (after > pos)
@@ -259,11 +283,41 @@ fn reads_as_sigle(sigle: &str) -> bool {
     sigle.chars().filter(|c| c.is_uppercase()).count() >= 2
 }
 
+/// A citation that names the Union's order: its adjective in a language courts cite it in, an
+/// act's number closed by its order (« (CE) n° 44/2001 », « 2004/38/EG »), or a treaty's own name.
+/// Elsewhere than in Europe, an act's number or « le Traité de l'Union » is the court's own order's.
+static RE_UNION_NAMED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"europ|\((?:ce|cee|ue|eu|eg|ewg|ec|eec)\b|/(?:ce|cee|ue|eu|eg|ewg|ec|eec)\b|\b(?:ce|cee|ue|eu|eg|ewg|ec|eec)\s+(?:n|nr)\b|\b(?:tfue|tue|tce|aeuv|euv|egv|tfeu|teu)\b|\btraite\s+(?:de\s+rome|de\s+maastricht|de\s+lisbonne|de\s+nice|d'amsterdam|ce|cee)\b")
+        .unwrap()
+});
+
+/// The places of courts that judge states: they apply a respondent state's act cited by its
+/// number and its date.
+const RESPONDENT_COURTS: &[&str] = &["UNIONAFRICAINE"];
+
+static RE_RESPONDENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)\bc\s?\.\s+(.{1,300}?)\s(?:requete|arret|ordonnance|avis|decision)\b").unwrap()
+});
+
+/// The states the banner of a decision of a court judging states names after « c. »:
+/// « AFFAIRE HOUNGUE ÉRIC NOUDEHOUENOU C. RÉPUBLIQUE DU BÉNIN ARRÊT ».
+fn respondents(place: &str, chars: &[char]) -> Vec<&'static str> {
+    if !RESPONDENT_COURTS.contains(&place) {
+        return Vec::new();
+    }
+    let head = lj_fold::fold(&chars.iter().take(1500).collect::<String>());
+    RE_RESPONDENT
+        .captures(&head)
+        .map(|c| lj_norm::treaty_parties::states_named(&c[1]))
+        .unwrap_or_default()
+}
+
 /// Reads the articles of a court at `place` in its own words over what the composer found:
 /// an article its abbreviation closes takes the text the abbreviation names at that place,
 /// or none; the abbreviation takes no instrument line of its own. Then every target the
-/// court does not apply is dropped, unless the citation names that text's country, and a
-/// text that replaced another under its name is read by the decision's `date`.
+/// court does not apply is dropped, unless the citation names that text's country or cites
+/// a respondent state's act by its number and date, and a text that replaced another under
+/// its name is read by the decision's `date`.
 pub(crate) fn apply(
     out: &mut Vec<CompiledCitation>,
     chars: &[char],
@@ -287,6 +341,11 @@ pub(crate) fn apply(
         let (Some(name), Some(at)) = (&s.defined, a.law_at) else {
             continue;
         };
+        // A French « loi » keeps the text its abbreviation names at the place, whose title may be
+        // in another of the place's languages.
+        if law_word(&chars[at..].iter().take(6).collect::<String>()) {
+            continue;
+        }
         if defined.contains_key(s.text.trim_end_matches('.')) {
             continue;
         }
@@ -416,13 +475,36 @@ pub(crate) fn apply(
             }),
         }
     }
+    let respondents = respondents(place, chars);
+    let union = crate::link::reads_union_numbers(place);
     for c in out.iter_mut() {
+        if !union
+            && c.target
+                .ref_text_uid
+                .as_deref()
+                .is_some_and(|uid| uid.starts_with("EU/"))
+            && !RE_UNION_NAMED.is_match(&lj_fold::fold(&c.instrument))
+        {
+            c.target = LinkTarget::default();
+            continue;
+        }
+        if c.target
+            .ref_text_uid
+            .as_deref()
+            .is_some_and(|uid| snap.applies_at(place, uid))
+        {
+            continue;
+        }
+        if let Some(uid) = snap.respondent_act(&respondents, &c.instrument) {
+            c.target = LinkTarget {
+                ref_text_uid: Some(uid.to_string()),
+                ref_num_key: snap.num_key_for(uid, c.article_key.as_deref()),
+            };
+            continue;
+        }
         let Some(uid) = c.target.ref_text_uid.as_deref() else {
             continue;
         };
-        if snap.applies_at(place, uid) {
-            continue;
-        }
         let named = crate::link::KeyAnalysis::new(&c.text_key)
             .signals()
             .jurisdiction
@@ -452,8 +534,15 @@ pub(crate) fn apply(
     }
 }
 
-/// The law named in Dutch words from `at`, its first word capitalised: the longest run of
-/// words that is a title the place carries. The composer reads the names in other languages.
+/// A French law named by its title, « loi sur les étrangers », which carries no number or date
+/// for the composer to read.
+fn law_word(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    rest.starts_with("loi ") || rest.starts_with("Loi ")
+}
+
+/// The law named in words from `at`, its first word capitalised or the French « loi »: the
+/// longest run of words that is a title the place carries.
 fn law_named_at<'s>(
     chars: &[char],
     at: usize,
@@ -465,7 +554,8 @@ fn law_named_at<'s>(
     while chars.get(i) == Some(&' ') {
         i += 1;
     }
-    if !chars.get(i).is_some_and(|c| c.is_uppercase()) {
+    let law = law_word(&chars[i..].iter().take(4).collect::<String>());
+    if !law && !chars.get(i).is_some_and(|c| c.is_uppercase()) {
         return None;
     }
     let start = i;
@@ -487,7 +577,9 @@ fn law_named_at<'s>(
         }
         i += 1;
     }
-    ends.into_iter().rev().find_map(|e| {
+    // « loi » and the word after it name no law: « loi fédérale », « loi du 8 août 1980 ».
+    let shortest = if law { 3 } else { 1 };
+    ends.into_iter().skip(shortest - 1).rev().find_map(|e| {
         let text: String = chars[start..e].iter().collect();
         snap.place_title(place, &text, Some(article_key))
             .map(|uid| {
@@ -721,6 +813,36 @@ mod tests {
         assert_eq!(
             read("artikel 1675/7 Ger.W. en art. 6.1 EVRM"),
             pairs(&[("1675/7", Some("Ger.W.")), ("6.1", Some("EVRM"))])
+        );
+    }
+
+    #[test]
+    fn an_article_in_capitals_is_closed_by_an_abbreviation_the_place_carries_only() {
+        let chars: Vec<char> = "VIOLATION DE L'ARTICLE 785 DU CODE CIVIL. ARTICLE 45 AUPSRVE \
+             ARTICLES 71, 140 AUS. ARTICLE 3 COCC"
+            .chars()
+            .collect();
+        let breaks = vec![false; chars.len()];
+        let read: Vec<(String, Option<String>)> =
+            foreign_articles(&chars, &breaks, &|w| matches!(w, "AUPSRVE" | "AUS"))
+                .into_iter()
+                .map(|a| (a.surface, a.sigle.map(|s| s.text)))
+                .collect();
+        assert_eq!(
+            read,
+            pairs(&[
+                ("45", Some("AUPSRVE")),
+                ("71", Some("AUS")),
+                ("140", Some("AUS"))
+            ])
+        );
+    }
+
+    #[test]
+    fn a_numeral_with_a_degree_sign_after_an_article_is_its_point() {
+        assert_eq!(
+            read("(art. 580, 8° et 792 al. 2 et 3 C.J.)"),
+            pairs(&[("580", Some("C.J.")), ("792", Some("C.J."))])
         );
     }
 

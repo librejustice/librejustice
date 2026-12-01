@@ -19,7 +19,7 @@ use lj_parse::{
 };
 use lj_pg::db::Connection;
 use lj_sources::error::SourceError;
-use lj_sources::juportal::{EcliClient, JuportalClient, ECLI_PAGE, FEED_LIMIT};
+use lj_sources::juportal::{EcliClient, JuportalClient, ECLI_PAGE, FEED_LIMIT, PACE};
 use lj_store::repository::{DecisionRepository, ExtractedFields, JurisdictionRow};
 
 use crate::config::Settings;
@@ -42,6 +42,9 @@ const FEED_SPAN: Days = Days::new(31);
 const FEED_SETTLED: Days = Days::new(7);
 /// The pages in a row whose transport fails that stop a stock run, the portal taken for down.
 const FAILED_IN_A_ROW: usize = 3;
+/// The Conseil d'État's court in an ECLI: a stock walk reads its pages last, and skips those a
+/// decision holds from another source.
+const COUNCIL_OF_STATE: &str = "RVSCE";
 
 fn dir(settings: &Settings) -> PathBuf {
     settings.state_dir.join("ingest/juportal")
@@ -459,40 +462,66 @@ async fn wanted(
         .into_iter()
         .map(|((ecli, _), (stage, lang))| (stage, ecli, lang))
         .collect();
-    wanted.sort_by_cached_key(|(stage, ecli, _)| (*stage, walk_order(ecli)));
+    wanted.sort_by_cached_key(|(stage, ecli, _)| walk_order(*stage, ecli));
     Ok(wanted
         .into_iter()
         .map(|(_, ecli, lang)| (ecli, lang))
         .collect())
 }
 
-/// The newest year first, and within a year the three highest courts before the others: the
-/// portal answers a page in 13 to 23 s, so a stock walk lasts weeks.
-fn walk_order(ecli: &str) -> (Reverse<String>, bool, String) {
+/// The Conseil d'État last, its own site serving its stock; before it, stage by stage, the newest
+/// year first, and within a year the Cour de cassation and the Cour constitutionnelle before the
+/// other courts: the portal answers a page in 13 to 26 s by day, so a stock walk lasts weeks.
+fn walk_order(stage: u8, ecli: &str) -> (bool, u8, Reverse<String>, bool, String) {
     let mut parts = ecli.split(':').skip(2);
     let court = parts.next().unwrap_or_default();
     let year = parts.next().unwrap_or_default();
     (
+        court == COUNCIL_OF_STATE,
+        stage,
         Reverse(year.to_string()),
-        !matches!(court, "CASS" | "GHCC" | "RVSCE"),
+        !matches!(court, "CASS" | "GHCC"),
         ecli.to_string(),
     )
 }
 
+/// Whether `ecli` falls to shard `k` of `n`, its pages in both languages with it.
+fn in_shard(ecli: &str, (k, n): (i64, i64)) -> bool {
+    xxhash_rust::xxh3::xxh3_64(ecli.as_bytes()) % n as u64 == k as u64
+}
+
 /// Fetches the pages the feeds listed since the last run, then loads them. `full` lists the
-/// stock instead and spends no time budget; `limit` stops after that many pages; `dry_run`
-/// fetches and parses them, prints a line for each, and keeps no page.
-pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> Result<()> {
+/// stock instead and spends no time budget, in `shard`'s ECLIs alone when given, `pace` seconds
+/// apart at least rather than [`PACE`]'s when given; `limit` stops after that many pages;
+/// `dry_run` fetches and parses them, prints a line for each, and keeps no page.
+pub async fn sync_juportal(
+    full: bool,
+    shard: Option<(i64, i64)>,
+    pace: Option<u64>,
+    limit: Option<usize>,
+    dry_run: bool,
+) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = dir(&settings);
-    let client = JuportalClient::new(&settings.egress_proxy)?;
+    let client = JuportalClient::new(
+        &settings.egress_proxy,
+        pace.map_or(PACE, Duration::from_secs),
+    )?;
     let today = Utc::now().date_naive();
     if dry_run {
         return dry(&settings, &client, &dir, full, today, limit.unwrap_or(20)).await;
     }
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
-    if !DecisionRepository::new(&conn).juportal_lock().await? {
+    let locked = match shard {
+        Some((k, n)) if n > 1 => {
+            DecisionRepository::new(&conn)
+                .shard_lock("juportal_sync", k, n)
+                .await?
+        }
+        _ => DecisionRepository::new(&conn).juportal_lock().await?,
+    };
+    if !locked {
         tracing::info!("juportal sync: another run holds the lock");
         return Ok(());
     }
@@ -500,13 +529,19 @@ pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> R
         .write_jurisdiction_names(&juportal_names())
         .await?;
     tracing::info!(named, "juportal sync: court names written");
-    let wanted = wanted(&settings, &client, &dir, full, today).await?;
+    if full {
+        // Before the first request, so that a stop never waits on it.
+        super::extract_ctx(&conn).await?;
+    }
+    let shard = shard.unwrap_or((0, 1));
+    let mut wanted = wanted(&settings, &client, &dir, full, today).await?;
+    wanted.retain(|(ecli, _)| in_shard(ecli, shard));
     let wanted = &wanted[..limit.unwrap_or(wanted.len()).min(wanted.len())];
-    tracing::info!(full, wanted = wanted.len(), dir = %dir.display(), "juportal sync: pages to fetch");
+    tracing::info!(full, ?shard, wanted = wanted.len(), dir = %dir.display(), "juportal sync: pages to fetch");
 
     let mut loader = Loader::default();
     let started = Instant::now();
-    let (mut fetched, mut gone, mut left) = (0usize, 0usize, 0usize);
+    let (mut fetched, mut gone, mut left, mut held) = (0usize, 0usize, 0usize, 0usize);
     let mut failed_in_a_row = 0;
     let mut stopped = None;
     let mut term = full.then(|| signal(SignalKind::terminate())).transpose()?;
@@ -517,7 +552,25 @@ pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> R
         }
         let mut pages = Vec::with_capacity(chunk.len());
         let mut missing = Vec::new();
+        let council: Vec<String> = chunk
+            .iter()
+            .filter(|(ecli, _)| {
+                ecli_court_and_kind(ecli).is_some_and(|(c, _)| c == COUNCIL_OF_STATE)
+            })
+            .map(|(ecli, _)| ecli.clone())
+            .collect();
+        let elsewhere = if council.is_empty() {
+            HashSet::new()
+        } else {
+            DecisionRepository::new(&conn)
+                .eclis_held_elsewhere(&council, "juportal")
+                .await?
+        };
         for (ecli, lang) in chunk {
+            if elsewhere.contains(ecli) {
+                held += 1;
+                continue;
+            }
             let cached = match lang {
                 Lang::Dutch => cached_dutch(&dir, ecli)?,
                 Lang::French => None,
@@ -567,7 +620,14 @@ pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> R
         }
         fetched += pages.len() + missing.len();
         gone += missing.len();
-        tracing::info!(fetched, gone, of = wanted.len(), "juportal sync");
+        tracing::info!(
+            fetched,
+            gone,
+            held,
+            of = wanted.len(),
+            answer_ms = client.answer_time().map(|t| t.as_millis() as u64),
+            "juportal sync"
+        );
         if stopped.is_some() || terminated {
             break;
         }
@@ -575,6 +635,7 @@ pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> R
     tracing::warn!(
         fetched,
         gone,
+        held,
         left,
         refused = loader.refused,
         created = loader.counts.created,
@@ -589,12 +650,12 @@ pub async fn sync_juportal(full: bool, limit: Option<usize>, dry_run: bool) -> R
     if terminated {
         bail!("juportal sync stopped by SIGTERM, the next run resumes");
     }
-    if fetched < wanted.len() {
+    if fetched + held < wanted.len() {
         tracing::warn!(
-            left = wanted.len() - fetched,
+            left = wanted.len() - fetched - held,
             "juportal sync: the pages left wait for the next run"
         );
-    } else if limit.is_none() {
+    } else if limit.is_none() && shard.1 == 1 {
         write_file(&cursor_path(&dir), today.to_string().as_bytes())?;
     }
     Ok(())
@@ -645,4 +706,33 @@ async fn dry(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::walk_order;
+
+    #[test]
+    fn the_council_of_state_comes_last_whatever_its_stage_and_year() {
+        let mut wanted = vec![
+            (1, "ECLI:BE:RVSCE:2025:ARR.264.001"),
+            (3, "ECLI:BE:CALIE:2001:ARR.20010105.1"),
+            (1, "ECLI:BE:CABRL:2024:ARR.20240105.2"),
+            (1, "ECLI:BE:CASS:2024:ARR.20240105.1"),
+            (2, "ECLI:BE:RVSCE:2010:ARR.200.001"),
+            (1, "ECLI:BE:RVSCE:2010:ARR.200.002"),
+        ];
+        wanted.sort_by_key(|(stage, ecli)| walk_order(*stage, ecli));
+        assert_eq!(
+            wanted,
+            vec![
+                (1, "ECLI:BE:CASS:2024:ARR.20240105.1"),
+                (1, "ECLI:BE:CABRL:2024:ARR.20240105.2"),
+                (3, "ECLI:BE:CALIE:2001:ARR.20010105.1"),
+                (1, "ECLI:BE:RVSCE:2025:ARR.264.001"),
+                (1, "ECLI:BE:RVSCE:2010:ARR.200.002"),
+                (2, "ECLI:BE:RVSCE:2010:ARR.200.001"),
+            ]
+        );
+    }
 }

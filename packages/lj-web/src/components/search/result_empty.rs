@@ -1,5 +1,5 @@
-//! `ResultEmpty` : aucun résultat. Deux textes, car sans requête ce sont les
-//! filtres qui ne trouvent rien, et conseiller de reformuler n'aurait aucun sens.
+//! `ResultEmpty`: no result. Two texts, since without a query it is the filters
+//! that find nothing, and advising to rephrase would make no sense.
 
 use leptos::prelude::*;
 

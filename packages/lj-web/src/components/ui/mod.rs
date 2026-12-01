@@ -29,6 +29,11 @@ pub use separator::Separator;
 pub use skeleton::Skeleton;
 pub use summary::{shown_summary, SummaryBadge, SummaryFold};
 
+/// The direction a text in `lang` reads in, when it is not left to right.
+pub fn text_direction(lang: Option<&str>) -> Option<&'static str> {
+    (lang == Some("ar")).then_some("rtl")
+}
+
 /// Option `{value, label}` partagee par les selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectOption {

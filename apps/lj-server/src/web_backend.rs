@@ -13,7 +13,7 @@ use lj_dtos::{
     LawArticleResponse, LawCodeSummary, LawCompareResponse, LawSectionResponse,
     NormCatalogueResponse, NormFondResponse, NormYearResponse, OpenSourceResponse,
     PlaceCorpusResponse, PlacesResponse, PublicationNotice, ReaderJurisdiction, SearchContext,
-    SearchRequest, SearchResponse, SimilarDecisionsResponse, SuggestResponse,
+    SearchRequest, SearchResponse, SuggestResponse,
 };
 use lj_web::api::{ApiError, ApiResult, Backend, Failure, Missing, PageParams, TextesFilters};
 
@@ -68,16 +68,6 @@ impl Backend for ServiceBackend {
 
     async fn fetch_decision(&self, id: &str, lang: Option<&str>) -> ApiResult<DecisionDetail> {
         lj_api::decisions::get_decision(&self.state, id, lang)
-            .await
-            .map_err(|e| map_not_found(e, Missing::Decision))
-    }
-
-    async fn fetch_similar_decisions(
-        &self,
-        id: &str,
-        lang: &str,
-    ) -> ApiResult<SimilarDecisionsResponse> {
-        lj_api::decisions::similar_decisions(&self.state, id, 4, lang)
             .await
             .map_err(|e| map_not_found(e, Missing::Decision))
     }
@@ -260,6 +250,13 @@ impl Backend for ServiceBackend {
         Ok(lj_api::open_source::response().clone())
     }
 
+    async fn fetch_quantum_head(&self, poste: &str) -> ApiResult<lj_dtos::QuantumHeadResponse> {
+        lj_api::quantum::head(&self.state, poste)
+            .await
+            .map(|r| (*r).clone())
+            .map_err(map_service_error)
+    }
+
     async fn fetch_juridiction_hub(&self, code: &str) -> ApiResult<JurisdictionHubResponse> {
         lj_api::jurisdiction_hubs::hub(&self.state, code)
             .await
@@ -271,8 +268,9 @@ impl Backend for ServiceBackend {
         code: &str,
         year: i32,
         page: u32,
+        lang: &str,
     ) -> ApiResult<JurisdictionYearResponse> {
-        lj_api::jurisdiction_hubs::year_page(&self.state, code, year, page)
+        lj_api::jurisdiction_hubs::year_page(&self.state, code, year, page, lang)
             .await
             .map_err(map_service_error)
     }
@@ -400,10 +398,25 @@ impl Backend for ServiceBackend {
             .map_err(|e| map_not_found(e, Missing::Entity))
     }
 
-    async fn fetch_entity_registre(&self, ns: &str, id: &str) -> ApiResult<EntityRegistreResponse> {
-        lj_api::registre::entity_registre(&self.state, ns, id)
+    async fn fetch_entity_registre(
+        &self,
+        ns: &str,
+        id: &str,
+        parts: &axum::http::request::Parts,
+    ) -> ApiResult<EntityRegistreResponse> {
+        let crawled = lj_api::registre::crawled(&parts.headers);
+        lj_api::registre::entity_registre(&self.state, ns, id, crawled)
             .await
             .map_err(map_service_error)
+    }
+
+    fn entity_registre_withheld(
+        &self,
+        ns: &str,
+        id: &str,
+        parts: &axum::http::request::Parts,
+    ) -> bool {
+        lj_api::registre::withheld(&self.state, ns, id, &parts.headers)
     }
 
     async fn fetch_decision_parties(&self, id: &str) -> ApiResult<DecisionPartiesResponse> {

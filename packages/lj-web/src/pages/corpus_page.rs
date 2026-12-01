@@ -98,7 +98,7 @@ fn CorpusLoaded(
         // The place and the date are a reader setting, not another document:
         // every variant canonicalises to the default page, as a dated article
         // does.
-        <crate::seo::Canonical href="https://librejustice.fr/norm-index/fr/in-force" />
+        <crate::seo::Canonical href=crate::site::web_url("/norm-index/fr/in-force") />
 
         <div class="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-4 py-12 sm:px-6 lg:px-8">
             <header class="flex flex-col gap-3">

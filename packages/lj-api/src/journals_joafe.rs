@@ -41,6 +41,8 @@ fn filter(req: &JournalSearchRequest, depts: Option<Vec<i16>>) -> GazetteFilter 
                 .collect()
         }),
         depts,
+        date_from: crate::journals::dates(req).0,
+        date_to: crate::journals::dates(req).1,
     }
 }
 
@@ -82,6 +84,8 @@ pub(crate) async fn pour_entite(
         query: GazetteQuery::Rna(rna.to_string()),
         classes: None,
         depts: None,
+        date_from: None,
+        date_to: None,
     };
     let fetched = async {
         let rows = repo.joafe_search(&f, limit as i64, 0).await?;

@@ -102,7 +102,10 @@ fn auth_error(code: &str) -> Option<&'static str> {
         "google_sans_email" | "microsoft_sans_email" => {
             "Dieses Konto gibt keine E-Mail-Adresse frei: Damit lässt sich kein LibreJustice-Konto erstellen."
         }
-        "id_token_invalide" | "etat_invalide" => "Die Anmeldung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+        "id_token_invalide" | "etat_invalide" | "provider_error" => "Die Anmeldung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+        "consent_declined" => {
+            "Der Zugriff wurde nicht gewährt. Wenn Ihre Organisation die Zustimmung eines Administrators verlangt, melden Sie sich per E-Mail an."
+        }
         "tour_expire" => "Diese Anmeldung ist abgelaufen oder wurde bereits verwendet. Starten Sie sie erneut.",
         "google_non_configure" | "microsoft_non_configure" => {
             "Diese Anmeldemethode ist derzeit nicht verfügbar."

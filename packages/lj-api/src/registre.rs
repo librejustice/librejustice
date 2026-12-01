@@ -52,6 +52,21 @@ fn is_reset(e: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
+/// A crawler's render, which nobody waits for. It is served the cache alone:
+/// recherche-entreprises allows 7 requests per second per address, and a crawl
+/// spent them for the readers.
+pub fn crawled(headers: &axum::http::HeaderMap) -> bool {
+    matches!(
+        lj_crawlers::admission_of(crate::usage::user_agent(headers).unwrap_or_default()),
+        lj_crawlers::Admission::Crawler(_) | lj_crawlers::Admission::Undeclared(_)
+    )
+}
+
+/// A crawler's answer with no identity, the cache not holding it.
+pub fn withheld(state: &AppState, ns: &str, id: &str, headers: &axum::http::HeaderMap) -> bool {
+    ns == "siren" && crawled(headers) && !state.registre_cache.contains_key(&format!("{ns}:{id}"))
+}
+
 /// Volet registre d'une entité (`GET /entity/{ns}/{id}/registre`). Namespaces
 /// sans volet (`cnb:`, `oacc:`…) → réponse vide. Seules les réponses dont tous
 /// les appels amont ont réussi sont mises en cache : un upstream en panne est
@@ -61,13 +76,14 @@ pub async fn entity_registre(
     state: &AppState,
     ns: &str,
     id: &str,
+    crawled: bool,
 ) -> Result<EntityRegistreResponse> {
     let key = format!("{ns}:{id}");
     let mut response = match state.registre_cache.get(&key).await {
         Some(hit) => (*hit).clone(),
         None => {
             let (response, complete) = match ns {
-                "siren" => registre_entreprise(state, id).await,
+                "siren" => registre_entreprise(state, id, crawled).await,
                 "rna" => registre_association(state, id).await,
                 _ => (empty(), true),
             };
@@ -101,7 +117,11 @@ fn empty() -> EntityRegistreResponse {
 /// Fiche entreprise : identité/dirigeants/finances (recherche-entreprises) et
 /// chronologie BODACC, interrogés en parallèle. Retourne `(réponse, complet)` —
 /// `complet = false` si un amont a échoué (réponse partielle, non cachée).
-async fn registre_entreprise(state: &AppState, id: &str) -> (EntityRegistreResponse, bool) {
+async fn registre_entreprise(
+    state: &AppState,
+    id: &str,
+    crawled: bool,
+) -> (EntityRegistreResponse, bool) {
     // Frontière de validation : un SIREN est 9 chiffres, tout autre id ne
     // correspond à rien dans les APIs amont.
     let siren: String = id.chars().filter(char::is_ascii_digit).collect();
@@ -112,8 +132,14 @@ async fn registre_entreprise(state: &AppState, id: &str) -> (EntityRegistreRespo
         label: "Annuaire des entreprises".to_string(),
         url: format!("https://annuaire-entreprises.data.gouv.fr/entreprise/{siren}"),
     }];
+    let entreprise = async {
+        if crawled {
+            return Err(());
+        }
+        fetch_recherche_entreprises(state, &siren).await
+    };
     let (entreprise, bodacc) = tokio::join!(
-        fetch_recherche_entreprises(state, &siren),
+        entreprise,
         crate::journals_bodacc::pour_entite(state, &siren, JOURNALS_LIMIT)
     );
     let complete = entreprise.is_ok() && bodacc.is_ok();
@@ -139,6 +165,9 @@ struct ReSearch {
 struct ReResult {
     siren: Option<String>,
     siege: Option<ReSiege>,
+    tva: Option<Vec<String>>,
+    nombre_etablissements: Option<i64>,
+    nombre_etablissements_ouverts: Option<i64>,
     activite_principale: Option<String>,
     date_creation: Option<String>,
     tranche_effectif_salarie: Option<String>,
@@ -151,6 +180,7 @@ struct ReResult {
 #[derive(Deserialize)]
 struct ReSiege {
     adresse: Option<String>,
+    siret: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -221,8 +251,13 @@ fn present_entreprise(result: ReResult) -> RegistreEntrepriseDto {
         })
         .collect();
     finances.sort_by(|a, b| b.annee.cmp(&a.annee));
+    let (siege_adresse, siege_siret) = result.siege.map_or((None, None), |s| (s.adresse, s.siret));
     RegistreEntrepriseDto {
-        siege_adresse: result.siege.and_then(|s| s.adresse),
+        siege_adresse,
+        siege_siret,
+        tva: result.tva.unwrap_or_default(),
+        etablissements: result.nombre_etablissements,
+        etablissements_ouverts: result.nombre_etablissements_ouverts,
         activite_naf: result.activite_principale,
         date_creation: result.date_creation,
         effectif: result
@@ -379,7 +414,10 @@ mod tests {
         let raw = serde_json::json!({
             "siren": "123456780",
             "champ_inconnu": {"ignore": true},
-            "siege": {"adresse": "55 RUE PLUMET 75007 PARIS", "autre": 1},
+            "siege": {"adresse": "55 RUE PLUMET 75007 PARIS", "siret": "12345678000017", "autre": 1},
+            "tva": ["FR32123456780"],
+            "nombre_etablissements": 3,
+            "nombre_etablissements_ouverts": 1,
             "activite_principale": "62.01Z",
             "date_creation": "2018-08-01",
             "tranche_effectif_salarie": "12",
@@ -399,6 +437,9 @@ mod tests {
             dto.siege_adresse.as_deref(),
             Some("55 RUE PLUMET 75007 PARIS")
         );
+        assert_eq!(dto.siege_siret.as_deref(), Some("12345678000017"));
+        assert_eq!(dto.tva, ["FR32123456780"]);
+        assert_eq!(dto.etablissements_ouverts, Some(1));
         assert_eq!(dto.activite_naf.as_deref(), Some("62.01Z"));
         assert_eq!(dto.effectif.as_deref(), Some("20 à 49 salariés"));
         assert_eq!(dto.dirigeants.len(), 2);
@@ -416,6 +457,7 @@ mod tests {
             "activite_principale": "70.10Z",
             "date_creation": "1988-01-01",
             "tranche_effectif_salarie": null,
+            "tva": null,
             "dirigeants": null,
             "finances": null
         });

@@ -7,7 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::{from_fn_with_state, Next},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use lj_mcp_tools::{negotiate_protocol_version, SERVER_INSTRUCTIONS};
@@ -19,8 +19,11 @@ use tracing::Instrument;
 
 use crate::error::ApiError;
 use crate::mcp_presenters::{
-    present_decision_detail, present_journal_search, present_law_article, present_law_search,
-    present_law_text, present_publication_notice, present_search_response, present_tender_notice,
+    present_decision_detail, present_deed_hit, present_deed_notice, present_entity,
+    present_entity_decisions, present_entity_later_page, present_entity_search,
+    present_journal_search, present_law_article, present_law_search, present_law_text,
+    present_publication_notice, present_search_response, present_tender_notice,
+    McpJournalSearchResponse, McpNotice,
 };
 use crate::state::AppState;
 
@@ -67,7 +70,19 @@ pub fn mcp_router(state: AppState) -> Router {
         .route("/mcp/", post(handle_rpc))
         .route("/mcp", post(handle_rpc))
         .layer(from_fn_with_state(state.clone(), mcp_auth))
+        .route("/.well-known/mcp/server-card.json", get(server_card))
         .with_state(state)
+}
+
+/// The tool surface for a registry that cannot pass OAuth to call `tools/list`.
+async fn server_card(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+        "authentication": {"required": state.settings.mcp_require_auth, "schemes": ["oauth2"]},
+        "tools": lj_mcp_tools::tool_definitions(),
+        "resources": [],
+        "prompts": [],
+    }))
 }
 
 // ── MCP auth ─────────────────────────────────────────────────────────────────
@@ -478,6 +493,11 @@ async fn call_tool(
                 tool_search_notices(state, arguments, user).await,
             ),
             "get_notice" => ("get_notice", tool_get_notice(state, arguments, user).await),
+            "search_entities" => (
+                "search_entities",
+                tool_search_entities(state, arguments, user).await,
+            ),
+            "get_entity" => ("get_entity", tool_get_entity(state, arguments, user).await),
             removed if lj_mcp_tools::REMOVED_NAMES.contains(&removed) => (
                 "removed",
                 Err(RpcError::invalid_params(format!("{removed} was removed."))),
@@ -705,8 +725,9 @@ async fn tool_get_decision(
 ) -> Result<(String, Value), RpcError> {
     lecture(state, user).await?;
     let url = required_str(&args, "url")?;
-    // The key is the last segment of the public url `/decision/{juris}/{key}`.
-    let id = url
+    // The key is the last path segment of the public url `/decision/{juris}/{key}?lang=…`.
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let id = path
         .trim_end_matches('/')
         .rsplit('/')
         .next()
@@ -803,14 +824,14 @@ async fn read_legal_text(state: &AppState, args: Value) -> Result<(String, Value
     let (juris, code, num) = match law_target(&args)? {
         LawTarget::Article { juris, code, num } => (juris, code, num),
         LawTarget::Root { juris, code } => {
-            return tool_get_legal_root(state, &code, juris.as_deref()).await
+            return tool_get_legal_root(state, &code, juris.as_deref()).await;
         }
         LawTarget::Section { juris, code, path } => {
             return tool_get_legal_section(state, &code, juris.as_deref(), &path, date.as_deref())
-                .await
+                .await;
         }
         LawTarget::SectionOf { juris, code, cid } => {
-            return tool_get_section_cid(state, args, &code, juris.as_deref(), &cid).await
+            return tool_get_section_cid(state, args, &code, juris.as_deref(), &cid).await;
         }
         LawTarget::SourceUid(uid) => {
             let (code, num) = resolve_source_uid(state, &uid).await?;
@@ -827,6 +848,7 @@ async fn read_legal_text(state: &AppState, args: Value) -> Result<(String, Value
             let (code, juris) = resolve_section_cid(state, &cid).await?;
             return tool_get_section_cid(state, args, &code, Some(&juris), &cid).await;
         }
+        LawTarget::PieceUid(piece) => return tool_get_piece(state, &piece).await,
     };
     let juris = juris.as_deref();
     let segment = num.clone();
@@ -914,11 +936,6 @@ async fn tool_search_norms(
     };
     let limit = clamp_search_limit(&args)?;
 
-    let code = match opt("code") {
-        Some(c) => Some(resolve_law_code(state, c, None).await?),
-        None => None,
-    };
-
     let at = as_of(&args)?
         .map(|d| parse_mcp_date("as_of", &d))
         .transpose()?;
@@ -945,6 +962,15 @@ async fn tool_search_norms(
         .map(|j| lj_norm::jurisdictions::union_as_eu(j.to_uppercase()))
         .into_iter()
         .collect();
+    let code = match opt("code") {
+        Some(c) => {
+            let order = jurisdictions
+                .first()
+                .map(|j| j.split('.').next().unwrap_or(j));
+            Some(resolve_search_code(state, c, order).await?)
+        }
+        None => None,
+    };
     let scope = opt("scope");
     let caller = mcp_caller(user, prov, state.pseudonymiser.as_ref());
     let budget_key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
@@ -1010,27 +1036,20 @@ async fn tool_search_notices(
     args: Value,
     user: Option<&str>,
 ) -> Result<(String, Value), RpcError> {
-    let strings = |key: &str| -> Vec<String> {
-        args.get(key)
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_uppercase)
-                    .collect()
-            })
+    let strings = |key: &str| -> Result<Vec<String>, RpcError> {
+        Ok(deser_list::<String>(&args, key)?
             .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_uppercase())
+            .collect())
     };
     let limit = clamp_search_limit(&args)?;
     lecture(state, user).await?;
-    let zone = strings("zone");
+    let zone = strings("zone")?;
     // A code outside the nomenclature filters nothing: a plain error rather than
     // an empty page a model would read as "no tender at all".
-    if let Some(bad) = zone.iter().find(|c| {
-        c.as_str() != ZONE_SANS.to_uppercase()
-            && lj_annonces::zones::Zone::parse(&c.to_lowercase()).is_none()
-    }) {
+    if let Some(bad) = zone.iter().find(|c| !known_zone(c)) {
         return Err(RpcError::invalid_params(format!(
             "zone: {bad:?} is not a département code (\"75\", \"2A\", \"973\"), \"fr\" or \"eu\""
         )));
@@ -1042,7 +1061,7 @@ async fn tool_search_notices(
             _ => c,
         })
         .collect();
-    let famille = strings("nature");
+    let famille = strings("nature")?;
     if let Some(bad) = famille
         .iter()
         .find(|f| !lj_mcp_tools::TENDER_NATURES.contains(&f.as_str()))
@@ -1057,13 +1076,13 @@ async fn tool_search_notices(
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string);
-    let cpv = strings("cpv");
+    let cpv = strings("cpv")?;
     let echeance_jours = args
         .get("closing_within_days")
         .and_then(Value::as_u64)
         .map(|j| j as u32);
-    let fond = notice_funds(
-        args.get("fund").and_then(Value::as_array),
+    let mut fond = notice_funds(
+        deser_list::<String>(&args, "fund")?,
         q.is_some(),
         !famille.is_empty() || !cpv.is_empty() || echeance_jours.is_some(),
     )?;
@@ -1072,6 +1091,29 @@ async fn tool_search_notices(
         .and_then(Value::as_str)
         .filter(|j| !j.trim().is_empty())
         .map(str::to_string);
+    let named_deeds = fond
+        .iter()
+        .position(|f| f == lj_mcp_tools::DEED_FUND)
+        .map(|at| fond.remove(at))
+        .is_some();
+    let deeds = named_deeds
+        && jurisdiction
+            .as_deref()
+            .is_none_or(|j| j.eq_ignore_ascii_case("FR"));
+    let deed_limit = match deeds && !fond.is_empty() {
+        true => crate::journals::APERCU_PAR_FOND.into(),
+        false => limit,
+    };
+    if let Some(fund) = jurisdiction.as_deref().and_then(fund_journal) {
+        return Err(RpcError::invalid_params(format!(
+            "jurisdiction: {:?} is no journal of the jo fund: pass fund: [{fund:?}] without it",
+            jurisdiction.unwrap_or_default()
+        )));
+    }
+    let date_from: Option<String> = deser_field(&args, "date_from")?;
+    let date_to: Option<String> = deser_field(&args, "date_to")?;
+    validate_mcp_date("date_from", &date_from)?;
+    validate_mcp_date("date_to", &date_to)?;
     let req = lj_dtos::JournalSearchRequest {
         q,
         fond,
@@ -1079,32 +1121,154 @@ async fn tool_search_notices(
         famille,
         cpv,
         echeance_jours,
+        date_from,
+        date_to,
         jurisdiction,
         sort: lj_dtos::JournalSort::Echeance,
-        limit: limit as u32,
+        limit: deed_limit as u32,
         ..lj_dtos::JournalSearchRequest::default()
     };
-    let response = crate::journals::search(state, &req)
-        .await
-        .map_err(|e| match e {
-            ApiError::Unprocessable(v) => RpcError::invalid_params(format!(
-                "jurisdiction: {}",
-                v["msg"].as_str().unwrap_or_default()
-            )),
-            other => RpcError::tool_error(other.to_string()),
-        })?;
+    let base = &state.settings.web_base_url;
+    let journals = async {
+        if named_deeds && req.fond.is_empty() {
+            return Ok(None);
+        }
+        crate::journals::search(state, &req).await.map(Some)
+    };
+    let found = async {
+        match deeds {
+            true => search_deeds(state, &req, deed_limit).await.map(Some),
+            false => Ok(None),
+        }
+    };
+    let (response, found) = tokio::join!(journals, found);
+    let response = response.map_err(|e| match e {
+        ApiError::Unprocessable(v) => RpcError::invalid_params(format!(
+            "jurisdiction: {}",
+            v["msg"].as_str().unwrap_or_default()
+        )),
+        other => RpcError::tool_error(other.to_string()),
+    })?;
+    let mut presented = match &response {
+        Some(response) => present_journal_search(response, base),
+        None => McpJournalSearchResponse {
+            total: 0,
+            hits: Vec::new(),
+        },
+    };
+    if let (Some(response), Some(question)) = (&response, req.q.as_deref()) {
+        land_recueils(state, response, &mut presented, question).await?;
+    }
+    match found {
+        Ok(Some((total, hits))) => {
+            presented.total += total;
+            presented
+                .hits
+                .extend(hits.iter().map(|h| present_deed_hit(h, base)));
+        }
+        Ok(None) => {}
+        Err(e) if response.is_some() => {
+            tracing::warn!(fond = lj_mcp_tools::DEED_FUND, error = %e, "fond unavailable, group removed");
+        }
+        Err(e) => return Err(RpcError::tool_error(e.to_string())),
+    }
+    tool_ok(&presented)
+}
 
-    tool_ok(&present_journal_search(
-        &response,
-        &state.settings.web_base_url,
-    ))
+/// The deeds a search finds: a SIREN or a SIRET in its query keeps that company's, its other
+/// words searched within them.
+async fn search_deeds(
+    state: &AppState,
+    req: &lj_dtos::JournalSearchRequest,
+    limit: i64,
+) -> Result<(i64, Vec<lj_store::repository::InpiDeedHit>), ApiError> {
+    let (siren, words) = deed_query(req.q.as_deref().unwrap_or_default());
+    let (from, to) = crate::journals::dates(req);
+    let filter = lj_store::repository::InpiDeedFilter {
+        text: words.as_deref(),
+        siren: siren.as_deref(),
+        from,
+        to,
+    };
+    crate::inpi::search(state, &filter, limit).await
+}
+
+/// The SIREN a query names, whole, in three groups of digits or as a SIRET's head, and its
+/// other words.
+fn deed_query(query: &str) -> (Option<String>, Option<String>) {
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let digits = |at: usize, len: usize| {
+        tokens
+            .get(at)
+            .is_some_and(|t| t.len() == len && t.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut siren = None;
+    let mut words = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        if siren.is_none() && (digits(at, 9) || digits(at, 14)) {
+            siren = Some(tokens[at][..9].to_string());
+            at += 1;
+        } else if siren.is_none() && (at..at + 3).all(|i| digits(i, 3)) {
+            siren = Some(tokens[at..at + 3].concat());
+            at += 3 + usize::from(digits(at + 3, 5));
+        } else {
+            words.push(tokens[at]);
+            at += 1;
+        }
+    }
+    (siren, (!words.is_empty()).then(|| words.join(" ")))
+}
+
+/// The recueils of a search landed on the act holding the question's words: the act titles the
+/// hit, the recueil becomes its journal, its passage the description, its page the url's.
+async fn land_recueils(
+    state: &AppState,
+    response: &lj_dtos::JournalSearchResponse,
+    presented: &mut McpJournalSearchResponse,
+    question: &str,
+) -> Result<(), RpcError> {
+    let recueil =
+        |hit: &lj_dtos::JournalHit| -> Option<i64> { hit.uid.strip_prefix("raa:")?.parse().ok() };
+    let hits: Vec<&lj_dtos::JournalHit> = response
+        .groupes
+        .iter()
+        .flat_map(|g| g.hits.iter())
+        .collect();
+    let ids: Vec<i64> = hits.iter().filter_map(|h| recueil(h)).collect();
+    let landed = crate::journals_raa::landings(state, &ids, question)
+        .await
+        .map_err(|e| RpcError::tool_error(e.to_string()))?;
+    for (hit, shown) in hits.iter().zip(presented.hits.iter_mut()) {
+        let Some(landing) = recueil(hit).and_then(|id| landed.get(&id)) else {
+            continue;
+        };
+        shown.url.push_str(&format!("#page={}", landing.page));
+        if !landing.passage.is_empty() {
+            shown.description = Some(landing.passage.clone());
+        }
+        if let Some((number, title)) = &landing.act {
+            let act = title.clone().unwrap_or_else(|| number.clone());
+            shown.journal = Some(std::mem::replace(&mut shown.title, act));
+            shown.reference = Some(number.clone());
+        }
+    }
+    Ok(())
+}
+
+/// A zone code uppercased: a département (`2A`), `FR`, `EU` or `SANS`.
+fn known_zone(code: &str) -> bool {
+    code == ZONE_SANS.to_uppercase()
+        || lj_annonces::zones::Zone::parse(code)
+            .or_else(|| lj_annonces::zones::Zone::parse(&code.to_lowercase()))
+            .is_some()
 }
 
 /// The journals a `search_notices` call reads. Without `fund`, the Journal officiel
-/// answers a question only, its newest acts naming persons, and a filter only
-/// procurement runs reads procurement alone.
+/// and the recueils answer a question only, their acts naming persons, and a filter
+/// only procurement runs reads procurement alone.
 fn notice_funds(
-    fund: Option<&Vec<Value>>,
+    fund: Option<Vec<String>>,
     question: bool,
     procurement_filter: bool,
 ) -> Result<Vec<String>, RpcError> {
@@ -1113,26 +1277,44 @@ fn notice_funds(
             true => vec![lj_vocab::JOURNAL_FOND_MARCHE.to_string()],
             false => lj_mcp_tools::NOTICE_FUNDS
                 .iter()
-                .filter(|f| question || **f != lj_vocab::JOURNAL_FOND_JO)
+                .filter(|f| {
+                    question
+                        || !matches!(
+                            **f,
+                            lj_vocab::JOURNAL_FOND_JO
+                                | lj_vocab::JOURNAL_FOND_RAA
+                                | lj_mcp_tools::DEED_FUND
+                        )
+                })
                 .map(|f| f.to_string())
                 .collect(),
         });
     };
-    let fund: Vec<String> = fund
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_lowercase)
-        .collect();
-    match fund
+    let fund: Vec<String> = fund.iter().map(|f| f.to_lowercase()).collect();
+    if let Some(bad) = fund
         .iter()
         .find(|f| !lj_mcp_tools::NOTICE_FUNDS.contains(&f.as_str()))
     {
-        Some(bad) => Err(RpcError::invalid_params(format!(
+        return Err(RpcError::invalid_params(format!(
             "fund: {bad:?} is not one of {:?}",
             lj_mcp_tools::NOTICE_FUNDS
-        ))),
-        None => Ok(fund),
+        )));
     }
+    if !question && fund.iter().any(|f| f == lj_mcp_tools::DEED_FUND) {
+        return Err(RpcError::invalid_params(
+            "query: the rne fund needs a SIREN, a SIRET or words",
+        ));
+    }
+    Ok(fund)
+}
+
+/// The fund a `jurisdiction` path names when its journal is searched as a fund of its
+/// own (`FR.RAA`), which the jo fund would answer with nothing.
+fn fund_journal(jurisdiction: &str) -> Option<&'static str> {
+    let (_, code) = jurisdiction.split_once('.')?;
+    lj_mcp_tools::NOTICE_FUNDS
+        .into_iter()
+        .find(|f| *f != lj_vocab::JOURNAL_FOND_JO && f.eq_ignore_ascii_case(code))
 }
 
 /// One notice read whole, from its `/notice/{place}/{uid}` url.
@@ -1156,20 +1338,103 @@ async fn tool_get_notice(
         other => RpcError::tool_error(other.to_string()),
     };
     let base = &state.settings.web_base_url;
-    match uid.starts_with("marche:") {
-        true => tool_ok(&present_tender_notice(
+    if let Some((siren, id)) = crate::inpi::parse_deed_uid(uid) {
+        let read = crate::inpi::read(state, siren, id)
+            .await
+            .map_err(not_found)?;
+        let mut notice = present_deed_notice(&read.deed, base);
+        serve_deed(&mut notice, &read, crate::notice_pages::url_page(&url))?;
+        return tool_ok(&notice);
+    }
+    let mut notice = match uid.starts_with("marche:") {
+        true => present_tender_notice(
             &crate::journals::detail(state, uid)
                 .await
                 .map_err(not_found)?,
             base,
-        )),
-        false => tool_ok(&present_publication_notice(
+        ),
+        false => present_publication_notice(
             &crate::notices::notice(state, uid)
                 .await
                 .map_err(not_found)?,
             base,
-        )),
+        ),
+    };
+    if let Some(id) = uid.strip_prefix("raa:").and_then(|id| id.parse().ok()) {
+        serve_recueil(state, &mut notice, id, crate::notice_pages::url_page(&url)).await?;
     }
+    tool_ok(&notice)
+}
+
+/// A deed's text served from the page its url names, its first without one; a scan's page count
+/// alone.
+fn serve_deed(
+    notice: &mut McpNotice,
+    read: &crate::inpi::DeedRead,
+    page: Option<usize>,
+) -> Result<(), RpcError> {
+    let Some(text) = &read.text else {
+        notice.page_count = Some(read.pages);
+        return Ok(());
+    };
+    let pages: Vec<&str> = text
+        .strip_suffix('\u{c}')
+        .unwrap_or(text)
+        .split('\u{c}')
+        .collect();
+    let from = page.unwrap_or(1);
+    if from > pages.len() {
+        return Err(RpcError::invalid_params(format!(
+            "page: {from} is past the notice's {} pages",
+            pages.len()
+        )));
+    }
+    let window = crate::notice_pages::page_window(&pages, from, 1..=pages.len());
+    notice.body = Some(window.text.clone());
+    notice.serve_pages(&window);
+    Ok(())
+}
+
+/// A recueil served from the page its url names, its first without one: the act holding the
+/// page when the whole recueil does not fit one answer.
+async fn serve_recueil(
+    state: &AppState,
+    notice: &mut McpNotice,
+    id: i64,
+    page: Option<usize>,
+) -> Result<(), RpcError> {
+    let pages = crate::journals_raa::pages(state, id)
+        .await
+        .map_err(|e| RpcError::tool_error(e.to_string()))?;
+    if pages.is_empty() {
+        return Ok(());
+    }
+    let pages: Vec<&str> = pages
+        .iter()
+        .map(|p| p.as_deref().unwrap_or_default())
+        .collect();
+    let from = page.unwrap_or(1);
+    if from > pages.len() {
+        return Err(RpcError::invalid_params(format!(
+            "page: {from} is past the recueil's {} pages",
+            pages.len()
+        )));
+    }
+    let acts = crate::raa_acts::acts(&pages);
+    let (window, act) = crate::raa_acts::serve(&pages, &acts, from);
+    notice.serve_pages(&window);
+    if window.first == 1 && window.last == window.count {
+        return Ok(());
+    }
+    if let Some(official) = &mut notice.official_url {
+        official.push_str(&format!("#page={}", window.first));
+    }
+    if let Some(act) = act {
+        notice.issue = Some(std::mem::take(&mut notice.title));
+        notice.title = act.title.clone().unwrap_or_else(|| act.number.clone());
+        notice.reference = Some(act.number.clone());
+    }
+    Ok(())
 }
 
 /// The uid a notice url names: everything after its place, slashes included.
@@ -1178,6 +1443,156 @@ fn notice_uid(url: &str) -> Option<&str> {
     let (_, uid) = tail.split_once('/')?;
     let uid = uid.split(['?', '#']).next()?.trim_end_matches('/');
     (!uid.is_empty()).then_some(uid)
+}
+
+/// The longest `search_entities` query: a name runs far shorter.
+const ENTITY_QUERY_MAX_CHARS: usize = 200;
+
+/// Companies, public bodies, associations and law firms, by name or identifier, in
+/// the directory's public categories; lawyers by name, from an account and under
+/// the directory's quota, as the site searches them.
+async fn tool_search_entities(
+    state: &AppState,
+    args: Value,
+    user: Option<&str>,
+) -> Result<(String, Value), RpcError> {
+    let limit = clamp_search_limit(&args)?;
+    lecture(state, user).await?;
+    let query = required_str(&args, "query")?;
+    let query = query.trim();
+    let chars = query.chars().count();
+    if chars < crate::entities::ENTITY_SEARCH_MIN_QUERY {
+        return Err(RpcError::invalid_params(format!(
+            "query: at least {} characters",
+            crate::entities::ENTITY_SEARCH_MIN_QUERY
+        )));
+    }
+    if chars > ENTITY_QUERY_MAX_CHARS {
+        return Err(RpcError::invalid_params(format!(
+            "query: at most {ENTITY_QUERY_MAX_CHARS} characters"
+        )));
+    }
+    let category = deser_field::<String>(&args, "category")?
+        .map(|c| entity_category(&c))
+        .transpose()?;
+    if category.is_some_and(crate::entities::names_natural_persons) {
+        let user = user.ok_or_else(|| {
+            RpcError::invalid_params("category: lawyer is searched from a signed-in account")
+        })?;
+        let key = crate::ratelimit::caller_key(Some(user), &axum::http::HeaderMap::new());
+        if state
+            .budgets
+            .take(crate::ratelimit::Cost::Annuaire, key.as_ref())
+            .await
+            == crate::ratelimit::Verdict::Exhausted
+        {
+            return Err(RpcError::rate_limited(format!(
+                "{} lawyer searches",
+                crate::ratelimit::ANNUAIRE_PER_MIN
+            )));
+        }
+    }
+    let response = crate::entities::entity_search(state, query, category, false, limit)
+        .await
+        .map_err(|e| RpcError::tool_error(e.to_string()))?;
+    tool_ok(&present_entity_search(
+        &response,
+        &state.settings.web_base_url,
+    ))
+}
+
+/// The directory category a `search_entities` category names.
+fn entity_category(token: &str) -> Result<&'static str, RpcError> {
+    match token {
+        "company" => Ok("entreprises"),
+        "public_body" => Ok("personnes_publiques"),
+        "association" => Ok("associations"),
+        "law_firm" => Ok("cabinets"),
+        "lawyer" => Ok("avocats"),
+        other => Err(RpcError::invalid_params(format!(
+            "category: {other:?} is not one of {:?}",
+            lj_mcp_tools::ENTITY_CATEGORIES
+        ))),
+    }
+}
+
+/// One entity's page from its `/entity/{juris}/{ns}/{id}` url, whose `?page=N`
+/// pages its decisions as the site does.
+async fn tool_get_entity(
+    state: &AppState,
+    args: Value,
+    user: Option<&str>,
+) -> Result<(String, Value), RpcError> {
+    lecture(state, user).await?;
+    let url = required_str(&args, "url")?;
+    let (ns, id, page) = entity_target(&url).ok_or_else(|| {
+        RpcError::invalid_params(format!(
+            "not an entity url (expected …/entity/{{jurisdiction}}/{{namespace}}/{{id}}): {url}"
+        ))
+    })?;
+    let page =
+        match page {
+            None => 1,
+            Some(n) => n.parse::<i64>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                RpcError::invalid_params(format!("page: {n:?} is not a page number"))
+            })?,
+        };
+    let not_found = |e: ApiError| match e {
+        ApiError::NotFound => RpcError::not_found(format!("no entity at url={url}"))
+            .with_hint("search_entities finds an entity by its name or its SIREN."),
+        other => RpcError::tool_error(other.to_string()),
+    };
+    let registre = async {
+        match page {
+            1 => crate::registre::entity_registre(state, ns, id, false)
+                .await
+                .map(Some),
+            _ => Ok(None),
+        }
+    };
+    let (fiche, decisions, registre) = tokio::try_join!(
+        crate::entities::entity_page(state, ns, id),
+        crate::entities::entity_decisions(
+            state,
+            ns,
+            id,
+            page,
+            lj_vocab::ENTITY_DECISIONS_PAGE_SIZE
+        ),
+        registre,
+    )
+    .map_err(not_found)?;
+    if decisions.items.is_empty() && page > 1 {
+        return Err(RpcError::invalid_params(format!(
+            "page: {page} is past the entity's {} decisions",
+            decisions.total
+        )));
+    }
+    let base = &state.settings.web_base_url;
+    let mut entity = match registre {
+        Some(registre) => present_entity(&fiche, registre, base),
+        None => present_entity_later_page(&fiche, base, page),
+    };
+    present_entity_decisions(&mut entity, &decisions, base);
+    tool_ok(&entity)
+}
+
+/// The namespace, id and decisions page an entity url names, its jurisdiction
+/// aside.
+fn entity_target(url: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (_, tail) = url.split_once("/entity/")?;
+    let tail = tail.split('#').next()?;
+    let (path, query) = match tail.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (tail, None),
+    };
+    let mut segments = path.trim_end_matches('/').split('/');
+    let (_, ns, id) = (segments.next()?, segments.next()?, segments.next()?);
+    if segments.next().is_some() || ns.is_empty() || id.is_empty() {
+        return None;
+    }
+    let page = query.and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("page=")));
+    Some((ns, id, page))
 }
 
 /// Folds the retired `chamber` into `seat`, the court coming from the call.
@@ -1334,9 +1749,10 @@ async fn resolve_instrument_filters(
         .await
         .map_err(|e| RpcError::tool_error(format!("checkout connexion: {e}")))?;
     let repo = lj_store::repository::DecisionRepository::new(&conn);
+    let order = seat_order(req.seat.as_deref()).map(str::to_string);
     if let Some(values) = req.legal_instrument.as_mut() {
         for v in values.iter_mut() {
-            *v = resolve_instrument(&repo, "legal_instrument", v, None)
+            *v = resolve_filter_instrument(&repo, "legal_instrument", v, order.as_deref())
                 .await?
                 .1;
         }
@@ -1349,8 +1765,13 @@ async fn resolve_instrument_filters(
                      (e.g. \"code-civil|1240\", \"code-de-justice-administrative|L761-1\")"
                 )));
             };
-            let (slug, uid) =
-                resolve_instrument(&repo, "legal_article", instrument.trim(), None).await?;
+            let (slug, uid) = resolve_filter_instrument(
+                &repo,
+                "legal_article",
+                instrument.trim(),
+                order.as_deref(),
+            )
+            .await?;
             *v = format!(
                 "{uid}|{}",
                 served_article_key(&repo, &uid, &slug, num).await?
@@ -1358,6 +1779,32 @@ async fn resolve_instrument_filters(
         }
     }
     Ok(())
+}
+
+/// A slug several legal orders carry (`code-civil`) names the filtered seats' text.
+async fn resolve_filter_instrument(
+    repo: &lj_store::repository::DecisionRepository<'_>,
+    field: &str,
+    value: &str,
+    order: Option<&str>,
+) -> Result<(String, String), RpcError> {
+    if let Some(order) = order {
+        if let Some((text_uid, slug, _, _)) = repo
+            .referential_ref(&lj_fold::slug(value, '-'), Some(order))
+            .await
+            .map_err(|e| RpcError::tool_error(e.to_string()))?
+        {
+            return Ok((slug, text_uid));
+        }
+    }
+    resolve_instrument(repo, field, value, None).await
+}
+
+/// The legal order every seat path starts at, when they all start at the same.
+fn seat_order(seats: Option<&[String]>) -> Option<&str> {
+    let mut orders = seats?.iter().map(|s| s.split('.').next().unwrap_or(s));
+    let first = orders.next()?;
+    orders.all(|o| o == first).then_some(first)
 }
 
 /// The key the referential holds, `legi::served_version` recovering the same
@@ -1441,12 +1888,32 @@ async fn resolve_law_code(
     resolve_instrument(&repo, "code", raw, juris)
         .await
         .map(|(slug, _)| slug)
-        .map_err(|e| {
-            RpcError::invalid_params(e.message).with_hint(
-                "Pass a slug (from the legal_instrument facet of a previous search) \
-                 or an exact text name.",
-            )
-        })
+        .map_err(code_not_resolved)
+}
+
+/// A slug several legal orders carry (`code-de-la-famille`) names the text of `order`.
+async fn resolve_search_code(
+    state: &AppState,
+    raw: &str,
+    order: Option<&str>,
+) -> Result<String, RpcError> {
+    let conn = state
+        .pool
+        .get()
+        .await
+        .map_err(|e| RpcError::tool_error(format!("checkout connexion: {e}")))?;
+    let repo = lj_store::repository::DecisionRepository::new(&conn);
+    resolve_filter_instrument(&repo, "code", raw, order)
+        .await
+        .map(|(slug, _)| slug)
+        .map_err(code_not_resolved)
+}
+
+fn code_not_resolved(e: RpcError) -> RpcError {
+    RpcError::invalid_params(e.message).with_hint(
+        "Pass a slug (from the legal_instrument facet of a previous search) \
+         or an exact text name.",
+    )
 }
 
 /// A text named with no article segment: the table of contents of a text with
@@ -1480,13 +1947,42 @@ async fn tool_get_legal_section(
 ) -> Result<(String, Value), RpcError> {
     let slug = resolve_law_code(state, code, juris).await?;
     let at = date.map(|d| parse_mcp_date("as_of", d)).transpose()?;
-    let section = crate::legi::law_section(state, &slug, juris, path, at)
-        .await
-        .map_err(map_legi_error)?;
+    let section = match crate::legi::law_section(state, &slug, juris, path, at).await {
+        Ok(section) => section,
+        Err(ApiError::NotFound) => return Err(no_such_section(state, &slug, juris, path, at).await),
+        Err(other) => return Err(map_legi_error(other)),
+    };
     tool_ok(&crate::mcp_presenters::present_law_section(
         &section,
         &state.settings.web_base_url,
     ))
+}
+
+async fn no_such_section(
+    state: &AppState,
+    slug: &str,
+    juris: Option<&str>,
+    path: &str,
+    at: Option<chrono::NaiveDate>,
+) -> RpcError {
+    let Ok((titre, texte, reached, below)) =
+        crate::legi::section_near(state, slug, juris, path, at).await
+    else {
+        return map_legi_error(ApiError::NotFound);
+    };
+    let base = match &reached {
+        Some(r) => format!("{texte}/{r}"),
+        None => texte.clone(),
+    };
+    let hint = if below.is_empty() {
+        format!("{base} is the deepest section the path reaches: read it with get_norm.")
+    } else {
+        format!(
+            "{base} holds: {}. Address one as {base}/{{segment}}.",
+            below.join(", ")
+        )
+    };
+    RpcError::not_found(format!("no section \"{path}\" in \"{titre}\"")).with_hint(hint)
 }
 
 async fn resolve_source_uid(state: &AppState, uid: &str) -> Result<(String, String), RpcError> {
@@ -1537,6 +2033,40 @@ async fn resolve_section_cid(state: &AppState, cid: &str) -> Result<(String, Str
     }
 }
 
+/// A piece of a collective agreement: its base text reads as the agreement, an
+/// amendment as its own articles.
+async fn tool_get_piece(state: &AppState, piece: &str) -> Result<(String, Value), RpcError> {
+    let mut texts = crate::legi::piece_texts(state, piece)
+        .await
+        .map_err(map_legi_error)?;
+    let (code, juris, base) = match texts.len() {
+        1 => texts.remove(0),
+        0 => {
+            return Err(
+                RpcError::not_found(format!("unknown Légifrance id '{piece}'"))
+                    .with_hint("This text is not in our referential: search it with search_norms."),
+            );
+        }
+        n => {
+            return Err(RpcError::invalid_params(format!(
+                "Légifrance id '{piece}' is a piece of {n} distinct texts"
+            ))
+            .with_hint("Pass the url of an article of the one you mean."));
+        }
+    };
+    if base {
+        return tool_get_legal_root(state, &code, Some(&juris)).await;
+    }
+    let (summary, toc) = crate::legi::law_piece(state, &code, Some(&juris), piece)
+        .await
+        .map_err(map_legi_error)?;
+    tool_ok(&crate::mcp_presenters::present_law_text_root(
+        &summary,
+        &toc,
+        &state.settings.web_base_url,
+    ))
+}
+
 /// Three accepted forms: the public url, absolute or relative
 /// (`/norm/{juris}/{code}/{article}`), the legacy `/texte/` and `/loi/` prefixes, and the
 /// bare path (`code-civil/1240`). The jurisdiction segment is optional: the
@@ -1547,6 +2077,7 @@ async fn resolve_section_cid(state: &AppState, cid: &str) -> Result<(String, Str
 ///
 /// Third member `None`: the code is there, the article is missing.
 fn split_article_url(url: &str) -> Option<(Option<&'static str>, &str, Option<&str>)> {
+    let url = url.split(['?', '#']).next().unwrap_or(url);
     let path = url
         .split("/norm/")
         .nth(1)
@@ -1572,6 +2103,7 @@ fn is_iso_date(s: &str) -> bool {
 fn read_kind(tool: &str, args: &Value) -> Option<lj_dtos::ReadKind> {
     match tool {
         "get_decision" => Some(lj_dtos::ReadKind::Decision),
+        "get_entity" => Some(lj_dtos::ReadKind::Entity),
         "get_notice" => args
             .get("url")
             .and_then(Value::as_str)
@@ -1583,7 +2115,9 @@ fn read_kind(tool: &str, args: &Value) -> Option<lj_dtos::ReadKind> {
             LawTarget::Section { .. } | LawTarget::SectionOf { .. } | LawTarget::SectionCid(_) => {
                 Some(lj_dtos::ReadKind::Section)
             }
-            LawTarget::Root { .. } | LawTarget::TextUid(_) => Some(lj_dtos::ReadKind::Text),
+            LawTarget::Root { .. } | LawTarget::TextUid(_) | LawTarget::PieceUid(_) => {
+                Some(lj_dtos::ReadKind::Text)
+            }
         },
         _ => None,
     }
@@ -1617,6 +2151,7 @@ enum LawTarget {
     SourceUid(String),
     TextUid(String),
     SectionCid(String),
+    PieceUid(String),
 }
 
 /// The schema announces only the first of each line; the others are what callers
@@ -1652,6 +2187,7 @@ fn law_target(args: &Value) -> Result<LawTarget, RpcError> {
         return Ok(match kind {
             lj_norm::text_identity::IdKind::Article => LawTarget::SourceUid(id),
             lj_norm::text_identity::IdKind::Section => LawTarget::SectionCid(id),
+            lj_norm::text_identity::IdKind::Piece => LawTarget::PieceUid(id),
             lj_norm::text_identity::IdKind::Text => LawTarget::TextUid(id),
         });
     }
@@ -1675,7 +2211,6 @@ fn law_target(args: &Value) -> Result<LawTarget, RpcError> {
             Some((juris, code, Some(reste))) => {
                 let juris = juris.map(str::to_string);
                 let code = code.to_string();
-                let reste = reste.split(['?', '#']).next().unwrap_or(reste);
                 let segs: Vec<&str> = reste.split('/').filter(|s| !s.is_empty()).collect();
                 Ok(match segs.as_slice() {
                     ["section", cid] => LawTarget::SectionOf {
@@ -1709,7 +2244,7 @@ fn law_target(args: &Value) -> Result<LawTarget, RpcError> {
             ))),
         };
     }
-    let Some((code_key, code)) = arg_str(args, &CODE_KEYS) else {
+    let Some((code_key, code)) = arg_str(args, &CODE_KEYS).or(id) else {
         return Err(
             RpcError::invalid_params("missing tool argument: url").with_hint(
                 "Address the article by url, /texte/{jurisdiction}/{code-slug}/{article-key}, \
@@ -1735,7 +2270,7 @@ fn law_target(args: &Value) -> Result<LawTarget, RpcError> {
     }
 }
 
-/// The consultation date of `get_norm` and `search_norms`.
+/// The consultation date of `get_norm` and `search_norms`, else a url's `?date=`.
 fn as_of(args: &Value) -> Result<Option<String>, RpcError> {
     for key in AS_OF_KEYS {
         if let Some(value) = deser_field::<String>(args, key)? {
@@ -1743,7 +2278,19 @@ fn as_of(args: &Value) -> Result<Option<String>, RpcError> {
             return Ok(Some(value));
         }
     }
-    Ok(None)
+    Ok(arg_str(args, &["url"])
+        .and_then(|(_, url)| url_date(url))
+        .map(str::to_string))
+}
+
+fn url_date(url: &str) -> Option<&str> {
+    let (_, query) = url.split_once('?')?;
+    query
+        .split('#')
+        .next()?
+        .split('&')
+        .find_map(|p| p.strip_prefix("date="))
+        .filter(|d| !d.is_empty())
 }
 
 fn relaxed_key(used: &'static str, canonical: &'static str) {
@@ -1959,10 +2506,10 @@ fn parse_mcp_date(field: &str, s: &str) -> Result<chrono::NaiveDate, RpcError> {
             ))
         }
         crate::search::DateError::TooEarly => {
-            RpcError::invalid_params(format!("{field} must be >= {}", crate::search::DATE_GE))
+            RpcError::invalid_params(format!("{field} must be >= {}", lj_dtos::SEARCH_DATE_MIN))
         }
         crate::search::DateError::TooLate => {
-            RpcError::invalid_params(format!("{field} must be <= {}", crate::search::DATE_LE))
+            RpcError::invalid_params(format!("{field} must be <= {}", lj_dtos::SEARCH_DATE_MAX))
         }
     })
 }
@@ -2095,7 +2642,29 @@ mod tests {
                 "search_norms",
                 "search_notices",
                 "get_notice",
+                "search_entities",
+                "get_entity",
             ]
+        );
+    }
+
+    #[test]
+    fn an_entity_url_names_its_entity_and_its_decisions_page() {
+        assert_eq!(
+            entity_target("https://librejustice.fr/entity/fr/siren/552032534"),
+            Some(("siren", "552032534", None))
+        );
+        assert_eq!(
+            entity_target("https://librejustice.org/entity/fr/rna/W751222068/?page=3#top"),
+            Some(("rna", "W751222068", Some("3")))
+        );
+        assert_eq!(
+            entity_target("https://librejustice.fr/entity/fr/siren"),
+            None
+        );
+        assert_eq!(
+            entity_target("https://librejustice.fr/notice/fr/bodacc:B202601671193"),
+            None
         );
     }
 
@@ -2103,7 +2672,7 @@ mod tests {
     fn the_journal_officiel_answers_a_question_and_procurement_filters_read_procurement() {
         let funds = |fund: Option<Value>, question, procurement| {
             notice_funds(
-                fund.as_ref().and_then(Value::as_array),
+                deser_list(&json!({ "fund": fund }), "fund").unwrap(),
                 question,
                 procurement,
             )
@@ -2114,11 +2683,51 @@ mod tests {
         );
         assert_eq!(
             funds(None, true, false).unwrap(),
-            ["marche", "bodacc", "joafe", "jo"]
+            ["marche", "bodacc", "joafe", "jo", "raa", "rne"]
         );
         assert_eq!(funds(None, true, true).unwrap(), ["marche"]);
         assert_eq!(funds(Some(json!(["JO"])), false, false).unwrap(), ["jo"]);
-        assert!(funds(Some(json!(["raa"])), true, false).is_err());
+        assert_eq!(funds(Some(json!("jo")), false, false).unwrap(), ["jo"]);
+        assert_eq!(funds(Some(json!(["raa"])), false, false).unwrap(), ["raa"]);
+        assert_eq!(funds(Some(json!(["rne"])), true, false).unwrap(), ["rne"]);
+        assert!(funds(Some(json!(["rne"])), false, false).is_err());
+        assert!(funds(Some(json!(["annonces"])), true, false).is_err());
+    }
+
+    #[test]
+    fn a_deed_query_names_a_siren_whole_grouped_or_as_a_siret_head() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(deed_query("552081317"), (some("552081317"), None));
+        assert_eq!(
+            deed_query("552 081 317 00011 statuts"),
+            (some("552081317"), some("statuts"))
+        );
+        assert_eq!(
+            deed_query("cession 55208131700011 2023"),
+            (some("552081317"), some("cession 2023"))
+        );
+        assert_eq!(
+            deed_query("augmentation du capital 2023"),
+            (None, some("augmentation du capital 2023"))
+        );
+    }
+
+    #[test]
+    fn a_zone_is_a_departement_corsica_included_or_a_wide_scope() {
+        for code in ["75", "2A", "2B", "973", "FR", "EU", "SANS"] {
+            assert!(known_zone(code), "{code}");
+        }
+        assert!(!known_zone("20"));
+        assert!(!known_zone("PARIS"));
+    }
+
+    #[test]
+    fn a_journal_searched_as_its_own_fund_is_named_as_that_fund() {
+        assert_eq!(fund_journal("FR.RAA"), Some("raa"));
+        assert_eq!(fund_journal("fr.bodacc"), Some("bodacc"));
+        assert_eq!(fund_journal("FR.JOAFE"), Some("joafe"));
+        assert_eq!(fund_journal("FR.JORF"), None);
+        assert_eq!(fund_journal("FR"), None);
     }
 
     #[test]
@@ -2456,6 +3065,26 @@ mod tests {
             law_target(&json!({"url": "/norm/fr/code-civil/1240/2016-09-05"})).unwrap(),
             article(Some("FR"), "code-civil", "1240")
         );
+        assert_eq!(
+            law_target(&json!({"text_id": "KALITEXT000054434579"})).unwrap(),
+            LawTarget::PieceUid("KALITEXT000054434579".into())
+        );
+        assert_eq!(
+            law_target(&json!({"text_id": "KALICONT000005635085"})).unwrap(),
+            LawTarget::TextUid("KALICONT000005635085".into())
+        );
+        assert_eq!(
+            law_target(&json!({
+                "url": "https://www.legifrance.gouv.fr/conv_coll/id/KALITEXT000005678364/?idConteneur=KALICONT000005635221"
+            }))
+            .unwrap(),
+            LawTarget::PieceUid("KALITEXT000005678364".into())
+        );
+        assert_eq!(
+            law_target(&json!({"text_id": "code-de-justice-administrative", "article": "R531-1"}))
+                .unwrap(),
+            article(None, "code-de-justice-administrative", "R531-1")
+        );
         let err = law_target(&json!({"date": "2026-08-08"})).unwrap_err();
         assert!(err.message.contains("missing tool argument: url"));
         assert!(err.hint.is_some_and(|h| h.contains("{code, article}")));
@@ -2466,6 +3095,32 @@ mod tests {
                 lj_norm::text_identity::IdKind::Article,
                 "LEGIARTI000006419282"
             ))
+        );
+    }
+
+    #[test]
+    fn a_link_served_at_a_date_reads_at_that_date() {
+        let section = "https://librejustice.fr/norm/fr/code-civil/livre-i/titre-v?date=2020-01-01";
+        assert_eq!(
+            as_of(&json!({"url": section})).unwrap().as_deref(),
+            Some("2020-01-01")
+        );
+        assert_eq!(
+            as_of(&json!({"url": section, "as_of": "2024-01-01"}))
+                .unwrap()
+                .as_deref(),
+            Some("2024-01-01")
+        );
+        assert_eq!(
+            as_of(&json!({"url": "/norm/fr/code-civil/1240"})).unwrap(),
+            None
+        );
+        assert_eq!(
+            law_target(&json!({"url": "/norm/fr/code-civil?date=2020-01-01"})).unwrap(),
+            LawTarget::Root {
+                juris: Some("FR".into()),
+                code: "code-civil".into()
+            }
         );
     }
 
@@ -2698,6 +3353,6 @@ mod tests {
         assert!(res["instructions"]
             .as_str()
             .unwrap()
-            .contains("European, Swiss and Belgian case law"));
+            .contains("African (Senegal, Morocco, Tunisia, Mali…) and Canadian case law"));
     }
 }

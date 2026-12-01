@@ -20,6 +20,7 @@ pub async fn run() -> Result<()> {
     let settings = Settings::from_env()?;
     let pool = lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    conn.batch_execute("SET statement_timeout = 0").await?;
     let repo = DecisionRepository::new(&conn);
 
     let (mut apres, mut sources, mut lus, mut ecrits) = (0i64, 0usize, 0usize, 0u64);

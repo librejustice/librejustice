@@ -103,17 +103,22 @@ pub async fn reset_credits(
     .await
 }
 
-/// Burns one credit. `redeem_request_id` is the idempotency key: the same value
-/// twice is one redemption, so a retry carries the one its attempt was given.
+/// Burns the credit `credit_id`, which the backend otherwise picks for itself.
+/// `redeem_request_id` is the idempotency key: the same value twice is one
+/// redemption, so a retry carries the one its attempt was given.
 pub async fn consume_reset_credit(
     http: &reqwest::Client,
     access_token: &str,
     account: &str,
     redeem_request_id: &str,
+    credit_id: &str,
 ) -> Result<serde_json::Value> {
     read(
         http.post(format!("{BASE}/rate-limit-reset-credits/consume"))
-            .json(&serde_json::json!({ "redeem_request_id": redeem_request_id })),
+            .json(&serde_json::json!({
+                "redeem_request_id": redeem_request_id,
+                "credit_id": credit_id,
+            })),
         access_token,
         account,
     )

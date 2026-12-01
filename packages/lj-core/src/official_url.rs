@@ -38,6 +38,84 @@ pub fn hudoc_url(itemid: &str) -> String {
     format!("https://hudoc.echr.coe.int/fre?i={itemid}")
 }
 
+/// A Canadian court's Decisia site, where an item's French and English pages share its number.
+#[derive(Debug)]
+pub struct DecisiaSite {
+    /// The source of its pages' provenances, `fc-cf`.
+    pub source: &'static str,
+    /// The court's code in A2AJ's dataset, `FC`.
+    pub dataset: &'static str,
+    /// The collection's root, before `/{lang}/`.
+    pub collection: &'static str,
+    /// Whether its items have a French page.
+    pub french: bool,
+}
+
+const fn site(
+    source: &'static str,
+    dataset: &'static str,
+    collection: &'static str,
+    french: bool,
+) -> DecisiaSite {
+    DecisiaSite {
+        source,
+        dataset,
+        collection,
+        french,
+    }
+}
+
+pub const DECISIA_SITES: [DecisiaSite; 6] = [
+    site(
+        "scc-csc",
+        "SCC",
+        "https://decisions.scc-csc.ca/scc-csc/scc-csc",
+        true,
+    ),
+    site(
+        "fca-caf",
+        "FCA",
+        "https://decisions.fca-caf.gc.ca/fca-caf/decisions",
+        true,
+    ),
+    site(
+        "fc-cf",
+        "FC",
+        "https://decisions.fct-cf.gc.ca/fc-cf/decisions",
+        true,
+    ),
+    site(
+        "tcc-cci",
+        "TCC",
+        "https://decision.tcc-cci.gc.ca/tcc-cci/decisions",
+        true,
+    ),
+    site(
+        "cmac-cacm",
+        "CMAC",
+        "https://decisions.cmac-cacm.ca/cmac-cacm/cmac-cacm",
+        true,
+    ),
+    site(
+        "onca",
+        "ONCA",
+        "https://coadecisions.ontariocourts.ca/coa/coa",
+        false,
+    ),
+];
+
+/// The Decisia site whose pages carry `source`.
+pub fn decisia_site(source: &str) -> Option<&'static DecisiaSite> {
+    DECISIA_SITES.iter().find(|s| s.source == source)
+}
+
+impl DecisiaSite {
+    /// The page of `item` in `lang`, `fr` or `en`.
+    pub fn item_url(&self, item: &str, lang: &str) -> String {
+        format!("{}/{lang}/item/{item}/index.do", self.collection)
+    }
+}
+
 /// URL chez l'éditeur officiel, ou `None` quand la provenance n'en expose pas.
 pub fn official_url(src: &SourceRef<'_>) -> Option<String> {
     let uid = src
@@ -46,6 +124,11 @@ pub fn official_url(src: &SourceRef<'_>) -> Option<String> {
         .and_then(|rest| rest.strip_prefix('/'))
         .unwrap_or(src.source_uid);
 
+    if let Some(site) = decisia_site(src.source) {
+        return uid
+            .split_once('/')
+            .map(|(item, lang)| site.item_url(item, lang));
+    }
     match src.source {
         "dila-jade" => Some(format!("https://www.legifrance.gouv.fr/ceta/id/{uid}")),
         "dila-cnil" => Some(format!("https://www.legifrance.gouv.fr/cnil/id/{uid}")),
@@ -70,12 +153,12 @@ pub fn official_url(src: &SourceRef<'_>) -> Option<String> {
             .published_url
             .map(|path| format!("https://www.cnda.fr{path}")),
         "ddd" | "ddd-jurisprudence" => Some(format!("{DDD_NOTICE_URL}{uid}")),
-        "scc-csc" => uid.split_once('/').map(|(id, lang)| {
-            format!("https://decisions.scc-csc.ca/scc-csc/scc-csc/{lang}/item/{id}/index.do")
-        }),
-        "adlc" | "amf" | "juradm-site" | "cce" | "cc-bj" | "cc-ci" | "cc-dj" | "cc-ma"
-        | "hcc-mg" | "jurisprudence-mg" | "african-court" | "ccja" | "cassation-ci" | "cndj-ci"
-        | "journalofficiel-dj" => src.published_url.map(str::to_string),
+        "adlc" | "amf" | "cada" | "ccomptes" | "hudoc-esc" | "undl" | "icj" | "juradm-site"
+        | "cce" | "raadvst-consetat" | "cc-bj" | "cc-ci" | "cc-dj" | "cc-dz" | "cc-ma"
+        | "hcc-mg" | "jurisprudence-mg" | "african-court" | "ccja" | "cassation-ci"
+        | "cassation-tn" | "cndj-ci" | "journalofficiel-dj" | "rgd" | "gallica" => {
+            src.published_url.map(str::to_string)
+        }
         "comeu" => uid
             .split_once("-DEC")
             .map(|(case, _)| format!("https://competition-cases.ec.europa.eu/cases/{case}")),

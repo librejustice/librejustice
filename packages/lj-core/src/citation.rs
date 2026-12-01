@@ -30,6 +30,7 @@ const COURT_NAMES: &[(&str, &str)] = &[
     ("TJ", "tribunal judiciaire"),
     ("CC", "cour de cassation"),
     ("CE", "conseil d etat"),
+    ("CE", "conseil etat"),
     ("CA", "cour d appel"),
     ("CC", "cassation"),
     ("CJUE", "cjce"),
@@ -530,6 +531,7 @@ mod tests {
             ("caa paris 5 février 2024", true),
             ("tribunal judiciaire de paris 20 octobre 2023", true),
             ("CE, Sect., 28 décembre 2009", true),
+            ("Conseil État 12 février 1960", true),
             ("Conseil d'État 2023 permis de construire", false),
             ("conseil d'état 1920", false),
             (

@@ -19,6 +19,10 @@ use crate::{pipeline, AssertionsCommand, Command, DbCommand};
 const PLANCHER_SECS: u64 = 900;
 /// A fetch took 0.1 to 0.4 s on 15/11/2026, its pace 0.5 s: 300 hold within the floor watchdog.
 const CE_CONCLUSIONS_PER_RUN: usize = 300;
+/// A page took about 2 s, a 1.3 s pause included, on 30/11/2026: 200 hold within the floor watchdog.
+const CC_COMMENTARIES_PER_RUN: usize = 200;
+/// Two pages 2 s apart a document, 0.1 s each on 30/11/2026: 150 hold within the floor watchdog.
+const BOFIP_RETIRED_PER_RUN: usize = 150;
 
 /// Une étape de chaîne et son délai de watchdog.
 struct Step {
@@ -88,6 +92,14 @@ fn gazette(source: lj_gazette::Source) -> Command {
     }
 }
 
+fn questions(source: pipeline::QuestionSource) -> Command {
+    Command::SyncQuestions {
+        source: Some(source),
+        full: false,
+        dry_run: false,
+    }
+}
+
 fn norms(country: pipeline::NormsCountry, minutes: Option<u64>) -> Command {
     Command::SyncNorms {
         country,
@@ -97,6 +109,7 @@ fn norms(country: pipeline::NormsCountry, minutes: Option<u64>) -> Command {
         fresh: false,
         minutes,
         dry_run: false,
+        ocr_tenant: None,
     }
 }
 
@@ -124,10 +137,13 @@ impl ChainKind {
 }
 
 /// The branches writing decisions, which the summaries wait for.
-const DECISION_SOURCES: [&str; 21] = [
+const DECISION_SOURCES: [&str; 28] = [
     "judilibre",
     "dila",
     "cedh",
+    "ceds",
+    "undl",
+    "icj",
     "cjue",
     "cnda",
     "ddd",
@@ -137,16 +153,24 @@ const DECISION_SOURCES: [&str; 21] = [
     "juportal",
     "rechtspraak",
     "justice-lu",
+    "legilux-rulings",
     "cce",
-    "scc-csc",
+    "decisia",
+    "a2aj",
     "legalis",
     "amf",
     "juradm-site",
     "cc-site",
     "consiliaweb",
     "adlc",
+    "cada",
+    "ccomptes",
     "comeu",
 ];
+
+/// The countries whose article states are derived from their journal, each added once a hand run
+/// of its stock reads clean.
+const DERIVED_STATES: [&str; 4] = ["DJ", "BJ", "MG", "SN"];
 
 /// Sources du jour + publication. Aucune étape ne dépend du **succès** de la
 /// précédente : l'ordre porte une fraîcheur (les résumés couvrent ce que
@@ -226,6 +250,24 @@ fn daily() -> Vec<Branch> {
             &[],
             vec![step(Command::SyncCedh { stubs: false }, PLANCHER_SECS)],
         ),
+        // One HUDOC ESC query, then each new text's bodies. Daily only: the weekly night is full.
+        daily_only_branch(
+            "ceds",
+            &[],
+            vec![step(Command::SyncCeds { full: false }, PLANCHER_SECS)],
+        ),
+        // The current and the last year's listings, then each new text's PDF 5 s apart. Daily only.
+        daily_only_branch(
+            "undl",
+            &[],
+            vec![step(Command::SyncUndl { full: false }, PLANCHER_SECS)],
+        ),
+        // One listing page, the case pages of its new decisions, then the PDFs staged by hand.
+        daily_only_branch(
+            "icj",
+            &[],
+            vec![step(Command::SyncIcj { full: false }, PLANCHER_SECS)],
+        ),
         // The procurement fonds, written by this step alone: channels, life cycle, new notices, awards.
         branch(
             "annonces",
@@ -282,6 +324,10 @@ fn daily() -> Vec<Branch> {
                     courts: Vec::new(),
                     missing: false,
                     rewrite: false,
+                    pace: None,
+                    publications: false,
+                    ocr_printed: false,
+                    ids: Vec::new(),
                 },
                 2_400,
             )],
@@ -306,6 +352,8 @@ fn daily() -> Vec<Branch> {
             vec![step(
                 Command::SyncJuportal {
                     full: false,
+                    shard: None,
+                    pace: None,
                     limit: None,
                     dry_run: false,
                 },
@@ -321,6 +369,7 @@ fn daily() -> Vec<Branch> {
                 Command::SyncRechtspraak {
                     full: false,
                     month: None,
+                    minutes: None,
                     limit: None,
                     dry_run: false,
                 },
@@ -340,6 +389,15 @@ fn daily() -> Vec<Branch> {
                 2_400,
             )],
         ),
+        // New Cour constitutionnelle rulings, 2 s apart. Daily only: the weekly night is full.
+        daily_only_branch(
+            "legilux-rulings",
+            &[],
+            vec![step(
+                Command::SyncLegiluxRulings { full: false },
+                PLANCHER_SECS,
+            )],
+        ),
         // One request every 10 s, none past 1 200 s: the counts, the months whose count moved, then
         // each new PDF.
         branch(
@@ -348,6 +406,8 @@ fn daily() -> Vec<Branch> {
             vec![step(
                 Command::SyncCce {
                     full: false,
+                    shard: None,
+                    pace: None,
                     limit: None,
                     dry_run: false,
                     only: Vec::new(),
@@ -355,15 +415,48 @@ fn daily() -> Vec<Branch> {
                 1_800,
             )],
         ),
-        // One request every 30 s, none past 600 s: the newest listing page, then each new judgment.
-        branch(
-            "scc-csc",
+        // A request every 30 s, none past 1,560 s; by then the chain has loaded the referential.
+        daily_only_branch(
+            "decisia",
             &[],
             vec![step(
-                Command::SyncSccCsc {
-                    full: false,
+                Command::SyncDecisia {
+                    court: Vec::new(),
                     limit: None,
                     dry_run: false,
+                },
+                1_800,
+            )],
+        ),
+        // A2AJ pushes every file on Sunday about 10:20Z: Monday's night fetches and reads the 4.5 GB,
+        // 305 s dry on 25/11/2026, the other nights one request. Daily only: the weekly night is full.
+        daily_only_branch(
+            "a2aj",
+            &[],
+            vec![step(
+                Command::SyncA2aj {
+                    court: Vec::new(),
+                    followed: true,
+                    dry_run: false,
+                },
+                1_800,
+            )],
+        ),
+        // The night's Canadian decisions get no summary, so they are embedded without one.
+        daily_only_branch(
+            "canada-vectors",
+            &["decisia", "a2aj"],
+            vec![step(
+                Command::EmbedMissing {
+                    limit: None,
+                    stock: false,
+                    shard: (0, 1),
+                    summarised: false,
+                    by_jurisdiction: true,
+                    multilingual: false,
+                    any_generation: false,
+                    seat: Some("CA".to_owned()),
+                    stop_after: Some(780),
                 },
                 PLANCHER_SECS,
             )],
@@ -414,6 +507,17 @@ fn daily() -> Vec<Branch> {
             &[],
             vec![step(Command::SyncCcSite, PLANCHER_SECS)],
         ),
+        // Daily only: the weekly night is full, and a page it skips is read the next night.
+        daily_only_branch(
+            "cc-commentary",
+            &["cc-site"],
+            vec![step(
+                Command::SyncCcCommentaries {
+                    limit: Some(CC_COMMENTARIES_PER_RUN),
+                },
+                PLANCHER_SECS,
+            )],
+        ),
         branch(
             "consiliaweb",
             &[],
@@ -438,14 +542,29 @@ fn daily() -> Vec<Branch> {
                 1_800,
             )],
         ),
+        // One data.gouv request and five listing pages on most days; a new file, every few
+        // months, carries 61,000 rows to triage and the few thousand new ones to write. Daily
+        // only: the weekly night is full.
+        daily_only_branch(
+            "cada",
+            &[],
+            vec![step(Command::SyncCada { full: false }, 1_800)],
+        ),
+        // The pages the sitemap dated in the last two weeks, about ten a day, 1.2 s apart. Daily
+        // only: the weekly night is full.
+        daily_only_branch(
+            "ccomptes",
+            &[],
+            vec![step(Command::SyncCcomptes { full: false }, PLANCHER_SECS)],
+        ),
         // The week's documents, 1,031 s at most over 12 days to 20/11/2026.
         branch(
             "comeu",
             &[],
             vec![step(Command::SyncComeu { full: false }, 3_100)],
         ),
-        // A run cut at its watchdog keeps the datasets it wrote, loaded by the next one: 604 s at
-        // most over 10 nights to 19/11/2026.
+        // 225 to 563 s from 16 to 27/11/2026. On 29/11 CELLAR answered about three times slower and
+        // the closing of the validity bounds took over 135 s against 3: cut at 900 s.
         branch(
             "eu-law",
             &[],
@@ -458,7 +577,7 @@ fn daily() -> Vec<Branch> {
                         backlog: false,
                         concurrency: 4,
                     },
-                    PLANCHER_SECS,
+                    1_800,
                 ),
                 step(
                     Command::EuBodies {
@@ -472,8 +591,7 @@ fn daily() -> Vec<Branch> {
         ),
         // The cantons' and Belgium's budgets hold their relist, one request per act or document;
         // the Swiss federal one, a week's changes; Luxembourg's, the states whose file moved.
-        // Their first reads, about 3, 2, 5 and 17 h, are run by hand, as is Canada's, 18 h,
-        // before its step joins the chain.
+        // Their first reads, about 3, 2, 5 and 17 h, are run by hand, as is Canada's, 18 h.
         branch(
             "norms",
             &[],
@@ -482,6 +600,12 @@ fn daily() -> Vec<Branch> {
                 step(norms(pipeline::NormsCountry::Ch, Some(15)), 1_200),
                 // Reads no act never visited while the first read, by hand, is under way.
                 step(norms(pipeline::NormsCountry::Lu, Some(0)), 1_200),
+                // The new Mémorial issues, born digital: 29 s on 24/11/2026 with none, the scans
+                // left to a hand run that has the OCR.
+                step(
+                    norms(pipeline::NormsCountry::LuMemorial, None),
+                    PLANCHER_SECS,
+                ),
                 // Reads acts never visited for an hour at most, a first read carried over to
                 // the next night.
                 step(norms(pipeline::NormsCountry::ChCantons, Some(60)), 4_500),
@@ -502,11 +626,162 @@ fn daily() -> Vec<Branch> {
             &[],
             vec![step(norms(pipeline::NormsCountry::CaOn, Some(0)), 1_200)],
         ),
+        // The regelingen whose sitemap day moved since their visit: 7 read in 31 s on 24/11/2026, and
+        // 656 moved on the busiest day of the year to then, 2,650 s at 4 s each. Those never visited
+        // are read by `bwb-stock`. On the daily night alone: the weekly one has no room left, and
+        // the next night reads what moved.
+        daily_only_branch(
+            "bwb",
+            &[],
+            vec![step(norms(pipeline::NormsCountry::Nl, Some(0)), 3_000)],
+        ),
+        // The federal texts already read that the Justice Laws listing says changed, the first read
+        // of the 5,855 left to a run by hand: 12 s with none changed, and an Act's states about 2 s
+        // each, A-1's 129 in 302 s. Then a quarter of an hour of Manitoba's and of Newfoundland and
+        // Labrador's pages, about 450 each, the whole of either every four or five nights: 527 and
+        // 352 s for five minutes of pages. Measured on 24/11/2026.
+        daily_only_branch(
+            "canada",
+            &[],
+            vec![
+                step(norms(pipeline::NormsCountry::Ca, Some(0)), 4_500),
+                step(norms(pipeline::NormsCountry::CaMb, Some(15)), 1_500),
+                step(norms(pipeline::NormsCountry::CaNl, Some(15)), 1_200),
+            ],
+        ),
         // Off the compile's path: a journal's texts carry no dated state for it to wait on.
         branch(
             "journals",
             &[],
-            vec![step(norms(pipeline::NormsCountry::Dj, None), 2_400)],
+            vec![
+                step(norms(pipeline::NormsCountry::Dj, None), 2_400),
+                // Mali's SGG prints one to three issues a week, Mauritania's two a month, typeset: a
+                // few files, no OCR.
+                step(
+                    Command::SyncJoSgg {
+                        country: pipeline::JoSggCountry::Ml,
+                        stock: false,
+                        from: None,
+                        to: None,
+                        only: Vec::new(),
+                        recut: false,
+                        limit: Some(10),
+                        pages: 400,
+                        ocr_tenant: "Ocr".to_string(),
+                        dry_run: false,
+                        report: None,
+                    },
+                    PLANCHER_SECS,
+                ),
+                step(
+                    Command::SyncJoSgg {
+                        country: pipeline::JoSggCountry::Mr,
+                        stock: false,
+                        from: None,
+                        to: None,
+                        only: Vec::new(),
+                        recut: false,
+                        limit: Some(10),
+                        pages: 400,
+                        ocr_tenant: "Ocr".to_string(),
+                        dry_run: false,
+                        report: None,
+                    },
+                    PLANCHER_SECS,
+                ),
+                // Last year's too, for the issues of late December jort.tn reads in January.
+                step(
+                    Command::SyncJort {
+                        language: pipeline::JortLanguage::Fr,
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        minutes: None,
+                        dry_run: false,
+                        report: None,
+                        ocr_tenant: "Ocr".to_string(),
+                    },
+                    1_200,
+                ),
+                // The Arabic issues jort.tn serves no French of, read by the OCR.
+                step(
+                    Command::SyncJort {
+                        language: pipeline::JortLanguage::Ar,
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        minutes: Some(15),
+                        dry_run: false,
+                        report: None,
+                        ocr_tenant: "Ocr".to_string(),
+                    },
+                    1_200,
+                ),
+            ],
+        ),
+        // The pages and PDFs the curated texts were cut from, fetched again: 68 in 165 s on
+        // 24/11/2026, each asked once. On the daily night alone: the weekly one has no room left.
+        daily_only_branch(
+            "curated",
+            &[],
+            vec![step(Command::ProbeCurated, PLANCHER_SECS)],
+        ),
+        // Tunisia's sixteen PDFs fetched and compared with the bucket's copies, 30 s on 24/11/2026
+        // with none changed. On the daily night alone: the weekly one has no room left.
+        daily_only_branch(
+            "justice-tn",
+            &[],
+            vec![step(
+                Command::SyncNorms {
+                    country: pipeline::NormsCountry::Tn,
+                    scan: pipeline::NormsScan::Daily,
+                    only: None,
+                    limit: None,
+                    fresh: false,
+                    minutes: None,
+                    dry_run: false,
+                    ocr_tenant: Some("Ocr".to_string()),
+                },
+                PLANCHER_SECS,
+            )],
+        ),
+        // Beside `journals`, other hosts, on the daily night alone: the weekly one has no room left
+        // under the cron period. This year's and last year's issues the base lacks, the scans by the
+        // `Ocr` accounts. On 24/11/2026, Togo's listing took 9 min and its 41 issues of 2025 and
+        // 2026, all read by the site, one more; Senegal's 150 pages at ten a minute 19 min, a year
+        // being about 70 issues of 19 pages.
+        daily_only_branch(
+            "jo-sn-tg",
+            &[],
+            vec![
+                step(
+                    Command::SyncJoTg {
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        recut: false,
+                        pages: 400,
+                        ocr_tenant: "Ocr".to_string(),
+                        dry_run: false,
+                        report: None,
+                    },
+                    1_200,
+                ),
+                step(
+                    Command::SyncJors {
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        recut: false,
+                        pages: 150,
+                        per_minute: 10,
+                        ocr_tenant: Some("Ocr".to_string()),
+                        dry_run: false,
+                        report: None,
+                    },
+                    1_800,
+                ),
+            ],
         ),
         // On the daily night alone: the weekly one has no room left under the cron period.
         daily_only_branch(
@@ -514,8 +789,21 @@ fn daily() -> Vec<Branch> {
             &[],
             vec![
                 step(norms(pipeline::NormsCountry::Bj, None), PLANCHER_SECS),
-                // Adala's French and Arabic trees walked in about 6 min on 21/11/2026.
-                step(norms(pipeline::NormsCountry::Ma, None), 1_500),
+                // After the Assembly's, whose laws it leaves: the newest listing pages, then ten
+                // minutes of acts read by the `Ocr` accounts.
+                step(
+                    Command::SyncNorms {
+                        country: pipeline::NormsCountry::BjSgg,
+                        scan: pipeline::NormsScan::Daily,
+                        only: None,
+                        limit: None,
+                        fresh: false,
+                        minutes: Some(10),
+                        dry_run: false,
+                        ocr_tenant: Some("Ocr".to_string()),
+                    },
+                    1_800,
+                ),
                 // One host, one reader at a time. SenegalLII changes by batches, 129 works on
                 // 14/11/2026: ten minutes of them, scans read by OCR, the rest the next night.
                 step(norms(pipeline::NormsCountry::Ohada, None), PLANCHER_SECS),
@@ -536,7 +824,68 @@ fn daily() -> Vec<Branch> {
                     },
                     4_500,
                 ),
+                // Algeria's Journal officiel prints two or three typeset issues a week, read from their
+                // text layer; last year's too, for the issues of late December. 438 s on 24/11/2026,
+                // the site refusing after its pauses and the 168 issues of both years cut.
+                step(
+                    Command::SyncJoradp {
+                        edition: "fr".to_string(),
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        pages: 400,
+                        ocr_tenant: Some("Ocr".to_string()),
+                        dry_run: false,
+                        report: None,
+                    },
+                    PLANCHER_SECS,
+                ),
+                // Its Arabic edition, the authentic one, read by the OCR once the French issue is
+                // written, each act hung on its French counterpart.
+                step(
+                    Command::SyncJoradp {
+                        edition: "ar".to_string(),
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        pages: 400,
+                        ocr_tenant: Some("Ocr".to_string()),
+                        dry_run: false,
+                        report: None,
+                    },
+                    PLANCHER_SECS,
+                ),
+                // Morocco's Bulletin officiel, French edition, a typeset issue or two a week: 131 s
+                // for the 25 issues of 2026 on 24/11/2026, 24 of them fetched.
+                step(
+                    Command::SyncBoMaActs {
+                        from: chrono::Datelike::year(&chrono::Utc::now()) - 1,
+                        to: chrono::Datelike::year(&chrono::Utc::now()),
+                        only: Vec::new(),
+                        dry_run: false,
+                        report: None,
+                    },
+                    PLANCHER_SECS,
+                ),
             ],
+        ),
+        // After the journals they read: 3 s for Djibouti on 24/11/2026, 10 s for Madagascar and
+        // 1 s for Senegal on 26/11.
+        branch(
+            "derived-states",
+            &["journals", "africa", "jo-sn-tg"],
+            DERIVED_STATES
+                .iter()
+                .map(|j| {
+                    step(
+                        Command::DeriveArticleStates {
+                            jurisdiction: (*j).to_string(),
+                            apply: true,
+                        },
+                        PLANCHER_SECS,
+                    )
+                })
+                .collect(),
         ),
         // After `norms`, whose federal step reads the same host, and off the compile's path, on the
         // daily night alone: on the weekly one the worst case passes the cron period, and a daily
@@ -544,13 +893,72 @@ fn daily() -> Vec<Branch> {
         daily_only_branch(
             "justel",
             &["norms"],
-            vec![step(norms(pipeline::NormsCountry::BeBru, Some(60)), 4_500)],
+            vec![
+                step(norms(pipeline::NormsCountry::BeBru, Some(60)), 4_500),
+                // The French and German-speaking Communities, their first reads through: 35 and
+                // 18 s on 24/11/2026 with the week's listing kept, 14 and 3.5 min to list again.
+                step(norms(pipeline::NormsCountry::BeCfr, None), 1_800),
+                step(norms(pipeline::NormsCountry::BeCde, None), PLANCHER_SECS),
+                // The federal acts, whose listing the step adds to rather than makes again: 180 s
+                // on 24/11/2026, reading no act never visited while the first read, by hand, runs.
+                step(norms(pipeline::NormsCountry::BeFed, Some(0)), PLANCHER_SECS),
+            ],
+        ),
+        // The Union's agreements CELLAR added since, after `eu-law`, which reads the same host, on
+        // the daily night alone: the weekly one has no room left. Their first read is run by hand.
+        daily_only_branch(
+            "eu-intl",
+            &["eu-law"],
+            vec![step(norms(pipeline::NormsCountry::EuIntl, Some(15)), 1_200)],
+        ),
+        // The Council of Europe's treaties its Treaty Office lists since, a few a year, on the daily
+        // night alone. Their first read is run by hand.
+        daily_only_branch(
+            "coe-intl",
+            &[],
+            vec![step(
+                norms(pipeline::NormsCountry::CoeIntl, Some(15)),
+                1_200,
+            )],
+        ),
+        // The treaties deposited with the UN since, a few dozen a year, on the daily night alone.
+        daily_only_branch(
+            "un-intl",
+            &[],
+            vec![step(norms(pipeline::NormsCountry::UnIntl, Some(15)), 1_200)],
+        ),
+        // Canada's treaties since, the 50 ids past its last one listed, on the daily night alone.
+        daily_only_branch(
+            "ca-intl",
+            &[],
+            vec![step(norms(pipeline::NormsCountry::CaIntl, Some(15)), 1_200)],
+        ),
+        // Luxembourg's treaties approved since, after `norms`, whose Luxembourg steps read the same host.
+        daily_only_branch(
+            "lu-intl",
+            &["norms"],
+            vec![step(norms(pipeline::NormsCountry::LuIntl, Some(15)), 1_200)],
+        ),
+        // Switzerland's treaties, after `norms`, whose federal step reads the same host, on the
+        // daily night alone: the weekly one has no room left. Their first read is run by hand.
+        daily_only_branch(
+            "fedlex-intl",
+            &["norms"],
+            vec![step(norms(pipeline::NormsCountry::ChIntl, Some(15)), 1_200)],
         ),
         // After every writer of the referential: the states of the texts the day
         // touched, and of those never compiled.
         branch(
             "compile",
-            &["dila-texts", "eu-law", "norms", "codex", "ontario"],
+            &[
+                "dila-texts",
+                "eu-law",
+                "norms",
+                "codex",
+                "ontario",
+                "bwb",
+                "canada",
+            ],
             vec![step(
                 Command::Assertions(AssertionsCommand::Compile {
                     full: false,
@@ -581,10 +989,58 @@ fn daily() -> Vec<Branch> {
             &["bulletins"],
             vec![step(Command::SyncBoss { dry_run: false }, PLANCHER_SECS)],
         ),
+        // 605 s by hand on 09/11/2026, nearly all of it comparing the 88,000 paragraphs.
+        branch("bofip", &[], vec![step(Command::SyncBofip, 1_800)]),
+        daily_only_branch(
+            "bofip-retired",
+            &["bofip"],
+            vec![step(
+                Command::SyncBofipRetired {
+                    limit: Some(BOFIP_RETIRED_PER_RUN),
+                },
+                PLANCHER_SECS,
+            )],
+        ),
         branch(
             "service-public",
             &[],
             vec![step(Command::SyncServicePublic, PLANCHER_SECS)],
+        ),
+        // Ten minutes of reading at most, the rest left to the next night. On the daily night alone:
+        // the weekly one has no room left. The first read of the stock is run by hand.
+        daily_only_branch(
+            "cnil-site",
+            &[],
+            vec![step(
+                Command::SyncCnilSite {
+                    full: false,
+                    dry_run: false,
+                },
+                PLANCHER_SECS,
+            )],
+        ),
+        // Each chamber's questions, then the dossiers, which read both hosts. On the daily night
+        // alone: the weekly one has no room left.
+        daily_only_branch(
+            "parliament-an",
+            &[],
+            vec![step(questions(pipeline::QuestionSource::An), PLANCHER_SECS)],
+        ),
+        daily_only_branch(
+            "parliament-senat",
+            &[],
+            vec![step(
+                questions(pipeline::QuestionSource::Senat),
+                PLANCHER_SECS,
+            )],
+        ),
+        daily_only_branch(
+            "parliament",
+            &["parliament-an", "parliament-senat"],
+            vec![step(
+                Command::SyncParliament { dry_run: false },
+                PLANCHER_SECS,
+            )],
         ),
         branch(
             "summaries",
@@ -622,6 +1078,7 @@ fn daily() -> Vec<Branch> {
                         langs: Vec::new(),
                         reader: Some("fr".to_owned()),
                         stop_after: Some(5_400 - SUMMARY_DRAIN_SECS),
+                        max_in_flight: None,
                     },
                     5_400,
                 ),
@@ -635,6 +1092,8 @@ fn daily() -> Vec<Branch> {
                         summarised: true,
                         by_jurisdiction: true,
                         multilingual: false,
+                        any_generation: false,
+                        seat: None,
                         stop_after: Some(1_680),
                     },
                     1_800,
@@ -642,7 +1101,8 @@ fn daily() -> Vec<Branch> {
             ],
         ),
         // After the decisions' passages, on the same host; a version the referential's writers
-        // add later waits for the next day.
+        // add later waits for the next day. About 95 versions a second on 29/11/2026, so 2,400 s
+        // hold the 100,000 to 200,000 a restock writes in a day.
         daily_only_branch(
             "norm-vectors",
             &["summaries"],
@@ -650,9 +1110,10 @@ fn daily() -> Vec<Branch> {
                 Command::EmbedNorms {
                     limit: None,
                     stock: false,
-                    stop_after: Some(600),
+                    whole: false,
+                    stop_after: Some(2_400),
                 },
-                PLANCHER_SECS,
+                2_700,
             )],
         ),
         branch(
@@ -661,6 +1122,9 @@ fn daily() -> Vec<Branch> {
                 "judilibre",
                 "dila",
                 "cedh",
+                "ceds",
+                "undl",
+                "icj",
                 "annonces",
                 "dila-texts",
                 "juricaf",
@@ -669,29 +1133,53 @@ fn daily() -> Vec<Branch> {
                 "juportal",
                 "rechtspraak",
                 "justice-lu",
+                "legilux-rulings",
                 "cce",
-                "scc-csc",
+                "decisia",
+                "a2aj",
+                "canada-vectors",
                 "legalis",
                 "ddd",
                 "amf",
                 "juradm-site",
                 "cc-site",
+                "cc-commentary",
                 "consiliaweb",
                 "cjue",
                 "cnda",
                 "adlc",
+                "cada",
+                "ccomptes",
                 "comeu",
                 "eu-law",
                 "norms",
                 "codex",
                 "ontario",
+                "bwb",
+                "canada",
                 "journals",
+                "curated",
+                "justice-tn",
+                "jo-sn-tg",
                 "africa",
+                "derived-states",
                 "justel",
+                "fedlex-intl",
+                "eu-intl",
+                "coe-intl",
+                "un-intl",
+                "ca-intl",
+                "lu-intl",
                 "compile",
                 "bulletins",
                 "boss",
+                "bofip",
+                "bofip-retired",
                 "service-public",
+                "cnil-site",
+                "parliament-an",
+                "parliament-senat",
+                "parliament",
                 "summaries",
                 "norm-vectors",
             ],
@@ -716,9 +1204,35 @@ fn daily() -> Vec<Branch> {
     ]
 }
 
+fn jo_sgg_catchup(country: pipeline::JoSggCountry) -> Command {
+    Command::SyncJoSgg {
+        country,
+        stock: true,
+        from: None,
+        to: None,
+        only: Vec::new(),
+        recut: false,
+        limit: None,
+        pages: 2_000,
+        ocr_tenant: "Ocr".to_string(),
+        dry_run: false,
+        report: None,
+    }
+}
+
 /// A source's weekly read, beside the sources; the maintenance waits for them.
 fn weekly_sources() -> Vec<Branch> {
     vec![
+        // The SGG issues the daily runs left, a scan read without keys or a file served late,
+        // from every listing page: Mali's walked in 16 s on 24/11/2026, Mauritania's in 19 min.
+        branch(
+            "jo-sgg-catchup",
+            &["journals"],
+            vec![
+                step(jo_sgg_catchup(pipeline::JoSggCountry::Ml), PLANCHER_SECS),
+                step(jo_sgg_catchup(pipeline::JoSggCountry::Mr), 3_600),
+            ],
+        ),
         // OpenCaseLaw's Obwalden file, read whole: it was last scraped in February 2026.
         branch(
             "opencaselaw",
@@ -733,14 +1247,14 @@ fn weekly_sources() -> Vec<Branch> {
             &["eu-law", "dila-texts"],
             vec![
                 // The net of the registry delta the daily sync-eu-law opens with: the
-                // whole registry, a few minutes of SPARQL. The next daily sync-eu-law
-                // gives the catalogue entries it opens their body.
+                // whole registry, 443 s on 22/11/2026, over 900 s on 29/11. The next daily
+                // sync-eu-law gives the catalogue entries it opens their body.
                 step(
                     Command::SyncEuCatalog {
                         full: true,
                         limit: None,
                     },
-                    PLANCHER_SECS,
+                    1_500,
                 ),
                 // What the daily JO ingest keeps depositing: an act named by DILA, its
                 // body at EUR-Lex. Left alone the two identities drift apart again.
@@ -791,9 +1305,70 @@ fn weekly_sources() -> Vec<Branch> {
     ]
 }
 
-/// Weekly maintenance, `turn` taken from [`rotation`].
-fn weekly(turn: Step) -> Vec<Step> {
+/// Once the day is published, on the daily night alone: the summaries backlog from its other end,
+/// first instance and oldest first, on what the luna seats have left, the relay among them at five
+/// calls a second; and the Dutch stocks' first reads, an hour or two a night.
+fn after_publication() -> Vec<Branch> {
     vec![
+        daily_only_branch(
+            "summaries-backlog",
+            &["publication"],
+            vec![step(
+                Command::GenerateSummaries {
+                    limit: None,
+                    refresh_stale: false,
+                    cited_min: None,
+                    by_jurisdiction: true,
+                    reverse: true,
+                    models: vec![crate::summary::Model::Gpt6Luna],
+                    accounts: Vec::new(),
+                    seat_caps: Vec::new(),
+                    jurisdictions: Vec::new(),
+                    named: false,
+                    langs: Vec::new(),
+                    reader: None,
+                    stop_after: Some(14_400 - SUMMARY_DRAIN_SECS),
+                    max_in_flight: None,
+                },
+                14_400,
+            )],
+        ),
+        // An hour of the regelingen never visited, about 425 at the 23/11/2026 dry runs' pace, their
+        // states compiled the next night.
+        daily_only_branch(
+            "bwb-stock",
+            &["publication"],
+            vec![step(norms(pipeline::NormsCountry::Nl, Some(60)), 4_500)],
+        ),
+        // The treaties whose sitemap day moved, after the regelingen, which read the same host, on
+        // the daily night alone: the weekly one has no room left. Their first read is run by hand.
+        daily_only_branch(
+            "bwb-intl",
+            &["bwb-stock"],
+            vec![step(norms(pipeline::NormsCountry::NlIntl, Some(15)), 1_200)],
+        ),
+        // The Rechtspraak stock's months not yet read, newest first: 31,684 rulings in 10.2 h on
+        // 24/11/2026, so two hours read about a month of 2024, summarised the next night.
+        daily_only_branch(
+            "rechtspraak-stock",
+            &["publication"],
+            vec![step(
+                Command::SyncRechtspraak {
+                    full: true,
+                    month: None,
+                    minutes: Some(120),
+                    limit: None,
+                    dry_run: false,
+                },
+                7_800,
+            )],
+        ),
+    ]
+}
+
+/// Weekly maintenance, `turn` taken from [`rotation`].
+fn weekly(turn: Vec<Step>) -> Vec<Step> {
+    let mut steps = vec![
         step(Command::JudilibreReconcile { apply: true }, PLANCHER_SECS),
         step(Command::StampTexts, PLANCHER_SECS),
         step(Command::Db(DbCommand::ReindexSearch), 9_000),
@@ -802,7 +1377,9 @@ fn weekly(turn: Step) -> Vec<Step> {
         // la moisson ne revisite jamais (titres, acheteurs, lots).
         step(Command::AnnoncesRegulariser { formes: true }, PLANCHER_SECS),
         step(Command::PartiesRelink { full: false }, PLANCHER_SECS),
-        turn,
+    ];
+    steps.extend(turn);
+    steps.extend([
         // 75 fiches, 81 ancres, et le Conseil d'État en ajoute quelques-unes par
         // an : hebdomadaire suffit. Avant les renvois, qui recomposent le titre
         // indexé des décisions qu'elle vient de nommer.
@@ -841,23 +1418,24 @@ fn weekly(turn: Step) -> Vec<Step> {
         // Filet de dérive du régime « dérivé à l'écriture » : ferme la marche, il
         // doit voir l'état final du run.
         step(Command::Reconcile, 3_600),
-    ]
+    ]);
+    steps
 }
 
-/// Passes over the whole stock whose result moves slowly: one per week, in
-/// turn, each back every four weeks.
-fn rotation() -> Vec<Step> {
+/// Passes over the whole stock whose result moves slowly: one turn per week, each back every
+/// four weeks.
+fn rotation() -> Vec<Vec<Step>> {
     vec![
-        step(Command::BuildSuggest, 3_600),
-        step(
+        vec![step(Command::BuildSuggest, 3_600)],
+        vec![step(
             Command::UsageTerms {
                 chunks: 32,
                 min_citations: 10,
                 workers: 6,
             },
             3_600,
-        ),
-        step(
+        )],
+        vec![step(
             Command::ReextractFields {
                 dry_run: false,
                 full: true,
@@ -871,10 +1449,24 @@ fn rotation() -> Vec<Step> {
                 workers: Some(8),
             },
             12_900,
-        ),
-        // What weighs is the share of hosts that does not answer, four probes in
-        // series each, and nothing is written before the end.
-        step(Command::AnnoncesDiscover, 2_700),
+        )],
+        vec![
+            // What weighs is the share of hosts that does not answer, four probes in
+            // series each, and nothing is written before the end.
+            step(Command::AnnoncesDiscover, 2_700),
+            // The norm versions of 4 MiB or more, which the daily step leaves: 15 took about
+            // 480 s on 29/11/2026, each cut beside the others, the last ending 590 s after the
+            // start.
+            step(
+                Command::EmbedNorms {
+                    limit: None,
+                    stock: false,
+                    whole: true,
+                    stop_after: Some(1_200),
+                },
+                1_800,
+            ),
+        ],
     ]
 }
 
@@ -898,6 +1490,7 @@ fn night_tail() -> Vec<Step> {
             langs: Vec::new(),
             reader: None,
             stop_after: Some(64_800 - SUMMARY_DRAIN_SECS),
+            max_in_flight: None,
         },
         64_800,
     )]
@@ -909,6 +1502,7 @@ fn plan(kind: ChainKind, week: usize) -> Vec<Branch> {
         return vec![branch("drain", &[], night_tail())];
     }
     let mut branches = daily();
+    branches.extend(after_publication());
     if matches!(kind, ChainKind::Weekly) {
         for s in branches.iter_mut().flat_map(|b| &mut b.steps) {
             match &mut s.command {
@@ -954,6 +1548,7 @@ fn plan(kind: ChainKind, week: usize) -> Vec<Branch> {
                 "cedh-stubs",
                 "avocats",
                 "doctrine-repair",
+                "jo-sgg-catchup",
             ],
             weekly(turn),
         ));
@@ -969,6 +1564,7 @@ fn plan(kind: ChainKind, week: usize) -> Vec<Branch> {
 pub(crate) async fn run(kind: ChainKind) -> Result<()> {
     let chain = kind.label();
     let settings = Settings::from_env()?;
+    crate::pipeline::context_from_base();
     let pool = crate::pool_only(&settings, 1).await?;
     let lock = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let mut waited = false;
@@ -985,6 +1581,7 @@ pub(crate) async fn run(kind: ChainKind) -> Result<()> {
     let started = Instant::now();
     tracing::info!(chain, total, "chain: start");
     let failed = schedule(branches, move |branch| run_branch(chain, branch)).await?;
+    crate::pipeline::mark_chain_end(&settings.state_dir)?;
 
     let elapsed_s = started.elapsed().as_secs();
     if failed.is_empty() {

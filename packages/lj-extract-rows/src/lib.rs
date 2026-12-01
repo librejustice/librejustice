@@ -107,12 +107,15 @@ pub fn extracted_fields(decision: &Decision, snap: &Snapshots<'_>) -> Result<Ext
         "juportal/",
         "rechtspraak/",
         "justice-lu/",
-        "scc-csc/",
+        "legilux/",
         "cce/",
+        "raadvst-consetat/",
         "cc-bj/",
         "cc-ci/",
         "cc-dj/",
+        "cc-dz/",
         "cc-ma/",
+        "cassation-tn/",
         "hcc-mg/",
         "jurisprudence-mg/",
         "african-court/",
@@ -125,6 +128,7 @@ pub fn extracted_fields(decision: &Decision, snap: &Snapshots<'_>) -> Result<Ext
     ]
     .iter()
     .any(|p| decision.source_uid.starts_with(p))
+        && lj_parse::decisia_site_of_uid(&decision.source_uid).is_none()
     {
         ex::routed(decision).map_err(|e| anyhow!("extract: {e}"))?;
     }
@@ -605,7 +609,8 @@ pub fn reread_fields(
     Ok(fields)
 }
 
-/// The court a foreign parser named, seated with no chamber, as its ingest writes it.
+/// The court a foreign parser named, seated with no chamber, and the numbers it read, as its
+/// ingest writes them.
 fn foreign_court(decision: &Decision) -> Result<Option<ExtractedFields>> {
     let Some(jurisdiction_type) = decision
         .jurisdiction_type
@@ -639,6 +644,7 @@ fn foreign_court(decision: &Decision) -> Result<Option<ExtractedFields>> {
             label: label.clone(),
             place: None,
         }),
+        docket_numbers: decision.numero_dossiers.clone().unwrap_or_default(),
         ..Default::default()
     }))
 }
@@ -655,7 +661,10 @@ fn foreign_court(decision: &Decision) -> Result<Option<ExtractedFields>> {
 /// connaissance que l'extracteur générique n'a pas ; il vit en `source_fields`,
 /// et se relit ici. La CEDH est dans le même cas : le nom de l'affaire est dans
 /// le `docname` HUDOC, que le texte ne porte pas.
-/// So is the CJUE's, in the CELLAR title its listing carries.
+/// So is the CJUE's, in the CELLAR title its listing carries, a United Nations body's, in the
+/// heading the parse read, the International Court of Justice's, in its case page's title, the
+/// Revue générale du droit's, in its post's title, and the Recueil's from Gallica, in the head of
+/// the decision.
 pub fn prebuilt_from_source_fields(
     source_uid: &str,
     source_fields: &serde_json::Value,
@@ -685,7 +694,20 @@ pub fn prebuilt_from_source_fields(
             ..Default::default()
         });
     }
-    if source_uid.starts_with("scc-csc/") {
+    if ["undl/", "icj/", "rgd/", "gallica/"]
+        .iter()
+        .any(|p| source_uid.starts_with(p))
+    {
+        let name = source_fields
+            .get("case_name")
+            .and_then(|v| v.as_str())?
+            .trim();
+        return Some(ExtractedFields {
+            case_name: Some(name.to_string()).filter(|n| !n.is_empty()),
+            ..Default::default()
+        });
+    }
+    if lj_parse::decisia_site_of_uid(source_uid).is_some() || source_uid.starts_with("ccomptes/") {
         let title = source_fields.get("title").and_then(|v| v.as_str())?.trim();
         return Some(ExtractedFields {
             case_name: Some(title.to_string()).filter(|t| !t.is_empty()),
@@ -1314,6 +1336,38 @@ mod tests {
         );
         assert_eq!(seat.jurisdiction_code.as_deref(), Some("bj_cour_supreme"));
         assert_eq!(court.seat_paths, seat.paths());
+    }
+
+    #[test]
+    fn a_foreign_court_s_numbers_read_again_are_the_ones_its_ingest_wrote() {
+        use lj_parse::FromSourceFields;
+        let text = "LA COUR, statuant en matière civile. ".repeat(10);
+        let numbers = |uid: &str, source_fields: serde_json::Value| {
+            let reread = Decision::from_source_fields(&text, &source_fields, uid);
+            foreign_court(&reread)
+                .expect("a court its parser named")
+                .expect("a foreign court")
+                .docket_numbers
+        };
+        let site = serde_json::json!({
+            "id": "DCC24-124",
+            "date": "2024-05-02",
+            "court": "bj_cour_constitutionnelle",
+            "numbers": ["DCC 24-124"],
+        });
+        assert_eq!(numbers("cc-bj/DCC24-124", site), ["DCC 24-124"]);
+        let juricaf = serde_json::json!({
+            "urn_lex": "ml;cour.supreme;arret;2003-12-30;298",
+            "country": "Mali",
+            "jurisdiction": "Cour suprême",
+            "tribunal": null,
+            "date": "2003-12-30",
+            "lang": "fra",
+        });
+        assert_eq!(
+            numbers("juricaf/MALI-COURSUPREME-20031230-298", juricaf),
+            ["298"]
+        );
     }
 
     #[test]

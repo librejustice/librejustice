@@ -4,7 +4,6 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::components::prose;
-use crate::seo::CANONICAL_BASE;
 
 const LIEN: &str = "underline underline-offset-2";
 
@@ -19,7 +18,7 @@ const CHATGPT_DIRECTORY_URL: &str =
 pub fn McpGuide() -> impl IntoView {
     crate::pages::cache_public_5_min();
     let ui = &crate::i18n::use_ui().mcp_guide;
-    let mcp_url = format!("{CANONICAL_BASE}/mcp/");
+    let mcp_url = format!("{}/mcp/", crate::site::public());
     let prompts = ui
         .prompts
         .iter()
@@ -164,21 +163,12 @@ pub fn McpGuide() -> impl IntoView {
     }
 }
 
-/// Endpoint MCP + bouton copier : le SSR rend le fallback
-/// canonique (`CANONICAL_BASE + "/mcp/"`) ; côté client, l'URL est ré-résolue
-/// depuis l'origine courante après hydratation
-/// — l'init identique au SSR évite tout décalage d'hydratation.
+/// The connector's address, on the protocol host whichever host serves the page, and its copy button.
 #[component]
 fn CopyEndpoint(url: String) -> impl IntoView {
     let ui = &crate::i18n::use_ui().mcp_guide;
     let url_sig = RwSignal::new(url);
     let copied = RwSignal::new(false);
-
-    #[cfg(feature = "hydrate")]
-    Effect::new(move |_| {
-        let origin = crate::pages::login_page::browser::location_origin();
-        url_sig.set(format!("{origin}/mcp/"));
-    });
 
     let on_copy = move |_| {
         #[cfg(feature = "hydrate")]

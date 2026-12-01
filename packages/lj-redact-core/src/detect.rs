@@ -2305,7 +2305,7 @@ fn nir_key_holds(bare: &str) -> bool {
 }
 
 /// SIREN and SIRET carry a Luhn check digit.
-fn luhn(bare: &str) -> bool {
+pub fn luhn(bare: &str) -> bool {
     let sum: u32 = bare
         .bytes()
         .rev()

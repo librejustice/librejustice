@@ -159,7 +159,7 @@ pub(crate) fn LawSectionLoaded(
     let ui = &crate::i18n::use_ui().norm;
     let page_title = format!("{} - {} - LibreJustice", section.title, code_title);
     let description = (ui.section_description)(&section.title, &code_title);
-    let url = format!("https://librejustice.fr{text}/{}", section.path);
+    let url = crate::site::web_url(&format!("{text}/{}", section.path));
     #[cfg(feature = "hydrate")]
     {
         let document = url.clone();
@@ -303,10 +303,11 @@ pub(crate) fn LawSectionLoaded(
             </p>
         }
     });
+    let lang = section.lang;
     let items = section
         .items
         .into_iter()
-        .map(|item| section_item_view(item, &text, date.as_deref()))
+        .map(|item| section_item_view(item, &text, date.as_deref(), lang.as_deref()))
         .collect_view();
     let reading = view! {
         <div class="flex flex-col" class:abroges-masques=move || hide_abroges.get()>
@@ -547,8 +548,15 @@ fn neighbor_card(
 /// corps, Nota). Les items abrogés portent `item-abroge` (masquables d'un
 /// clic, règle CSS `abroges-masques`). Partagé avec la vue-lecture intégrale
 /// des textes courts (`law_code_page`).
-pub(crate) fn section_item_view(item: LawSectionItem, text: &str, date: Option<&str>) -> AnyView {
+pub(crate) fn section_item_view(
+    item: LawSectionItem,
+    text: &str,
+    date: Option<&str>,
+    lang: Option<&str>,
+) -> AnyView {
     let abroge = item.etat != "VIGUEUR";
+    let dir = crate::components::ui::text_direction(lang);
+    let lang = lang.map(str::to_string);
     if item.kind == "section" {
         let cls = match item.depth {
             1 => "mt-10 scroll-mt-24 border-t border-[var(--color-rule)] pt-6 font-sans text-xl text-[var(--color-ink)]",
@@ -581,7 +589,7 @@ pub(crate) fn section_item_view(item: LawSectionItem, text: &str, date: Option<&
             None => item.label.into_any(),
         };
         return view! {
-            <h2 id=item.path class=cls>
+            <h2 id=item.path lang=lang dir=dir class=cls>
                 {title}
                 {badge}
             </h2>
@@ -611,11 +619,13 @@ pub(crate) fn section_item_view(item: LawSectionItem, text: &str, date: Option<&
     let spans = item.texte_spans;
     let texte = item.texte.map(|t| {
         view! {
-            <CitedBlock
-                text=t
-                spans=spans
-                class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]"
-            />
+            <div lang=lang dir=dir>
+                <CitedBlock
+                    text=t
+                    spans=spans
+                    class="whitespace-pre-line text-base leading-relaxed text-[var(--color-ink)]"
+                />
+            </div>
         }
     });
     let nota = item.nota.map(|n| {

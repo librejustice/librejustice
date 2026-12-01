@@ -4,7 +4,7 @@
 //! envoyé seul (1 vecteur attendu par appel). Les passages trop longs sont
 //! re-chunkés par caractères puis moyennés et re-normalisés.
 
-use crate::backend::{format_query, Embedder, EMBEDDING_DIM, LEGAL_QUERY_INSTRUCTION};
+use crate::backend::{format_query, Embedder, EMBEDDING_DIM};
 use crate::error::{EmbedError, Result};
 use lj_vocab::tokens::CHARS_PER_TOKEN_MEDIAN;
 use ndarray::{Array2, Axis};
@@ -249,11 +249,8 @@ impl Embedder for CloudflareWorkersAIEmbedder {
     }
 
     /// Préfixe l'instruction puis embed chunk par chunk.
-    async fn embed_query(&self, texts: &[String]) -> Result<Array2<f32>> {
-        let prefixed: Vec<String> = texts
-            .iter()
-            .map(|t| format_query(t, LEGAL_QUERY_INSTRUCTION))
-            .collect();
+    async fn embed_query(&self, texts: &[String], instruction: &str) -> Result<Array2<f32>> {
+        let prefixed: Vec<String> = texts.iter().map(|t| format_query(t, instruction)).collect();
         self.embed_chunks(&prefixed).await
     }
 }

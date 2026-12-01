@@ -115,7 +115,10 @@ fn state_name(code: &str) -> Option<&'static str> {
     })
 }
 
-fn site_description(code: &str) -> String {
+fn site_description(code: Option<&str>) -> String {
+    let Some(code) = code else {
+        return "Freie juristische Suchmaschine: Rechtsprechung, Erlasse und Amtsblätter, täglich aktualisiert.".to_string();
+    };
     match (code, super::law_adjective(code)) {
         ("fr", _) => "Freie Suchmaschine für das französische Recht: Rechtsprechung (Conseil d'État, Cour de cassation, Berufungsgerichte, erstinstanzliche Gerichte) und Erlasse (Gesetzbücher, Gesetze, Staatsverträge), täglich aktualisiert.".to_string(),
         (_, Some(adjective)) => format!("Freie Suchmaschine für das {adjective} Recht: Rechtsprechung und Erlasse, täglich aktualisiert."),

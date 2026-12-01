@@ -3,7 +3,7 @@ use crate::i18n::{ToolCopy, ToolsUi};
 
 pub const TOOLS: ToolsUi = ToolsUi {
     title: "Tools - LibreJustice",
-    description: "De tools van LibreJustice: MCP-connector, REST-API, anonimisering van documenten en het insturen van beslissingen.",
+    description: "De tools van LibreJustice: MCP-connector, REST-API, anonimisering van documenten, het insturen van beslissingen en het overzicht van lichamelijke schade in Frankrijk.",
     eyebrow: "Tools",
     heading_lead: "Wat LibreJustice doet ",
     heading_em: "naast het zoeken.",
@@ -20,6 +20,10 @@ pub const TOOLS: ToolsUi = ToolsUi {
     redact: ToolCopy {
         title: "Anonimisering",
         body: "De tool spoort namen en andere identificerende gegevens op in een PDF, een Word-document of een afbeelding, en u kiest welke u verwijdert. Het bestand verlaat daarbij nooit uw browser.",
+    },
+    quantum: ToolCopy {
+        title: "Lichamelijke schade in Frankrijk",
+        body: "De bedragen die Franse rechtbanken voor elke post van lichamelijke schade toekennen, opgetekend uit de tekst van de uitspraken, met hun medianen en kwartielen naar leeftijd, percentage, rechtbank of jaar.",
     },
     contribute: ToolCopy {
         title: "Een beslissing insturen",

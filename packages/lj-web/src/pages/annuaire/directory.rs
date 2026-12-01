@@ -22,7 +22,6 @@ use crate::pages::annuaire::common::{
     status_note, AnnuaireRail, Kind, MAX_PAGES, PAGE_SIZE, SEARCH_MIN_QUERY,
 };
 use crate::pages::decision_page::data::{sendable, PageError};
-use crate::seo::CANONICAL_BASE;
 
 /// Slug `kind` de la route `/entity-index/:juris/:kind`.
 fn kind_slug() -> Signal<String> {
@@ -73,7 +72,7 @@ fn DirectoryLoaded(kind: Kind, page: Signal<i64>) -> impl IntoView {
     let copy = kind.copy(ui);
     let title = (ui.listing_title)(copy.plural_lower);
     let description = (ui.listing_description)(copy.plural, copy.tagline);
-    let base = format!("{CANONICAL_BASE}/entity-index/fr/{}", kind.slug());
+    let base = crate::site::web_url(&format!("/entity-index/fr/{}", kind.slug()));
     let canonical = base.clone();
     // Convention listing : indexer la page 1, `noindex` au-delà.
     let robots = move || (page.get() > 1).then_some("noindex");
@@ -297,7 +296,7 @@ fn NamedSearchPage(kind: Kind, term: Signal<String>) -> impl IntoView {
     let copy = kind.copy(ui);
     let title = (ui.named_title)(copy.singular_lower);
     let description = (ui.named_description)(copy.singular_lower, copy.tagline);
-    let canonical = format!("{CANONICAL_BASE}/entity-index/fr/{}", kind.slug());
+    let canonical = crate::site::web_url(&format!("/entity-index/fr/{}", kind.slug()));
     let action = format!("/entity-index/fr/{}", kind.slug());
     let login_href = format!("/login?next=%2Fannuaire%2F{}", kind.slug());
     let placeholder = (ui.named_placeholder)(copy.singular_lower);

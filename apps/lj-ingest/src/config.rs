@@ -95,6 +95,12 @@ pub struct Settings {
     /// Accepte les suffixes `k`/`m` (ex. `"9k"` → 9000). `None` = pas de cap.
     pub ingest_neuron_budget: Option<usize>,
     pub indexnow_key: Option<String>,
+    /// Origin of the pages, which the sitemaps and IndexNow name.
+    pub web_base_url: String,
+    /// Origin the pages left, whose addresses `indexnow-former` pings; `None` before any move.
+    pub web_former_base_url: Option<String>,
+    /// Bing Webmaster's key, which reads the pages Bing reports traffic for.
+    pub bing_webmaster_key: Option<String>,
     pub grafana_otlp_endpoint: Option<String>,
     pub grafana_otlp_user: Option<String>,
     pub grafana_cloud_api_key: Option<String>,
@@ -109,10 +115,17 @@ pub struct Settings {
     pub watchdog_secs: u64,
     /// `http://`, `socks5://`, or empty for the host's own address.
     pub egress_proxy: String,
+    /// The header every call of a tagged Mistral pool carries, `None` when unset.
+    pub mistral_call_tag: Option<lj_llm::mistral::CallTag>,
     /// The page gateway's `http://` base, for the hosts read through it.
     pub page_gateway: String,
     /// `None` when `LIBREJUSTICE_S3_ENDPOINT` is unset.
     pub bucket: Option<lj_bucket::Config>,
+    /// The INPI account the RNE API logs in with.
+    pub inpi_username: String,
+    pub inpi_password: String,
+    /// The key the Council of Europe's Treaty Office pages hand their visitors for its API.
+    pub coe_api_key: String,
 }
 
 impl Settings {
@@ -144,6 +157,12 @@ impl Settings {
                 "LIBREJUSTICE_INGEST_NEURON_BUDGET",
             ))?,
             indexnow_key: env_opt("LIBREJUSTICE_INDEXNOW_KEY"),
+            web_base_url: env_or("LIBREJUSTICE_API_WEB_BASE_URL", "https://librejustice.fr")
+                .trim_end_matches('/')
+                .to_string(),
+            web_former_base_url: env_opt("LIBREJUSTICE_API_WEB_FORMER_BASE_URL")
+                .map(|u| u.trim_end_matches('/').to_string()),
+            bing_webmaster_key: env_opt("LIBREJUSTICE_BING_WEBMASTER_KEY"),
             grafana_otlp_endpoint: env_opt("LIBREJUSTICE_GRAFANA_OTLP_ENDPOINT"),
             grafana_otlp_user: env_opt("LIBREJUSTICE_GRAFANA_OTLP_USER"),
             grafana_cloud_api_key: env_opt("LIBREJUSTICE_GRAFANA_CLOUD_API_KEY"),
@@ -153,8 +172,14 @@ impl Settings {
             container_name: env_opt("LIBREJUSTICE_CONTAINER_NAME"),
             watchdog_secs: parse_watchdog_secs(env_opt("LIBREJUSTICE_INGEST_WATCHDOG_SECS"))?,
             egress_proxy: env_or("LIBREJUSTICE_EGRESS_PROXY", ""),
+            mistral_call_tag: env_opt("LIBREJUSTICE_MISTRAL_CALL_TAG")
+                .map(|line| lj_llm::mistral::CallTag::parse(&line))
+                .transpose()?,
             page_gateway: env_or("LIBREJUSTICE_PAGE_GATEWAY", ""),
             bucket: bucket_config()?,
+            inpi_username: env_or("LIBREJUSTICE_INPI_USERNAME", ""),
+            inpi_password: env_or("LIBREJUSTICE_INPI_PASSWORD", ""),
+            coe_api_key: env_or("LIBREJUSTICE_COE_API_KEY", ""),
         })
     }
 
@@ -276,6 +301,9 @@ mod tests {
             cloudflare_backend_token: None,
             ingest_neuron_budget: None,
             indexnow_key: None,
+            web_base_url: "https://librejustice.fr".to_string(),
+            web_former_base_url: None,
+            bing_webmaster_key: None,
             grafana_otlp_endpoint: None,
             grafana_otlp_user: None,
             grafana_cloud_api_key: None,
@@ -285,8 +313,12 @@ mod tests {
             container_name: None,
             watchdog_secs: 60,
             egress_proxy: String::new(),
+            mistral_call_tag: None,
             page_gateway: String::new(),
             bucket: None,
+            inpi_username: String::new(),
+            inpi_password: String::new(),
+            coe_api_key: String::new(),
         };
         assert_eq!(settings.cache_dir(), PathBuf::from("/data/lj/ingest/cache"));
     }

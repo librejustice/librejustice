@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use lj_core::identity::{
     choose, text_containment, text_identity, Choice, Traits, TIED_TEXT_IDENTITY,
 };
+use lj_core::official_url::{decisia_site, DECISIA_SITES};
 
 use super::decisions::canonical_jurisdiction_code;
 use super::support::source_from_source_uid;
@@ -22,13 +23,24 @@ const DILA_DISTINCT_CONTAINMENT: f64 = 0.7;
 
 /// The source that publishes decisions without their docket.
 const LEGALIS: &str = "legalis";
+/// The sources whose record a docket does not place is placed by its text among the decisions of
+/// its court and day: a number they miss or write otherwise.
+const DAY_TEXT_SOURCES: [&str; 2] = ["rgd", "gallica"];
 /// Measured on 15 Legalis pages of courts of appeal: 0.96 to 0.99 against the decision each
-/// copies, 0.07 at most against any other of the same court and day.
-const LEGALIS_COPY_CONTAINMENT: f64 = 0.8;
-const LEGALIS_DISTINCT_CONTAINMENT: f64 = 0.3;
+/// copies, 0.07 at most against any other of the same court and day. On 328 RGD posts without a
+/// number, 232 reach 0.83 or more, 94 stay at 0.31 or less, 2 fall between.
+const DAY_TEXT_COPY_CONTAINMENT: f64 = 0.8;
+const DAY_TEXT_DISTINCT_CONTAINMENT: f64 = 0.3;
 /// Measured on the African Court's five pairs at one address: 1.0 for the two it posted twice,
 /// 0.29 at most for the others.
 pub const SOURCE_TWIN_CONTAINMENT: f64 = 0.8;
+
+/// The Djibouti Council's two publishers, which date and number one ruling each their own way.
+const COUNCIL_PUBLISHERS: [&str; 2] = ["journalofficiel-dj", "cc-dj"];
+const COUNCIL_TWIN_DAYS: i32 = 7;
+/// Measured on the Council's rulings on 21/11/2026: 0.76 to 0.95 for one ruling both publish,
+/// 0.39 at most between two rulings.
+const COUNCIL_TWIN_CONTAINMENT: f64 = 0.7;
 
 fn is_dila_judicial(source: &str) -> bool {
     matches!(source, "dila-cass" | "dila-inca" | "dila-capp")
@@ -65,27 +77,27 @@ pub struct WebNoteHead {
     pub title: Option<String>,
 }
 
-/// The three judicial funds are one publisher: a decision holds one of their
-/// records, the others are copies.
 /// The other provenances of a Decisia item, whose French and English pages share its number: its
-/// other language at A2AJ and, at the Supreme Court, the court's own page.
+/// other language at A2AJ and, for a court whose site is read, the site's pages.
 fn decisia_siblings(source_uid: &str) -> Option<Vec<String>> {
     let (dataset, item) = match source_uid.split('/').collect::<Vec<_>>()[..] {
         ["a2aj", dataset, item, _] => (dataset, item),
-        ["scc-csc", item, _] => ("SCC", item),
+        [source, item, _] => (decisia_site(source)?.dataset, item),
         _ => return None,
     };
     let mut uids: Vec<String> = ["fr", "en"]
         .iter()
         .map(|l| format!("a2aj/{dataset}/{item}/{l}"))
         .collect();
-    if dataset == "SCC" {
-        uids.extend(["fr", "en"].map(|l| format!("scc-csc/{item}/{l}")));
+    if let Some(site) = DECISIA_SITES.iter().find(|s| s.dataset == dataset) {
+        uids.extend(["fr", "en"].map(|l| format!("{}/{item}/{l}", site.source)));
     }
     uids.retain(|u| u != source_uid);
     Some(uids)
 }
 
+/// The three judicial funds are one publisher: a decision holds one of their
+/// records, the others are copies.
 fn same_publisher(held: &str, incoming: &str) -> bool {
     held == incoming || (is_dila_judicial(held) && is_dila_judicial(incoming))
 }
@@ -489,7 +501,8 @@ impl DecisionRepository<'_> {
 
     /// The decision an other language of the same judgment already carries:
     /// the CJUE by its CELEX, else by an ECLI naming a single decision, the CEDH
-    /// by its ECLI, juportal by the ECLI its French and Dutch pages share. `None`
+    /// by its ECLI, juportal by the ECLI its French and Dutch pages share, the Belgian Conseil
+    /// d'État's site by the arrêt's number, else by an ECLI naming a single decision. `None`
     /// when none, or when the ECLI names several decisions or, at the CEDH, one
     /// that already has `lang`.
     #[tracing::instrument(name = "db.find_language_sibling", skip(self, decision), fields(db.system = "postgresql"))]
@@ -533,6 +546,42 @@ impl DecisionRepository<'_> {
                 _ => None,
             });
         }
+        if let Some((number, _)) = decision
+            .source_uid
+            .strip_prefix("raadvst-consetat/")
+            .and_then(|rest| rest.split_once('/'))
+        {
+            let uids: Vec<String> = ["fr", "nl", "de"]
+                .iter()
+                .map(|l| format!("raadvst-consetat/{number}/{l}"))
+                .filter(|u| *u != decision.source_uid)
+                .collect();
+            let row = self
+                .conn
+                .query_one(
+                    "SELECT min(decision_id) FROM decision_sources WHERE source_uid = ANY($1)",
+                    &[&uids],
+                )
+                .await?;
+            if let Some(id) = row.get::<_, Option<i64>>(0) {
+                return Ok(Some(id));
+            }
+            let Some(ecli) = &decision.ecli else {
+                return Ok(None);
+            };
+            let rows = self
+                .conn
+                .query(
+                    "SELECT id FROM decisions \
+                     WHERE ecli = $1 AND jurisdiction_code = $2 AND deleted_at IS NULL LIMIT 2",
+                    &[ecli, &decision.jurisdiction_source_code],
+                )
+                .await?;
+            return Ok(match rows.as_slice() {
+                [r] => Some(r.get(0)),
+                _ => None,
+            });
+        }
         if let Some(rest) = decision.source_uid.strip_prefix("juportal/") {
             let ecli = rest.strip_suffix("/nl").unwrap_or(rest);
             let uids: Vec<String> = [format!("juportal/{ecli}"), format!("juportal/{ecli}/nl")]
@@ -556,6 +605,25 @@ impl DecisionRepository<'_> {
             let uids: Vec<String> = lj_vocab::languages::EU_OFFICIAL_LANGUAGES
                 .iter()
                 .map(|l| format!("comeu/{reference}/{l}"))
+                .filter(|u| *u != decision.source_uid)
+                .collect();
+            let row = self
+                .conn
+                .query_one(
+                    "SELECT min(decision_id) FROM decision_sources WHERE source_uid = ANY($1)",
+                    &[&uids],
+                )
+                .await?;
+            return Ok(row.get(0));
+        }
+        if let Some((key, _)) = ["hudoc-esc/", "undl/", "icj/"]
+            .iter()
+            .find(|p| decision.source_uid.starts_with(*p))
+            .and_then(|_| decision.source_uid.rsplit_once('/'))
+        {
+            let uids: Vec<String> = ["fr", "en"]
+                .iter()
+                .map(|l| format!("{key}/{l}"))
                 .filter(|u| *u != decision.source_uid)
                 .collect();
             let row = self
@@ -631,10 +699,14 @@ impl DecisionRepository<'_> {
         let court = self.court_code(court).await?;
         let source = source_from_source_uid(&decision.source_uid);
         if source == LEGALIS {
-            return self.legalis_identity(decision, &court, date).await;
+            return self
+                .day_text_identity(decision, &court, date, LEGALIS)
+                .await;
         }
         if e.docket_numbers.is_empty() {
-            return self.created_or_legalis(decision, &court, date).await;
+            return self
+                .unplaced(decision, &e.docket_numbers, &court, date)
+                .await;
         }
         let rows = self
             .conn
@@ -705,7 +777,9 @@ impl DecisionRepository<'_> {
             Choice::Neither => {}
         }
         if !is_dila_judicial(source) || held_by_source.is_empty() {
-            return self.created_or_legalis(decision, &court, date).await;
+            return self
+                .unplaced(decision, &e.docket_numbers, &court, date)
+                .await;
         }
         Ok(
             match self
@@ -719,13 +793,14 @@ impl DecisionRepository<'_> {
         )
     }
 
-    /// A Legalis record: the decision at its court and date whose text holds it, one Legalis
-    /// already holds excepted.
-    async fn legalis_identity(
+    /// The decision at the record's court and date whose text holds it, one `source` already holds
+    /// excepted.
+    async fn day_text_identity(
         &self,
         decision: &lj_core::decision::Decision,
         court: &str,
         date: NaiveDate,
+        source: &str,
     ) -> Result<Identity> {
         let ids: Vec<i64> = self
             .conn
@@ -736,7 +811,7 @@ impl DecisionRepository<'_> {
                                WHERE s.decision_id = d.id AND s.deleted_at IS NULL) \
                    AND NOT EXISTS (SELECT 1 FROM decision_sources s \
                                    WHERE s.decision_id = d.id AND s.deleted_at IS NULL AND s.source = $3)",
-                &[&court, &date, &LEGALIS],
+                &[&court, &date, &source],
             )
             .await?
             .into_iter()
@@ -747,9 +822,83 @@ impl DecisionRepository<'_> {
                 .best_containment(&decision.texte_integral_clean, &ids)
                 .await?
             {
-                Some((c, id)) if c >= LEGALIS_COPY_CONTAINMENT => Identity::Attach(id),
-                Some((c, id)) if c > LEGALIS_DISTINCT_CONTAINMENT => Identity::Hold(id),
+                Some((c, id)) if c >= DAY_TEXT_COPY_CONTAINMENT => Identity::Attach(id),
+                Some((c, id)) if c > DAY_TEXT_DISTINCT_CONTAINMENT => Identity::Hold(id),
                 _ => Identity::Create,
+            },
+        )
+    }
+
+    /// Where a record its address does not place goes: the decision of its day its text matches
+    /// for a [`DAY_TEXT_SOURCES`] record, the Djibouti Council's ruling its other publisher holds,
+    /// else [`created_or_legalis`](Self::created_or_legalis).
+    async fn unplaced(
+        &self,
+        decision: &lj_core::decision::Decision,
+        dockets: &[String],
+        court: &str,
+        date: NaiveDate,
+    ) -> Result<Identity> {
+        let source = source_from_source_uid(&decision.source_uid);
+        if DAY_TEXT_SOURCES.contains(&source) {
+            return self.day_text_identity(decision, court, date, source).await;
+        }
+        Ok(
+            match self.council_twin(decision, dockets, court, date).await? {
+                Some(id) => Identity::Attach(id),
+                None => self.created_or_legalis(decision, court, date).await?,
+            },
+        )
+    }
+
+    /// The ruling the Djibouti Council's other publisher holds whose text the record holds: one
+    /// sharing a docket within a week, or numberless on the same day as the record.
+    async fn council_twin(
+        &self,
+        decision: &lj_core::decision::Decision,
+        dockets: &[String],
+        court: &str,
+        date: NaiveDate,
+    ) -> Result<Option<i64>> {
+        let source = source_from_source_uid(&decision.source_uid);
+        if !COUNCIL_PUBLISHERS.contains(&source) {
+            return Ok(None);
+        }
+        let other = COUNCIL_PUBLISHERS
+            .iter()
+            .find(|p| **p != source)
+            .expect("two publishers");
+        let ids: Vec<i64> = self
+            .conn
+            .query(
+                "SELECT d.id FROM decisions d \
+                 WHERE d.deleted_at IS NULL AND d.jurisdiction_code = $1 \
+                   AND d.date_lecture BETWEEN $2::date - $3::int AND $2::date + $3::int \
+                   AND CASE WHEN coalesce(cardinality(lj_docket_keys($4)), 0) > 0 \
+                            THEN lj_docket_keys(d.docket_numbers) && lj_docket_keys($4) \
+                            ELSE d.date_lecture = $2 \
+                             AND coalesce(cardinality(lj_docket_keys(d.docket_numbers)), 0) = 0 END \
+                   AND EXISTS (SELECT 1 FROM decision_sources s \
+                               WHERE s.decision_id = d.id AND s.deleted_at IS NULL AND s.source = $5) \
+                   AND NOT EXISTS (SELECT 1 FROM decision_sources s \
+                                   WHERE s.decision_id = d.id AND s.deleted_at IS NULL AND s.source = $6 \
+                                     AND s.source_uid <> $7)",
+                &[&court, &date, &COUNCIL_TWIN_DAYS, &dockets, other, &source, &decision.source_uid],
+            )
+            .await?
+            .into_iter()
+            .map(|r| r.get(0))
+            .collect();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        Ok(
+            match self
+                .best_containment(&decision.texte_integral_clean, &ids)
+                .await?
+            {
+                Some((c, id)) if c >= COUNCIL_TWIN_CONTAINMENT => Some(id),
+                _ => None,
             },
         )
     }
@@ -785,7 +934,7 @@ impl DecisionRepository<'_> {
                 .best_containment(&decision.texte_integral_clean, &ids)
                 .await?
             {
-                Some((c, id)) if c >= LEGALIS_COPY_CONTAINMENT => Identity::Attach(id),
+                Some((c, id)) if c >= DAY_TEXT_COPY_CONTAINMENT => Identity::Attach(id),
                 _ => Identity::Create,
             },
         )
@@ -886,6 +1035,20 @@ impl DecisionRepository<'_> {
         Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
+    /// Names `to` the file of the `juradm-site` provenances read from `from`, deleted ones included.
+    #[tracing::instrument(name = "db.rename_juradm_site_file", skip(self), fields(db.system = "postgresql"))]
+    pub async fn rename_juradm_site_file(&self, from: &str, to: &str) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE decision_sources \
+                    SET source_fields = jsonb_set(source_fields, ARRAY['file'], to_jsonb($2::text)) \
+                  WHERE source = 'juradm-site' AND source_fields->>'file' = $1",
+                &[&from, &to],
+            )
+            .await?)
+    }
+
     /// Every active provenance of `source`: its decision, `source_uid`, checksum and payload format.
     #[tracing::instrument(name = "db.source_provenances", skip(self), fields(db.system = "postgresql"))]
     pub async fn source_provenances(
@@ -903,6 +1066,42 @@ impl DecisionRepository<'_> {
         Ok(rows
             .into_iter()
             .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+            .collect())
+    }
+
+    /// `(decision_id, public_id, page)` of the Conseil constitutionnel decisions never read for
+    /// their annexes, then of the last `recent_days` days' read `again_days` ago without a commentary.
+    #[tracing::instrument(name = "db.cc_commentary_queue", skip(self), fields(db.system = "postgresql"))]
+    pub async fn cc_commentary_queue(
+        &self,
+        recent_days: i32,
+        again_days: i32,
+        limit: i64,
+    ) -> Result<Vec<(i64, String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT d.id, d.public_id, p.page
+                 FROM (SELECT DISTINCT ON (decision_id) decision_id,
+                              replace(source_fields->'META_JURI_CONSTIT'->>'URL_CC', 'http://', 'https://') AS page
+                       FROM decision_sources
+                       WHERE source IN ('dila-constit', 'cc-site') AND deleted_at IS NULL
+                         AND source_fields->'META_JURI_CONSTIT'->>'URL_CC' IS NOT NULL
+                       ORDER BY decision_id, source_rank DESC) p
+                 JOIN decisions d ON d.id = p.decision_id AND d.deleted_at IS NULL
+                 LEFT JOIN decision_sources v ON v.decision_id = d.id AND v.source = 'cc-commentary'
+                 WHERE v.source_uid IS NULL
+                    OR (d.date_lecture >= current_date - $1::int
+                        AND v.ingested_at < now() - make_interval(days => $2)
+                        AND NOT v.source_fields->'commentaires' @> '[{\"title\": \"Commentaire\"}]')
+                 ORDER BY v.source_uid IS NULL DESC, d.date_lecture DESC NULLS LAST, d.id
+                 LIMIT $3",
+                &[&recent_days, &again_days, &limit],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
             .collect())
     }
 

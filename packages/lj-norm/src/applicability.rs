@@ -36,8 +36,9 @@ pub struct Journal {
     /// Journal whose rules this one resolves on (the BOCC and the BOFiP are
     /// received where the JORF is).
     pub defaults_from: Option<&'static str>,
-    /// Seat root of the court that rules on this journal's law, `EU` for the JOUE.
-    pub courts: Option<&'static str>,
+    /// Seat roots of the courts that rule on this journal's law, `EU` for the JOUE, the CEDH
+    /// and the CEDS for the STCE.
+    pub courts: Vec<&'static str>,
 }
 
 static JOURNALS: LazyLock<Vec<Journal>> = LazyLock::new(|| {
@@ -54,7 +55,7 @@ static JOURNALS: LazyLock<Vec<Journal>> = LazyLock::new(|| {
                 publisher: f[2],
                 languages: f[3].split(',').collect(),
                 defaults_from: Some(f[4]).filter(|s| !s.is_empty()),
-                courts: Some(f[5]).filter(|s| !s.is_empty()),
+                courts: f[5].split(',').filter(|s| !s.is_empty()).collect(),
             }
         })
         .collect()
@@ -113,6 +114,7 @@ pub fn journal_code(text_uid: &str, jurisdiction: &str) -> String {
         },
         "DZ" => "JORADP".to_string(),
         "SN" => "JORS".to_string(),
+        "TN" => "JORT".to_string(),
         "CIMA" => "BO-CIMA".to_string(),
         iso => format!("JO-{iso}"),
     }
@@ -128,8 +130,9 @@ pub fn journal_place(code: &str) -> &'static str {
         "CG" => "CA",
         "JORADP" => "DZ",
         "JORS" => "SN",
+        "JORT" => "TN",
         "BO-CIMA" => "CIMA",
-        "STCE" | "TRAITES-UA" => "INTL",
+        "STCE" | "TRAITES-UA" | "RTNU" => "INTL",
         "MB" => "BE",
         _ if code.starts_with("MB-") => "BE",
         _ if code.starts_with("JO-CH-") => "CH",
@@ -1004,6 +1007,11 @@ mod tests {
             ("CA/C-46", "CA"),
             ("CA-ON/92c06", "CA"),
             ("CA-QC/A-2.1-r2", "CA"),
+            ("CA-BC/14015", "CA"),
+            ("CA-AB/A-1.4", "CA"),
+            ("CA-YT/2002-0133", "CA"),
+            ("CA-NL/A-14", "CA"),
+            ("CA-MB/A2", "CA"),
             ("RO/2003/260", "CH"),
             ("CH-FR/121.1", "CH"),
             ("BE/CODE-PENAL", "BE"),
@@ -1036,11 +1044,17 @@ mod tests {
         assert_eq!(journal_code("KALICONT000005635691", "FR"), "BOCC");
         assert_eq!(journal_code("EU/REG/2016/679", "EU"), "JOUE");
         assert_eq!(journal_code("SN/CODE-FAMILLE", "SN"), "JORS");
+        assert_eq!(journal_code("TN/LOI-85-10", "TN"), "JORT");
         assert_eq!(journal_code("MA/CODE-FAMILLE", "MA"), "JO-MA");
         assert_eq!(journal_code("CA/C-46", "CA"), "CG");
         assert_eq!(journal_code("CA-ON/92c06", "CA"), "JO-CA-ON");
         assert_eq!(journal_code("CA-QC/A-2.1-r2", "CA"), "JO-CA-QC");
         assert_eq!(journal_code("CA-NB/2011-c23", "CA"), "JO-CA-NB");
+        assert_eq!(journal_code("CA-BC/14015", "CA"), "JO-CA-BC");
+        assert_eq!(journal_code("CA-AB/A-1.4", "CA"), "JO-CA-AB");
+        assert_eq!(journal_code("CA-YT/R-1980-0303", "CA"), "JO-CA-YT");
+        assert_eq!(journal_code("CA-NL/NLR-79-16", "CA"), "JO-CA-NL");
+        assert_eq!(journal_code("CA-MB/73-2015", "CA"), "JO-CA-MB");
         assert_eq!(journal_code("CH/CODE-CIVIL", "CH"), "RO");
         assert_eq!(journal_code("BE/CODE-PENAL", "BE"), "MB");
         assert_eq!(journal_code("BE-VLG/1002838", "BE"), "MB-VLG");

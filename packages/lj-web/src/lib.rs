@@ -24,6 +24,7 @@ pub mod pages;
 pub mod query;
 pub mod reads;
 pub mod seo;
+pub mod site;
 
 /// Entry point of the anonymisation workbench mounted as an MCP App view, its
 /// files fetched from `origin`.

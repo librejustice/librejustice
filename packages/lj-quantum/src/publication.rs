@@ -205,9 +205,6 @@ static UNIT_BEFORE: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 /// another figure: loosened to 60, a date « 20 avril » passes as 20 a day.
 const TARIFF_REACH: usize = 28;
 
-/// No court prices a total deficit under 5 euros a day: the lowest full rate read is 300 a month.
-const LOWEST_FULL_DFT: f64 = 5.0;
-
 const SENTENCE_REACH: usize = 500;
 /// How far back the passage of an amount runs when no amount comes before it.
 const PASSAGE_REACH: usize = 800;
@@ -243,8 +240,9 @@ static CLASS_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("class before")
 });
 /// Or right after it: « 8,25 euros par jour pour un taux de 25 % ».
+/// The other prices of a list may stand between the price and its class.
 static CLASS_AFTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^ ?(?:€|euros?|eur\b)? ?(?:(?:par |le |/ ?)(?:jour|mois|semaine)s?|mensuels?|journaliers?)? ?,? ?(?:pour|en) (?:un |une |le |la |l')?(?:taux|classe|deficit|dft|gene)\w* (?:de |a |d'un |fonctionnel temporaire )?(?:\d{1,2}(?:[.,]\d+)? ?%|(?:[1-4]|i{1,3}|iv)\b|partiel)")
+    Regex::new(r"^ ?(?:€|euros?|eur\b)?(?:,? (?:et )?\d+(?:[.,]\d+)? ?(?:€|euros?))* ?(?:(?:par |le |/ ?)(?:jour|mois|semaine)s?|mensuels?|journaliers?)? ?,? ?(?:pour|en|lorsque|quand) (?:un |une |le |la |les |l')?(?:periodes? (?:de |du |d'un |d'une )?)?(?:taux|classe|deficit|dft|gene)\w*(?: est| etait)? (?:de |a |d'un |fonctionnel temporaire )?(?:classe )?(?:\d{1,2}(?:[.,]\d+)? ?%|(?:[1-4]|i{1,3}|iv)\b|partiel)")
         .expect("class after")
 });
 /// A rate that multiplies the price where it is written makes it the full one.
@@ -259,7 +257,7 @@ static RATE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
 /// How a court says an amount repairs only the share one fault, infection or co-debtor owes.
 static SHARE_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"seules? (les )?consequences|\b(liee?s?|imputables?|dus|dues?) a (la |les )?seules?\b|\ben lien avec (la |les )?seules?\b|\bdu fait (de la |des )?seules?\b|imputabilite d'(un|une) (tiers|quart|moitie|partie)|part (de|imputable a) l'etat anterieur|auraient ete (evaluee?s?|cotee?s?|fixee?s?|estimee?s?|de) (a )?\d|\bdont (seulement )?\d+([.,]\d+)? ?(/ ?7|sur 7|%) (sont|est|seraient|relev|imputab|au titre|result|decoul|lie|dus?)|a parts egales|pour moitie|\b(un|le|du|ce|son|leur) surcroit",
+        r"seules? (les )?consequences|\b(liee?s?|imputables?|dus|dues?|resultant) (a|de) (la |les |l')?seule?s?\b|\ben lien avec (la |les )?seules?\b|\bdu fait (de la |des )?seules?\b|imputabilite d'(un|une) (tiers|quart|moitie|partie)|part (de|imputable a) l'etat anterieur|aurai(en)?t ete (evaluee?s?|cotee?s?|fixee?s?|estimee?s?|de) (a )?\d|\bdont (seulement )?\d+([.,]\d+)? ?(/ ?7|sur 7|%) (sont|est|seraient|relev|imputab|au titre|result|decoul|lie|dus?)|\bdont une (fraction|part|partie) de \d|a parts egales|pour moitie|\b(un|le|du|ce|son|leur) surcroit|\bpartiellement imputables?\b|\bpour (sa|leur) part (devant etre |qui doit etre )?mise a (la )?charge|\bsoit uniquement\b|n'avai(en)?t ete atteinte?s? que\b|\bayant majore\b",
     )
     .expect("share")
 });
@@ -310,6 +308,12 @@ static SEVERAL_DEAD: LazyLock<Regex> = LazyLock::new(|| {
         r"\b(deces|disparition|perte|mort) (de ses|de leurs|des) ((deux|trois|quatre|cinq|six|\d) )?(enfants|fils|filles|freres|s(oe|o)urs|parents|petits-enfants|grands-parents|proches)\b",
     )
     .expect("several dead")
+});
+/// A sum for the permanent deficit that says it holds another head; the temporary amenity loss
+/// opens the definition of the temporary deficit, and holds nothing.
+static HOLDS_OTHER_HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:incluant|y compris|englobant) (?:le |la |les |l')?(?:pretium doloris|prejudices? (?:d'agrement|esthetique|sexuel)|agrement)( temporaire)?|\bpart personnelle des troubles")
+        .expect("other head")
 });
 static GLOBAL_WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\bglobal(e|es|ement)?\b|confondu").expect("global"));
@@ -485,13 +489,15 @@ impl Written {
                 let tail: String = self.folded[start.saturating_sub(30).max(from)..start]
                     .iter()
                     .collect();
+                let (_, sentence_end) = self.sentence_bounds(start, end);
+                let rest: String = self.folded[end..sentence_end.max(end)].iter().collect();
                 if RATE_BEFORE.is_match(&before)
                     || RATE_AFTER.is_match(&after)
                     || before.trim_end().ends_with('=')
                 {
                     None
                 } else if (CLASS_BEFORE.is_match(&tail) && !tail.contains("total"))
-                    || CLASS_AFTER.is_match(&after)
+                    || CLASS_AFTER.is_match(&rest)
                 {
                     Some(true)
                 } else {
@@ -643,6 +649,15 @@ impl Written {
                 _ => self.folded[i],
             })
             .collect()
+    }
+
+    /// Some passage leading to this amount says it holds another head.
+    pub fn holds_other_head(&self, amount: f64) -> bool {
+        self.spans(amount).into_iter().any(|[_, _, reach]| {
+            HOLDS_OTHER_HEAD
+                .captures_iter(&self.lines(reach))
+                .any(|c| c.get(1).is_none())
+        })
     }
 
     /// Every sentence leading to this amount prices several postes at once.
@@ -925,7 +940,11 @@ pub fn publish(first: &Quantum, second: &Quantum, text: &Written) -> Vec<Observa
                     .filter_map(|q| q.libelle_decision.as_deref())
                     .any(|l| GLOBAL_WORD.is_match(&lj_fold::fold(l)));
                 amount
-                    .is_some_and(|m| labelled || text.global(m))
+                    .is_some_and(|m| {
+                        labelled
+                            || text.global(m)
+                            || (o.axe.as_deref() == Some("grille") && text.holds_other_head(m))
+                    })
                     .then_some(GLOBAL)
             })
             .or_else(|| (amount.is_some() && joint(first, v, p)).then_some(JOINT))
@@ -949,16 +968,11 @@ pub fn publish(first: &Quantum, second: &Quantum, text: &Written) -> Vec<Observa
                 let (Some(price), Some(rate)) = (o.valeur_unitaire, rate) else {
                     return None;
                 };
-                let days = match o.unite.as_deref() {
-                    Some("jour") => 1.0,
-                    Some("semaine") => 7.0,
-                    Some("mois") => 365.25 / 12.0,
-                    _ => return None,
-                };
                 (o.poste == "DFT"
                     && o.axe.as_deref() == Some("unite")
+                    && matches!(o.unite.as_deref(), Some("jour" | "semaine" | "mois"))
                     && o.taux_pct.is_none()
-                    && (price / days < LOWEST_FULL_DFT || text.partial_rate(price / rate)))
+                    && text.partial_rate(price / rate))
                 .then_some(PRORATED_DFT)
             })
             .or_else(|| {
@@ -1165,6 +1179,14 @@ mod tests {
              jours de DFTP, à 50% à 28 euros par jour.",
         );
         assert!(!t.partial_rate(30.0) && !t.partial_rate(28.0));
+        let t = Written::new(
+            "Il ne conteste pas une base de 33 € par jour lorsque le déficit est total, et \
+             respectivement une base de 10 €, 5 € et 2 € par jour lorsque le déficit est de classe \
+             III, de classe II et de classe I. Sur la base de 16 euros par jour pour la période de \
+             déficit total puis de 12 euros par jour pour la période de déficit partiel de classe IV.",
+        );
+        assert!(t.partial_rate(10.0) && t.partial_rate(12.0));
+        assert!(!t.partial_rate(33.0) && !t.partial_rate(16.0));
     }
 
     #[test]
@@ -1190,6 +1212,29 @@ mod tests {
         );
         assert!(t.split_note(6.0) && t.split_note(5.0));
         assert!(!t.split_note(3.0) && !t.split_note(4.0));
+    }
+
+    #[test]
+    fn a_share_is_also_what_a_relapse_an_infection_or_a_payer_bears() {
+        for (text, amount, own) in [
+            ("Le déficit fonctionnel permanent résultant de la seule rechute, laquelle a aggravé \
+              l'infirmité, justifie une indemnité de 10 000 euros.", 10000.0, 45.0),
+            ("Le déficit de 14 % a été majoré de 7% en raison des infections sans lesquelles il \
+              aurait été de 7%. Il en sera fait une juste appréciation à hauteur de 8 000 €.", 8000.0, 14.0),
+            ("Les souffrances, évaluées à 3,5 sur 7, dont une fraction de 2,5 aurait été subie même \
+              en l'absence de toute faute, justifient la somme de 1 100 euros.", 1100.0, 3.5),
+            ("Le préjudice étant partiellement imputable aux actes d'un tiers, il sera fait une juste \
+              appréciation pour sa part devant être mise à la charge de l'ONIAM en l'évaluant à 5 000 \
+              euros.", 5000.0, 5.5),
+            ("La période douloureuse en lien avec les manquements, soit uniquement du 21 au 22 février, \
+              justifie la somme de 400 euros.", 400.0, 2.0),
+            ("Les préjudices auraient été limités à 3 si elle n'avait été atteinte que de la méningite ; \
+              il sera alloué 1 000 euros.", 1000.0, 5.0),
+            ("Le préjudice, évalué à 1,5 sur 7, l'infection ayant majoré les cicatrices. Il sera alloué \
+              une somme de 300 euros.", 300.0, 1.5),
+        ] {
+            assert!(Written::new(text).share_only(amount, Some(own)), "{text}");
+        }
     }
 
     #[test]
@@ -1283,6 +1328,21 @@ mod tests {
              souffrances endurées de 8 000 euros.",
         );
         assert!(!t.global(8000.0));
+    }
+
+    #[test]
+    fn a_sum_for_the_permanent_deficit_that_holds_another_head_is_global() {
+        let t = Written::new(
+            "Il sera fait une juste évaluation de la part personnelle des troubles de toute nature \
+             dans les conditions d'existence subis par Mme X en les fixant à la somme de 135 000 \
+             euros ; des troubles correspondant à une incapacité de 10 % et incluant le préjudice \
+             d'agrément, en fixant à 6 000 euros l'indemnisation. Le déficit temporaire répare la perte \
+             de qualité de vie incluant le préjudice d'agrément temporaire : 1 200 euros. Une juste \
+             évaluation des troubles de toute nature dans les conditions d'existence de M. B, au taux \
+             de 10 %, conduit à lui allouer 25 000 euros.",
+        );
+        assert!(t.holds_other_head(135000.0) && t.holds_other_head(6000.0));
+        assert!(!t.holds_other_head(1200.0) && !t.holds_other_head(25000.0));
     }
 
     #[test]

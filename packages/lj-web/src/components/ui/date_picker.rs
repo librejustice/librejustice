@@ -77,6 +77,10 @@ fn to_iso(c: Civil) -> String {
     format!("{:04}-{:02}-{:02}", c.y, c.m, c.d)
 }
 
+fn within(c: Civil, (first, last): (&str, &str)) -> bool {
+    (first..=last).contains(&to_iso(c).as_str())
+}
+
 /// Sans accent ni point final, minuscules : « Févr. » et « fevrier » se
 /// comparent au même mois.
 fn fold_month(s: &str) -> String {
@@ -307,6 +311,8 @@ enum Focus {
 pub fn DateRangePicker(
     #[prop(into)] from: Signal<String>,
     #[prop(into)] to: Signal<String>,
+    /// The first and last day either bound may take, ISO.
+    span: (&'static str, &'static str),
     #[prop(into)] on_change: Callback<(String, String)>,
 ) -> impl IntoView {
     let ui = &crate::i18n::use_ui().dates;
@@ -329,10 +335,12 @@ pub fn DateRangePicker(
         .unwrap_or_else(current_ym);
     let view_month = RwSignal::new(init_month);
     let end_year = current_year();
+    let refused = RwSignal::new(false);
 
     // A bound that crosses the other empties both, and the range starts over
     // from `Du`.
     let apply = move |bound: Focus, iso: &str| -> bool {
+        refused.set(false);
         match range_with(bound, iso, &from.get_untracked(), &to.get_untracked()) {
             Some(next) => {
                 on_change.run(next);
@@ -382,7 +390,9 @@ pub fn DateRangePicker(
                 return;
             }
             draft.set(Some(raw.clone()));
-            if let Some(c) = parse_typed(ui, &raw).map(|t| t.resolve(this)) {
+            let typed = parse_typed(ui, &raw).map(|t| t.resolve(this));
+            refused.set(typed.is_some_and(|c| !within(c, span)));
+            if let Some(c) = typed.filter(|c| within(*c, span)) {
                 let iso = to_iso(c);
                 if iso != value.get_untracked() {
                     view_month.set((c.y, c.m));
@@ -456,6 +466,14 @@ pub fn DateRangePicker(
             <div class="flex gap-1.5">
                 {field(ui.from, from, Focus::From)} {field(ui.to, to, Focus::To)}
             </div>
+            <Show when=move || refused.get()>
+                <p role="status" class="text-xs text-[var(--color-ink-muted)]">
+                    {
+                        let day = |iso| parse_iso(iso).map(|c| format_short(ui, c)).unwrap_or_default();
+                        (ui.out_of_span)(&day(span.0), &day(span.1))
+                    }
+                </p>
+            </Show>
             <Show when=move || calendar_open.get()>
                 {calendar(ui, view_month, (START_YEAR, end_year), from_date, to_date, select_day)}
             </Show>
@@ -964,6 +982,21 @@ mod tests {
             range_with(Focus::From, "", "2026-01-05", "2026-01-09"),
             kept
         );
+    }
+
+    /// `2803` on the way to `28032023` reads as a year the API refuses: it
+    /// stays in the field until the date is whole.
+    #[test]
+    fn a_date_outside_the_span_does_not_leave_the_field() {
+        let span = (lj_dtos::SEARCH_DATE_MIN, lj_dtos::SEARCH_DATE_MAX);
+        let leaves =
+            |s: &str, bound: Focus| parse_typed(s).is_some_and(|t| within(t.resolve(bound), span));
+        assert!(!leaves("2803", Focus::From));
+        assert!(!leaves("1503", Focus::To));
+        assert!(!leaves("2262", Focus::To));
+        assert!(leaves("2262", Focus::From));
+        assert!(leaves("28032023", Focus::From));
+        assert!(leaves("1678", Focus::From));
     }
 
     /// Editing the year of `1 janv. 2023` passes through `202` and `2`: none of

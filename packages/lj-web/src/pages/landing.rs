@@ -8,13 +8,13 @@ use crate::api::ApiClient;
 use crate::components::search::HeroSearch;
 use crate::components::ui::Skeleton;
 use crate::pages::law_page::data::{sendable, PageError};
-use crate::seo::SITE_JSONLD;
+use crate::seo::site_jsonld;
 
 #[component]
 pub fn Landing() -> impl IntoView {
     crate::pages::cache_public_5_min();
     view! {
-        <leptos_meta::Script type_="application/ld+json">{SITE_JSONLD}</leptos_meta::Script>
+        <leptos_meta::Script type_="application/ld+json">{site_jsonld()}</leptos_meta::Script>
         <div class="relative flex flex-1 flex-col">
             <HeroSearch />
             <McpCta />

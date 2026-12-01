@@ -117,7 +117,10 @@ pub(super) async fn europe_pool() -> Result<deadpool_postgres::Pool> {
 
 /// Lists the HUDOC judgments (`HFJUD`, `HEJUD`) and decisions (`HFDEC`, `HEDEC`)
 /// of a year, French and English versions alike.
-async fn cedh_rulings(client: &lj_sources::cedh::CedhClient, year: i32) -> Result<Vec<CedhResult>> {
+async fn cedh_rulings(
+    client: &lj_sources::cedh::HudocClient,
+    year: i32,
+) -> Result<Vec<CedhResult>> {
     use lj_sources::cedh::{parse_results, PAGE_SIZE};
     let is_ruling =
         |r: &CedhResult| matches!(r.doctype.as_str(), "HFJUD" | "HEJUD" | "HFDEC" | "HEDEC");
@@ -188,13 +191,13 @@ impl CedhStubs {
 /// version HUDOC serves. A version already held is skipped; an empty body is kept
 /// in the manifest with the day it was asked, and asked again as `stubs` says.
 async fn run_cedh(start_year: i32, end_year: i32, stubs: CedhStubs) -> Result<()> {
-    use lj_sources::cedh::{CedhClient, CedhManifest};
+    use lj_sources::cedh::{CedhManifest, HudocClient};
 
     let settings = Settings::from_env()?;
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
 
-    let client = CedhClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
+    let client = HudocClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
     let manifest_path = lj_sources::cedh::manifest_path(&settings.cache_dir());
     let mut manifest = CedhManifest::load(&manifest_path).map_err(|e| anyhow!("manifest: {e}"))?;
 
@@ -715,12 +718,12 @@ pub async fn ingest_cedh(from_year: Option<i32>) -> Result<()> {
 /// the years [[`from_year`] (default [`CEDH_START_YEAR`]), current], without
 /// touching the base: `ingest-cedh` then reads them locally.
 pub async fn cache_cedh(from_year: Option<i32>) -> Result<()> {
-    use lj_sources::cedh::CedhClient;
+    use lj_sources::cedh::HudocClient;
 
     const CACHE_CONCURRENCY: usize = 8;
 
     let settings = Settings::from_env()?;
-    let client = CedhClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
+    let client = HudocClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
     let start_year = from_year.unwrap_or(CEDH_START_YEAR);
     let end_year = current_year();
 

@@ -123,6 +123,13 @@ fn push(segments: &mut Vec<CompareSegment>, op: CompareOp, text: &str) {
     }
 }
 
+/// How alike two word sequences read: twice their longest common subsequence over their summed
+/// lengths, 1 for the same words, 0 for none shared.
+pub fn words_ratio(old: &[String], new: &[String]) -> f32 {
+    let ops = similar::capture_diff_slices(similar::Algorithm::Myers, old, new);
+    similar::diff_ratio(&ops, old.len(), new.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

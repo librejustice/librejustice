@@ -8,8 +8,18 @@
 # The disposable mail domains.
 0 12 * * * cd /app && lj-ingest disposable-domains
 
+# Morocco's Adala texts, outside the chain: the portal answers no request at night, until 08:00Z.
+30 8 * * * cd /app && LIBREJUSTICE_INGEST_WATCHDOG_SECS=1500 lj-ingest sync-norms ma
+
 # The prefectures' recueils, beside the chain, one run at a time under an advisory lock.
 0 3 * * * cd /app && lj-ingest raa --minutes 230
+
+# The recueils' catch-up by night, ending by 02:40Z, until the listed stock is under a day's work.
+# Its watchdog outlasts the run, the default 4 h cutting it at 01:00Z.
+0 21 * * * cd /app && LIBREJUSTICE_INGEST_WATCHDOG_SECS=21000 lj-ingest raa --minutes 340
+
+# A company's deeds from the INPI, once the INPI's day has turned, between 23:10Z and 23:16Z.
+20 23 * * * cd /app && lj-ingest inpi-deeds --calls 8500
 
 0 3 * * 1-6 cd /app && lj-ingest chain daily
 

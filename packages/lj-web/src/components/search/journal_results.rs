@@ -146,6 +146,8 @@ impl JournalsQuery {
             metier: self.metier.clone(),
             echeance_jours: self.echeance_jours,
             closes: self.closes,
+            date_from: None,
+            date_to: None,
             jurisdiction: None,
             home: self.home.clone(),
             sort: match self.sort.as_deref() {

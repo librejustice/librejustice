@@ -67,6 +67,21 @@ pub fn jurisdiction_ref(
             "cedh".to_string(),
             Some("Cour européenne des droits de l'homme".to_string()),
         ),
+        "CEDS" => (
+            "ceds".to_string(),
+            Some("Comité européen des droits sociaux".to_string()),
+        ),
+        "CIJ" => (
+            lj_parse::CIJ_CODE.to_string(),
+            Some(lj_parse::CIJ_LABEL.to_string()),
+        ),
+        "ONU" => {
+            let name = jurisdiction_name?;
+            (
+                lj_parse::un_body_code(name)?.to_string(),
+                Some(name.to_string()),
+            )
+        }
         "DDD" => {
             let (code, label) = match jurisdiction_name.map(|n| lj_fold::slug(n, '_')) {
                 Some(n) if n.starts_with("haute_autorite_de_lutte_contre_les_discriminations") => (
@@ -100,6 +115,14 @@ pub fn jurisdiction_ref(
             "amf".to_string(),
             Some("Autorité des marchés financiers".to_string()),
         ),
+        "CADA" => (
+            "cada".to_string(),
+            Some("Commission d'accès aux documents administratifs".to_string()),
+        ),
+        "CCOMPTES" | "CAF" | "CRTC" | "CDBF" => {
+            let court = lj_parse::financial_court_of(jurisdiction_type, jurisdiction_name?)?;
+            (court.code, Some(court.label))
+        }
         "COMEU" => {
             let name = jurisdiction_name?;
             (

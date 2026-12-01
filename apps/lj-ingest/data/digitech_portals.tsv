@@ -1,0 +1,77 @@
+# Digitech's public portals of acts: base URL, product, SIREN, authority, first day read.
+# A line opening on a tab files the portal's acts under a label to another authority: label, SIREN, authority.
+https://deliberations.mondepartement04.fr	webdelibplus	220400014	Département des Alpes-de-Haute-Provence
+https://actes.aveyron.fr/webdelibplus	webdelibplus	221200017	Département de l'Aveyron
+https://deliberations.departement13.fr/webdelibplus	webdelibplus	221300015	Département des Bouches-du-Rhône
+https://deliberations16.lacharente.fr/webdelibplus	webdelibplus	221600018	Département de la Charente
+https://delib.cd18.digitechcloud.fr/webdelibplus	webdelibplus	221800014	Département du Cher
+https://cd32-actes.digitechcloud.fr/webdelibplus	webdelibplus	223200015	Département du Gers
+https://webdelib-citoyens.loire.fr/webdelibplus	webdelibplus	224200014	Département de la Loire
+https://cd43-webdelibplus.digitechcloud.fr/webdelibplus	webdelibplus	224300012	Département de la Haute-Loire
+https://rapportenligne.manche.fr/webdelibplus	webdelibplus	225005024	Département de la Manche
+https://delib.meurthe-et-moselle.fr/webdelibplus	webdelibplus	225400019	Département de Meurthe-et-Moselle
+https://webdelib.yvelines.fr/webdelibplus	webdelibplus	227806460	Département des Yvelines
+https://delib.tarnetgaronne.fr/webdelibplus	webdelibplus	228200010	Département de Tarn-et-Garonne
+https://webdelib.ctguyane.fr/webdelibplus	webdelibplus	200052678	Collectivité territoriale de Guyane
+https://actes.departement974.fr/webdelibplus	webdelibplus	229740014	Département de La Réunion
+https://grandest-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	200052264	Région Grand Est
+https://laregion-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	200053791	Région Occitanie
+https://edelib.auvergnerhonealpes.fr/webdelibplus	webdelibplus	200053767	Région Auvergne-Rhône-Alpes
+https://lyon-webdelib.digitechcloud.fr/webdelibplus_Central	webdelibplus	216901231	Lyon
+https://webdelib.saintdenis.fr/webdelibplus	webdelibplus	929939411	Saint-Denis
+	Conseil Administration		Saint-Denis, conseil d'administration
+https://webdelib.eurometropolemetz.eu/webdelibplus	webdelibplus	215704636	Metz
+https://affichage-legal.mairie-perpignan.com/webdelibplus	webdelibplus	216601369	Perpignan
+https://delib.caen.fr/Villewebdelibplus	webdelibplus	211401187	Caen
+https://actes-baud-communaute.digitechcloud.fr/webdelibplus	webdelibplus	200096675	Baud Communauté
+	Conseil administration		Baud Communauté, conseil d'administration
+https://calais-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	216201939	Calais
+https://cc-paysdesecrins-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	240500462	Communauté de communes du Pays des Écrins
+https://chalon-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	217100767	Chalon-sur-Saône
+	CCAS		CCAS de Chalon-sur-Saône
+https://cholet-webdelibplus.digitechcloud.fr/webdelibplus	webdelibplus	214900995	Cholet
+	Conseil de Communauté	200071678	Cholet Agglomération
+https://elbeuf-webdelibplus.digitechcloud.fr/webdelibplus	webdelibplus	217602317	Elbeuf
+	Conseil administration		Elbeuf, conseil d'administration
+https://grandcalais-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	200090751	Grand Calais Terres et Mers
+https://grandchalon-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	247100589	Le Grand Chalon
+https://haguenauca-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	200067874	Communauté d'agglomération de Haguenau
+https://haguenauville-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	216701805	Haguenau
+https://jouyenjosas-webdelibplus.digitechcloud.fr/webdelibplus	webdelibplus	217803220	Jouy-en-Josas
+https://montsaintaignan-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	217604511	Mont-Saint-Aignan
+https://saintmaur-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	219400686	Saint-Maur-des-Fossés
+https://sartrouville-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	217805860	Sartrouville
+https://villeneuveloubet-webdelib.digitechcloud.fr/webdelibplus	webdelibplus	210601613	Villeneuve-Loubet
+https://webdelib.paris-saclay.digitechcloud.fr/webdelibplus	webdelibplus	200056232	Communauté Paris-Saclay
+https://actes-ville-gueret.digitechcloud.fr/PubliActes	webdelibplus	212309603	Guéret
+https://airsdelib.calvados.fr/webdelib	webdelib	221401185	Département du Calvados
+https://webdelibcitoyens.gironde.fr/webdelibcitoyens	webdelib	223300013	Département de la Gironde
+https://deliberations.sarthe.fr/webdelib	webdelib	227200029	Département de la Sarthe
+https://airsdelib.hauts-de-seine.fr/webdelib	webdelib	229200506	Département des Hauts-de-Seine
+https://deliberations.normandie.fr/webdelib	webdelib	200053403	Région Normandie
+https://agora.grandlyon.com/webdelib	webdelib	200046977	Métropole de Lyon	2015-01-01
+https://deliberations.mairie-lille.fr/webdelib	webdelib	215903501	Lille
+https://webdelib.villeurbanne.fr	webdelib	216902668	Villeurbanne
+https://webdelib.cd19.digitechcloud.fr/webdelib	webdelib	221927205	Département de la Corrèze
+https://actes-agglo-grandgueret.digitechcloud.fr/webdelib	webdelib	200034825	Communauté d'agglomération du Grand Guéret
+https://arcade.ardeche.fr	arcade	220700017	Département de l'Ardèche
+https://arcade.cotesdarmor.fr	arcade	222200016	Département des Côtes-d'Armor
+https://actesadministratifs.eure.fr	arcade	222702292	Département de l'Eure
+https://e-deliberations.finistere.fr	arcade	222900011	Département du Finistère
+https://actes.haute-garonne.fr	arcade	223100017	Département de la Haute-Garonne
+https://deliberation.lotetgaronne.fr	arcade	224700013	Département de Lot-et-Garonne
+https://portail-actes.morbihan.fr	arcade	225600014	Département du Morbihan
+https://actes.centre-valdeloire.fr	arcade	234500023	Région Centre-Val de Loire
+https://publications.paysdelaloire.fr	arcade	234400034	Région des Pays de la Loire
+https://leaa-citoyens.nantesmetropole.fr	arcade	244400404	Nantes Métropole
+	Conseil Municipal	214401093	Nantes
+	Conseil Administration CCAS		CCAS de Nantes
+https://actes.metropoletpm.fr	arcade	248300543	Métropole Toulon-Provence-Méditerranée
+	Conseil Municipal	218301372	Toulon
+	Arretes Ville	218301372	Toulon
+	Decisions Ville	218301372	Toulon
+	VDT Arrêtés réglementaires	218301372	Toulon
+	VDT Autres actes administratifs	218301372	Toulon
+	Conseil Administration CCAS		CCAS de Toulon
+	Caisse des Ecoles		Caisse des écoles de Toulon
+	Comite syndical du SILIAT		Comité syndical du SILIAT

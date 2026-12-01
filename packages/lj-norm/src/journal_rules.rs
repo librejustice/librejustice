@@ -231,7 +231,7 @@ pub fn court_orders(path: &[String]) -> Vec<&'static str> {
     crate::applicability::journals()
         .iter()
         .filter(|j| reaches(j.code, path))
-        .filter_map(|j| j.courts)
+        .flat_map(|j| j.courts.iter().copied())
         .collect()
 }
 

@@ -92,13 +92,19 @@ impl Fournisseur {
     }
 }
 
+const PHASES: [&str; 4] = ["depart", "depart_froid", "retour", "refus"];
+
 fn compter_tour(fournisseur: Fournisseur, phase: &'static str) {
+    ajouter_au_tour(fournisseur, phase, 1);
+}
+
+fn ajouter_au_tour(fournisseur: Fournisseur, phase: &'static str, n: u64) {
     lj_telemetry::meter()
         .u64_counter("auth.provider.flow")
         .with_description("Tours de connexion OIDC, par fournisseur et par bout du tour.")
         .build()
         .add(
-            1,
+            n,
             &[
                 KeyValue::new("provider", fournisseur.cle()),
                 KeyValue::new("phase", phase),
@@ -120,6 +126,11 @@ fn phase_de_depart(entetes: &HeaderMap) -> &'static str {
 }
 
 pub fn router(fournisseur: Fournisseur) -> Router<AppState> {
+    // The series carries no process label: a process that exports 0 before its
+    // first flow reads as a counter reset, where its first flows were lost.
+    for phase in PHASES {
+        ajouter_au_tour(fournisseur, phase, 0);
+    }
     Router::new()
         .route(
             "/start",
@@ -153,6 +164,10 @@ struct CallbackQuery {
     code: Option<String>,
     #[serde(default)]
     state: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    error_description: Option<String>,
 }
 
 async fn start(
@@ -234,6 +249,21 @@ async fn callback(
     let destination = destination_interne(destination.as_deref());
     let effacement = session::set_transient(fournisseur.cookie_etat(), "", 0);
 
+    if let Some(error) = q.error.as_deref() {
+        tracing::warn!(
+            provider = fournisseur.cle(),
+            error,
+            error_description = q.error_description.as_deref().unwrap_or_default(),
+            "oidc provider returned an error"
+        );
+        if error != "access_denied" {
+            return rebond("provider_error", &destination, effacement);
+        }
+        if !crate::usage::is_first_party(&entetes, &state.settings) {
+            compter_tour(fournisseur, "refus");
+        }
+        return rebond("consent_declined", &destination, effacement);
+    }
     let Some(code) = q.code.as_deref() else {
         let mut resp = Redirect::to(&destination).into_response();
         poser_cookie(&mut resp, effacement)?;
@@ -564,12 +594,13 @@ async fn rapprocher(state: &AppState, identite: &Identite) -> Result<String> {
     Ok(sub)
 }
 
+/// On the host of the pages, whose session the return opens or links an identity to.
 /// Declared verbatim in the Google and Microsoft consoles: the provider matches
-/// the string, so the prefix does not move without the console moving first.
+/// the string, so the host does not move without the console moving first.
 fn uri_de_retour(state: &AppState, fournisseur: Fournisseur) -> String {
     format!(
         "{}/internal/auth/{}/callback",
-        state.settings.public_base_url.trim_end_matches('/'),
+        state.settings.web_base_url.trim_end_matches('/'),
         fournisseur.cle()
     )
 }

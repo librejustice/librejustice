@@ -1,6 +1,6 @@
 //! The BWB: the `wetten.overheid.nl` sitemap, then KOOP's manifests and consolidated states.
 
-use lj_parse::{BwbListed, BwbState, BwbToestand};
+use lj_parse::{BwbListed, BwbState};
 
 use crate::error::{Result, SourceError};
 use crate::publisher::PacedClient;
@@ -30,35 +30,44 @@ impl BwbClient {
         lj_parse::bwb_sitemap(&xml).map_err(|e| SourceError::Invalid(format!("{SITEMAP}: {e}")))
     }
 
-    pub async fn states(&self, id: &str) -> Result<Vec<BwbState>> {
-        let url = format!("{REPOSITORY}/{id}/manifest.xml");
-        let xml = self.repository.text(&url).await?;
-        lj_parse::bwb_manifest(&xml).map_err(|e| SourceError::Invalid(format!("{url}: {e}")))
+    pub fn manifest_url(id: &str) -> String {
+        format!("{REPOSITORY}/{id}/manifest.xml")
     }
 
-    /// The abbreviations the regeling's WTI lists, from the file's first 32 KB: the whole file
-    /// also lists every related regeling, 23 MB for the Algemene wet bestuursrecht.
-    pub async fn abbreviations(&self, id: &str) -> Result<Vec<String>> {
-        let url = format!("{REPOSITORY}/{id}/{id}.WTI");
-        let head = self
-            .repository
+    pub fn wti_url(id: &str) -> String {
+        format!("{REPOSITORY}/{id}/{id}.WTI")
+    }
+
+    pub fn state_url(id: &str, state: &BwbState) -> String {
+        format!("{REPOSITORY}/{id}/{}", state.path)
+    }
+
+    /// `None` when KOOP serves none, for a regeling the sitemap lists.
+    pub async fn manifest(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let url = Self::manifest_url(id);
+        self.repository
+            .send_found(|| self.repository.http.get(&url))
+            .await
+    }
+
+    /// The regeling's WTI's first 32 KB, which list its abbreviations: the whole file also lists
+    /// every related regeling, 23 MB for the Algemene wet bestuursrecht.
+    pub async fn wti_head(&self, id: &str) -> Result<Vec<u8>> {
+        let url = Self::wti_url(id);
+        self.repository
             .send(|| {
                 self.repository
                     .http
                     .get(&url)
                     .header(reqwest::header::RANGE, "bytes=0-32767")
             })
-            .await?;
-        lj_parse::bwb_abbreviations(&String::from_utf8_lossy(&head))
-            .map_err(|e| SourceError::Invalid(format!("{url}: {e}")))
+            .await
     }
 
-    /// A state and the size of its XML.
-    pub async fn state(&self, id: &str, state: &BwbState) -> Result<(BwbToestand, usize)> {
-        let url = format!("{REPOSITORY}/{id}/{}", state.path);
-        let xml = self.repository.text(&url).await?;
-        let toestand = lj_parse::bwb_toestand(&xml)
-            .map_err(|e| SourceError::Invalid(format!("{url}: {e}")))?;
-        Ok((toestand, xml.len()))
+    pub async fn state(&self, id: &str, state: &BwbState) -> Result<Vec<u8>> {
+        let url = Self::state_url(id, state);
+        self.repository
+            .send(|| self.repository.http.get(&url))
+            .await
     }
 }

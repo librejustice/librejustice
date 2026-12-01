@@ -15,6 +15,7 @@ lj-annonces = { workspace = true }
 lj-bucket = { workspace = true }
 lj-chunk = { workspace = true }
 lj-core = { workspace = true }
+lj-derive = { workspace = true }
 lj-parse = { workspace = true }
 lj-redact-core = { workspace = true }
 lj-norm = { workspace = true }

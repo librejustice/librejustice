@@ -28,14 +28,13 @@ pub fn SourcesPage() -> impl IntoView {
             <Source id="ddd" href="https://juridique.defenseurdesdroits.fr" copy=&ui.ddd />
             <Source id="adlc" href="https://www.data.gouv.fr/fr/datasets/decisions-publiees-par-lautorite-de-la-concurrence-depuis-1988/" copy=&ui.adlc />
             <Source id="amf" href="https://www.amf-france.org/fr/sanction-transaction/Decisions-de-la-commission-des-sanctions" copy=&ui.amf />
+            <Source id="cada" href="https://www.cada.fr/rechercher-un-avis" copy=&ui.cada />
+            <Source id="ccomptes" href="https://www.ccomptes.fr/fr/publications" copy=&ui.ccomptes />
             <Source id="dila-jurisprudence" href="https://echanges.dila.gouv.fr/OPENDATA/" copy=&ui.dila_case_law />
             <Source id="hudoc" href="https://hudoc.echr.coe.int/fre" copy=&ui.hudoc />
-            <Source id="contribution" copy=&ui.contribution />
-
-            <Group titre=ui.norms />
-
-            <Source id="dila" href="https://echanges.dila.gouv.fr/OPENDATA/" copy=&ui.dila />
-            <Source id="eur-lex" href="https://eur-lex.europa.eu/" copy=&ui.eur_lex />
+            <Source id="hudoc-esc" href="https://hudoc.esc.coe.int/fre" copy=&ui.hudoc_esc />
+            <Source id="undl" href="https://digitallibrary.un.org/?ln=fr" copy=&ui.undl />
+            <Source id="icj" href="https://www.icj-cij.org/fr" copy=&ui.icj />
             <Source id="curia" href="https://curia.europa.eu/" copy=&ui.curia />
             <Source id="comeu" href="https://competition-cases.ec.europa.eu/" copy=&ui.comeu />
             <Source id="juricaf" href="https://juricaf.org/" copy=&ui.juricaf />
@@ -45,16 +44,54 @@ pub fn SourcesPage() -> impl IntoView {
             <Source id="juportal" href="https://juportal.be/" copy=&ui.juportal />
             <Source id="rechtspraak" href="https://uitspraken.rechtspraak.nl/" copy=&ui.rechtspraak />
             <Source id="cce" href="https://www.rvv-cce.be/fr/arr" copy=&ui.cce />
+            <Source id="conseil-etat-belgique" href="https://www.raadvst-consetat.be/fr/recherche/arrets/" copy=&ui.raadvst_consetat />
             <Source id="justice-lu" href="https://data.public.lu/fr/organizations/administration-judiciaire/" copy=&ui.justice_lu />
-            <Source id="cour-supreme-canada" href="https://decisions.scc-csc.ca/scc-csc/scc-csc/fr/nav_date.do" copy=&ui.supreme_court_canada />
+            <Source id="sites-juridictions-canadiennes" copy=&ui.canadian_court_sites />
             <Source id="a2aj" href="https://a2aj.ca/" copy=&ui.a2aj />
-            <Source id="sites-juridictions-africaines" copy=&ui.african_court_sites />
-            <Source id="journal-officiel-djibouti" href="https://www.journalofficiel.dj/" copy=&ui.djibouti_journal />
+            <Source id="algeria-courts" href="https://cour-constitutionnelle.dz/" copy=&ui.algeria_courts />
+            <Source id="benin-courts" href="https://courconstitutionnelle.bj/fr/decisions" copy=&ui.benin_courts />
+            <Source id="cote-divoire-courts" copy=&ui.cote_divoire_courts />
+            <Source id="djibouti-courts" href="https://www.conseil-constitutionnel.dj/decisions/" copy=&ui.djibouti_courts />
+            <Source id="madagascar-courts" copy=&ui.madagascar_courts />
+            <Source id="morocco-courts" href="https://www.cour-constitutionnelle.ma/" copy=&ui.morocco_courts />
+            <Source id="tunisia-courts" href="http://www.cassation.tn/" copy=&ui.tunisia_courts />
+            <Source id="ccja" href="https://biblio.ohada.org/" copy=&ui.ccja />
+            <Source id="african-court" href="https://www.african-court.org/ajudata/latest-decisions/judgments" copy=&ui.african_court />
             <Source id="legalis" href="https://www.legalis.net/" copy=&ui.legalis />
+            <Source id="gallica" href="https://gallica.bnf.fr/ark:/12148/cb343630608/date" copy=&ui.gallica />
+            <Source id="rgd" href="https://www.revuegeneraledudroit.eu/" copy=&ui.rgd />
+            <Source id="contribution" copy=&ui.contribution />
+
+            <Group titre=ui.norms />
+
+            <Source id="dila" href="https://echanges.dila.gouv.fr/OPENDATA/" copy=&ui.dila />
+            <Source id="service-public" href="https://www.service-public.gouv.fr/" copy=&ui.service_public />
+            <Source id="eur-lex" href="https://eur-lex.europa.eu/" copy=&ui.eur_lex />
+            <Source id="fedlex" href="https://www.fedlex.admin.ch/" copy=&ui.fedlex />
+            <Source id="swiss-cantons" copy=&ui.swiss_cantons />
+            <Source id="justel" href="https://www.ejustice.just.fgov.be/" copy=&ui.justel />
+            <Source id="vlaamse-codex" href="https://codex.vlaanderen.be/" copy=&ui.vlaamse_codex />
+            <Source id="gallilex-dglex" copy=&ui.gallilex_dglex />
+            <Source id="legilux" href="https://legilux.public.lu/" copy=&ui.legilux />
+            <Source id="wetten-overheid" href="https://wetten.overheid.nl/" copy=&ui.wetten_overheid />
+            <Source id="justice-laws" href="https://laws-lois.justice.gc.ca/fra/" copy=&ui.justice_laws />
+            <Source id="canada-treaties" href="https://www.treaty-accord.gc.ca/" copy=&ui.canada_treaties />
+            <Source id="canadian-provinces" copy=&ui.canadian_provinces />
+            <Source id="algeria-journal" href="https://joradp.dz/" copy=&ui.algeria_journal />
+            <Source id="benin-laws" copy=&ui.benin_laws />
+            <Source id="journal-officiel-djibouti" href="https://www.journalofficiel.dj/" copy=&ui.djibouti_journal />
+            <Source id="cnlegis" href="https://cnlegis.gov.mg/" copy=&ui.cnlegis />
+            <Source id="adala" href="https://adala.justice.gov.ma/" copy=&ui.adala />
+            <Source id="morocco-bulletin" href="http://www.sgg.gov.ma/" copy=&ui.morocco_bulletin />
+            <Source id="senegallii" href="https://senlii.org/" copy=&ui.senegallii />
+            <Source id="togo-journal" href="https://jo.gouv.tg/" copy=&ui.togo_journal />
+            <Source id="tunisia-codes" href="https://www.justice.gov.tn/" copy=&ui.tunisia_codes />
+            <Source id="tunisia-journal" href="https://jort.tn/" copy=&ui.tunisia_journal />
             <Source id="bofip" href="https://bofip.impots.gouv.fr/" copy=&ui.bofip />
             <Source id="boss" href="https://boss.gouv.fr/" copy=&ui.boss />
             <Source id="bulletins-officiels" copy=&ui.bulletins />
             <Source id="acpr" href="https://acpr.banque-france.fr/fr/reglementation/registre-officiel" copy=&ui.acpr />
+            <Source id="cnil" href="https://www.cnil.fr/" copy=&ui.cnil />
             <Source id="jafbase" href="http://jafbase.fr" copy=&ui.jafbase />
 
             <Group titre=ui.commentaries />

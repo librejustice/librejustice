@@ -1,4 +1,4 @@
-//! État partagé axum : pool DB, settings, caches in-process, client Mistral.
+//! Shared axum state: DB pool, settings, in-process caches, the rerank's accounts.
 //! Les ressources coûteuses sont construites une fois au démarrage ; `AppState`
 //! est `Clone`, tous ses champs étant des handles partagés.
 
@@ -37,6 +37,9 @@ const REGISTRE_CACHE_MAX_ENTRIES: u64 = 20_000;
 
 /// Plafond du cache d'identité de texte, en nombre d'entrées.
 const TEXT_REF_CACHE_MAX_ENTRIES: u64 = 50_000;
+
+/// Every court's every year, 9,854 on 28/11/2026, twelve months at most each.
+const COURT_YEAR_MONTHS_CACHE_MAX_ENTRIES: u64 = 10_000;
 
 /// Memory cap of the addressed tables of contents, in bytes.
 const TOC_ADDRESS_CACHE_MAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -88,6 +91,10 @@ pub struct AppState {
     /// Cache mono-entrée du catalogue des juridictions. Accès via
     /// `jurisdiction_hubs::catalogue`.
     pub jurisdiction_catalogue_cache: TypedCache<Arc<lj_dtos::JurisdictionCatalogueResponse>>,
+    /// The bodily-injury survey, one response per head. Access through `quantum::head`.
+    pub quantum_cache: TypedCache<Arc<Vec<Arc<lj_dtos::QuantumHeadResponse>>>>,
+    /// A court's year by month, key = `{code}/{year}`. Access through `jurisdiction_hubs::year_page`.
+    pub court_year_months_cache: TypedCache<Arc<Vec<lj_dtos::JurisdictionYearMonth>>>,
     /// Cache mono-entrée du catalogue des normes. Accès via `norm_hubs::catalogue`.
     pub norm_catalogue_cache: TypedCache<Arc<lj_dtos::NormCatalogueResponse>>,
     /// Cache du catalogue des codes, clé = `head_only`. Accès via
@@ -101,6 +108,9 @@ pub struct AppState {
     /// Single entry: the JORF acts a journal search leaves out beside those DILA marks
     /// protected. Read via `journals_jo::page`.
     pub jo_hidden_cache: TypedCache<Arc<Vec<String>>>,
+    /// The jurisdictions holding texts in Arabic, keyed by corpus: `norms`, `decisions`. An
+    /// Arabic query with no jurisdiction stated searches them.
+    pub arabic_scope_cache: TypedCache<Arc<Vec<String>>>,
     /// Borne les recherches qui tapent la DB en même temps à
     /// `pool_max / PEAK_CONNS_PER_SEARCH`, pour que toute recherche admise puisse
     /// acquérir toutes ses connexions. Au-delà, les excédentaires attendent un
@@ -148,8 +158,8 @@ pub struct AppState {
     pub registre_http: reqwest::Client,
     /// `None` without the INPI account or the bucket.
     pub inpi: Option<Arc<crate::inpi::Inpi>>,
-    /// Client Mistral du rerank listwise, tenu sur le pool de la base.
-    pub mistral: Arc<MistralPool>,
+    /// The rerank's accounts, read from the pool `Settings` names.
+    pub rerank_pool: Arc<crate::rerank_pool::RerankPool>,
     pub pseudonymiser: Option<lj_identity::Pseudonymiser>,
     /// Signs the OIDC `id_token` and publishes its JWKS. `None` when
     /// `oidc_signing_key` is absent or unusable: no token is issued then.
@@ -198,6 +208,10 @@ impl AppState {
         let jurisdiction_catalogue_cache = TypedCache::builder(1)
             .time_to_live(Duration::from_secs(12 * 3600))
             .build();
+        let quantum_cache = TypedCache::builder(1).build();
+        let court_year_months_cache = TypedCache::builder(COURT_YEAR_MONTHS_CACHE_MAX_ENTRIES)
+            .time_to_live(Duration::from_secs(12 * 3600))
+            .build();
         let norm_catalogue_cache = TypedCache::builder(1)
             .time_to_live(Duration::from_secs(12 * 3600))
             .build();
@@ -213,6 +227,9 @@ impl AppState {
             .time_to_live(Duration::from_secs(3600))
             .build();
         let jo_hidden_cache = TypedCache::builder(1)
+            .time_to_live(Duration::from_secs(3600))
+            .build();
+        let arabic_scope_cache = TypedCache::builder(2)
             .time_to_live(Duration::from_secs(3600))
             .build();
         let search_permits = Arc::new(tokio::sync::Semaphore::new(
@@ -287,7 +304,14 @@ impl AppState {
             .build()
             .expect("client HTTP registre");
         let inpi = crate::inpi::Inpi::from_settings(&settings).map(Arc::new);
-        let mistral = Arc::new(MistralPool::default());
+        let rerank_pool = Arc::new(crate::rerank_pool::RerankPool::new(
+            &settings.rerank_pool,
+            &settings.rerank_accounts,
+            &settings.egress_proxy,
+            settings.mistral_call_tag.clone(),
+            crate::rerank::RERANK_MODEL,
+            settings.rerank_account_limits,
+        ));
         let pseudonymiser =
             lj_identity::Pseudonymiser::new(settings.usage_pseudonym_key.as_deref());
         let oidc_signer =
@@ -310,11 +334,14 @@ impl AppState {
             mailer,
             referential_cache,
             jurisdiction_catalogue_cache,
+            quantum_cache,
+            court_year_months_cache,
             norm_catalogue_cache,
             code_catalogue_cache,
             journals_cache,
             journals_catalogue_cache,
             jo_hidden_cache,
+            arabic_scope_cache,
             search_permits,
             similar_permits: Arc::new(tokio::sync::Semaphore::new(SIMILAR_IN_FLIGHT)),
             crawler_slots: crate::admission::CrawlerSlots::default(),
@@ -333,69 +360,9 @@ impl AppState {
             place_texts_cache,
             named_code_catalog_cache,
             named_text_cache,
-            mistral,
+            rerank_pool,
             pseudonymiser,
             oidc_signer,
         }
-    }
-}
-
-const RERANK_POOL: &str = "mistral";
-
-/// Mistral client held on the live `llm_credential` pool, rebuilt when that pool
-/// moves. Parked keys are already out of what the store returns, so a spent key
-/// leaves the client and a freshly poured one joins it without a restart.
-#[derive(Default)]
-pub struct MistralPool {
-    held: std::sync::Mutex<Option<(Vec<String>, Arc<lj_llm::mistral::MistralClient>)>>,
-}
-
-impl MistralPool {
-    /// The up-to-date client, `None` when the pool is empty or unreadable.
-    pub async fn client(
-        &self,
-        repo: &lj_store::repository::DecisionRepository<'_>,
-    ) -> Option<Arc<lj_llm::mistral::MistralClient>> {
-        let live = match repo.pool_fingerprints(RERANK_POOL).await {
-            Ok(live) => live,
-            Err(err) => {
-                tracing::warn!(error = %err, "reading the Mistral pool");
-                return None;
-            }
-        };
-        if live.is_empty() {
-            tracing::warn!("mistral pool empty, rerank dropped");
-            return None;
-        }
-        if let Some(client) = self.current(&live) {
-            return Some(client);
-        }
-        let keys = match repo.pool_api_keys(RERANK_POOL).await {
-            Ok(keys) => keys,
-            Err(err) => {
-                tracing::warn!(error = %err, "reading the Mistral pool keys");
-                return None;
-            }
-        };
-        let mut built: Vec<String> = keys
-            .iter()
-            .map(|k| lj_llm::mistral::key_fingerprint(k))
-            .collect();
-        built.sort();
-        let client =
-            lj_llm::mistral::MistralClient::new(keys, crate::rerank::RERANK_MODEL.to_string())
-                .map(Arc::new)
-                .inspect_err(|err| tracing::warn!(error = %err, "Mistral client, rerank dropped"))
-                .ok()?;
-        tracing::info!(cles = built.len(), "rerank Mistral pool rebuilt");
-        *self.held.lock().expect("mutex pool Mistral non empoisonné") =
-            Some((built, Arc::clone(&client)));
-        Some(client)
-    }
-
-    fn current(&self, live: &[String]) -> Option<Arc<lj_llm::mistral::MistralClient>> {
-        let held = self.held.lock().expect("mutex pool Mistral non empoisonné");
-        let (seen, client) = held.as_ref()?;
-        (seen == live).then(|| Arc::clone(client))
     }
 }

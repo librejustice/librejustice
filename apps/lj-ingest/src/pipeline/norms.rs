@@ -13,51 +13,91 @@ use lj_sources::anbenin::AnbeninClient;
 use lj_sources::bwb::BwbClient;
 use lj_sources::cnlegis::CnlegisClient;
 use lj_sources::codex::CodexClient;
+use lj_sources::coe::CoeClient;
+use lj_sources::cssf::CssfClient;
 use lj_sources::ejo::EjoClient;
 use lj_sources::elaws::ElawsClient;
 use lj_sources::error::SourceError;
+use lj_sources::eu_agreements::{Agreement, EuAgreementsClient};
 use lj_sources::fedlex::FedlexClient;
+use lj_sources::gac::{GacClient, GacTreaty};
 use lj_sources::justel::JustelClient;
 use lj_sources::justice_laws::JusticeLawsClient;
 use lj_sources::legilux::LegiluxClient;
+use lj_sources::legilux::LuTreaty;
 use lj_sources::lexfind::LexfindClient;
 use lj_sources::lexwork::{LexworkClient, Listing};
 use lj_sources::senlii::SenliiClient;
+use lj_sources::sgg_bj::SggBjClient;
+use lj_sources::untc::{UnTreaty, UntcClient};
 use lj_sources::vd::VdClient;
 use lj_sources::wallex::WallexClient;
 use lj_store::repository::{
     ArticleLanguageWrite, DecisionRepository, NormVisit, PublicationRow, StoredArticleVersion,
+    TreatyRecord,
 };
 
 use super::legal_corpus::{
-    article_status, load_doc, run_corpus_finishers, write_text_links, CorpusArticle, CorpusDoc,
-    CorpusVersion,
+    article_status, load_articles, load_doc, run_corpus_finishers, write_text_links, CorpusArticle,
+    CorpusDoc, CorpusVersion,
 };
 use crate::config::Settings;
 
 mod adala;
+mod alberta;
 mod anbenin;
+mod bclaws;
 mod belgium;
 mod bwb;
 mod cnlegis;
 mod codex;
+mod coe;
+mod cssf;
 mod dglex;
 mod ejo;
 mod elaws;
+mod eurlex;
 mod expressions;
+mod gac;
 mod gallilex;
 mod justel;
 mod justice_laws;
+mod justice_tn;
 mod legilux;
 mod lims;
+mod lu_intl;
+mod manitoba;
+mod memorial;
+mod newfoundland;
 mod publications;
+mod refresh;
 mod senlii;
+mod sgg_bj;
+mod treaties;
+mod untc;
 mod wallex;
+mod yukon;
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum NormsCountry {
     Ch,
+    /// The treaties in force of Switzerland's systematic collection, its RS 0.
+    ChIntl,
+    /// The Union's international agreements on CELLAR.
+    EuIntl,
+    /// The Council of Europe's treaties, from its Treaty Office.
+    CoeIntl,
+    /// The multilateral treaties deposited with the UN Secretary-General, from the Treaty Series.
+    UnIntl,
+    /// Canada's treaties, from Global Affairs Canada's treaty site.
+    CaIntl,
+    /// Luxembourg's treaties, from the Mémorial printing them after the act approving them.
+    LuIntl,
     Lu,
+    /// Luxembourg's acts Legilux holds only in a Mémorial issue, cut from its scan or its text.
+    LuMemorial,
+    /// The CSSF's circulars, from its site.
+    LuCssf,
     /// Every federal Act and regulation on Justice Laws, French and English.
     Ca,
     /// Every Ontario statute and regulation on e-Laws, French where it has a French page.
@@ -66,6 +106,16 @@ pub enum NormsCountry {
     CaQc,
     /// New Brunswick's acts and regulations, from the pages of its site in the cache.
     CaNb,
+    /// British Columbia's Acts and regulations and their past states, from the BC Laws documents in the cache.
+    CaBc,
+    /// Alberta's Acts and regulations, from the King's Printer pages in the cache.
+    CaAb,
+    /// Yukon's Acts and regulations, French and English, from the consolidations in the cache.
+    CaYt,
+    /// Newfoundland and Labrador's Acts and regulations, from the House of Assembly pages in the cache.
+    CaNl,
+    /// Manitoba's Acts and regulations, French and English, from the bilingual pages in the cache.
+    CaMb,
     /// The acts in force of the Swiss cantons: 19 on LexWork, Vaud on its BLV, six on LexFind.
     ChCantons,
     /// The federal codes and the Constitution on Justel.
@@ -92,6 +142,8 @@ pub enum NormsCountry {
     Mg,
     /// The laws of Benin's National Assembly, as promulgated.
     Bj,
+    /// Benin's laws and ordinances on the SGG's documenthèque the Assembly does not give, read by OCR.
+    BjSgg,
     /// Morocco's texts on the Justice ministry's Adala portal, as consolidated.
     Ma,
     /// Senegal's texts on SenegalLII, each dated expression a version.
@@ -100,6 +152,10 @@ pub enum NormsCountry {
     Ohada,
     /// The Netherlands' regelingen in the BWB, each consolidated state a version.
     Nl,
+    /// The treaties of the BWB, each the `INTL` record the base holds for it.
+    NlIntl,
+    /// Tunisia's codes on justice.gov.tn, French and Arabic, each cut again when one of its PDFs changes.
+    Tn,
 }
 
 /// Which listed states a run reads, beside those never visited.
@@ -149,14 +205,44 @@ fn reason(
 }
 
 impl NormsCountry {
+    /// The source a collection of treaties writes under and the uid prefix of the records it alone
+    /// gives the base.
+    fn treaties(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            NormsCountry::ChIntl => Some(("fedlex", treaties::RS_PREFIX)),
+            NormsCountry::EuIntl => Some((eurlex::SOURCE, treaties::CELEX_PREFIX)),
+            NormsCountry::CoeIntl => Some((coe::SOURCE, treaties::STCE_PREFIX)),
+            NormsCountry::UnIntl => Some((untc::SOURCE, treaties::MTDSG_PREFIX)),
+            NormsCountry::CaIntl => Some((gac::SOURCE, treaties::GAC_PREFIX)),
+            NormsCountry::LuIntl => Some((lu_intl::SOURCE, treaties::LU_PREFIX)),
+            NormsCountry::NlIntl => Some((bwb::SOURCE, treaties::BWB_PREFIX)),
+            _ => None,
+        }
+    }
+
     /// The jurisdiction, the texts followed by name, and whether an article's status is read from
     /// its wording. The cantons follow every act their index lists, Belgium the texts of [`BELGIUM`].
     fn followed(self) -> (&'static str, &'static [Followed], bool) {
         match self {
             NormsCountry::Ch => ("CH", SWISS, false),
+            NormsCountry::ChIntl
+            | NormsCountry::EuIntl
+            | NormsCountry::CoeIntl
+            | NormsCountry::UnIntl
+            | NormsCountry::CaIntl
+            | NormsCountry::LuIntl
+            | NormsCountry::NlIntl => ("INTL", &[], false),
             NormsCountry::Lu => ("LU", LUXEMBOURG, true),
+            NormsCountry::LuMemorial | NormsCountry::LuCssf => ("LU", &[], false),
             NormsCountry::Ca => ("CA", CANADA, false),
-            NormsCountry::CaOn | NormsCountry::CaQc | NormsCountry::CaNb => ("CA", &[], false),
+            NormsCountry::CaOn
+            | NormsCountry::CaQc
+            | NormsCountry::CaNb
+            | NormsCountry::CaBc
+            | NormsCountry::CaAb
+            | NormsCountry::CaYt
+            | NormsCountry::CaNl
+            | NormsCountry::CaMb => ("CA", &[], false),
             NormsCountry::ChCantons => ("CH", &[], false),
             NormsCountry::Be => ("BE", &[], true),
             NormsCountry::BeVlg => ("BE", &[], false),
@@ -169,11 +255,12 @@ impl NormsCountry {
             | NormsCountry::BeGallilex => ("BE", &[], false),
             NormsCountry::Dj => ("DJ", &[], false),
             NormsCountry::Mg => ("MG", &[], false),
-            NormsCountry::Bj => ("BJ", &[], false),
+            NormsCountry::Bj | NormsCountry::BjSgg => ("BJ", &[], false),
             NormsCountry::Ma => ("MA", &[], false),
             NormsCountry::Sn => ("SN", &[], false),
             NormsCountry::Ohada => ("OHADA", &[], false),
             NormsCountry::Nl => ("NL", &[], false),
+            NormsCountry::Tn => ("TN", &[], false),
         }
     }
 }
@@ -850,8 +937,9 @@ async fn lexfind_lanes(
     Ok(lanes)
 }
 
-/// The acts a Belgian government's issuers adopted, as Justel lists them: every one once a week,
-/// written to the cache, and in between those the cache holds and those published since.
+/// The acts a Belgian government's issuers adopted, as Justel lists them: every one when the cache
+/// holds none, or a week old for a government listed again weekly, written to the cache; otherwise
+/// those the cache holds and those published since, written back when the listing is not redone.
 async fn justel_listing(
     client: &JustelClient,
     government: &belgium::Government,
@@ -863,7 +951,9 @@ async fn justel_listing(
     let today = Utc::now().date_naive();
     let cached = match relist {
         true => None,
-        false => read_listing(&path)?.filter(|(day, _)| today - *day < chrono::Duration::days(7)),
+        false => read_listing(&path)?.filter(|(day, _)| {
+            !government.weekly_relist || today - *day < chrono::Duration::days(7)
+        }),
     };
     if let Some((day, mut acts)) = cached {
         for issuer in issuers {
@@ -875,31 +965,62 @@ async fn justel_listing(
                     .ok_or_else(|| anyhow!("{issuer}: Justel lists too many acts since {since}"))?,
             );
         }
+        if !government.weekly_relist {
+            let mut seen = HashSet::new();
+            acts.reverse();
+            acts.retain(|a| seen.insert(a.numac.clone()));
+            acts.reverse();
+            write_listing(&path, today, &acts)?;
+        }
         return Ok(acts);
     }
+    let first = NaiveDate::from_ymd_opt(1800, 1, 1).unwrap();
     let mut acts = Vec::new();
     for issuer in issuers {
-        let before = acts.len();
-        let mut ranges = vec![(NaiveDate::from_ymd_opt(1800, 1, 1).unwrap(), today)];
-        while let Some((from, to)) = ranges.pop() {
-            match client.listed(issuer, (from, to), false).await? {
-                Some(listed) => acts.extend(listed),
-                None if from < to => {
-                    let middle = from + (to - from) / 2;
-                    ranges.push((middle.succ_opt().unwrap(), to));
-                    ranges.push((from, middle));
-                }
-                None => bail!("{issuer}: Justel lists too many acts adopted on {from}"),
-            }
-        }
-        tracing::info!(
-            prefix,
-            issuer,
-            acts = acts.len() - before,
-            "justel issuer listed"
-        );
+        let listed = justel_listed(client, issuer, (first, today)).await?;
+        tracing::info!(prefix, issuer, acts = listed.len(), "justel issuer listed");
+        acts.extend(listed);
+    }
+    if government.issuerless {
+        let until = NaiveDate::from_ymd_opt(1996, 12, 31).unwrap();
+        let listed: Vec<JustelListed> = justel_listed(client, "", (first, until))
+            .await?
+            .into_iter()
+            .filter(|a| {
+                let adopted = a
+                    .adopted
+                    .as_deref()
+                    .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+                a.issuer.trim().is_empty() && belgium::issuerless_federal(&a.heading, adopted)
+            })
+            .collect();
+        tracing::info!(prefix, acts = listed.len(), "justel issuerless acts listed");
+        acts.extend(listed);
     }
     write_listing(&path, today, &acts)?;
+    Ok(acts)
+}
+
+/// The acts Justel lists for an issuer, every issuer when it is empty, adopted within `span`: one
+/// search, split in halves while Justel caps it.
+async fn justel_listed(
+    client: &JustelClient,
+    issuer: &str,
+    span: (NaiveDate, NaiveDate),
+) -> Result<Vec<JustelListed>> {
+    let mut acts = Vec::new();
+    let mut ranges = vec![span];
+    while let Some((from, to)) = ranges.pop() {
+        match client.listed(issuer, (from, to), false).await? {
+            Some(listed) => acts.extend(listed),
+            None if from < to => {
+                let middle = from + (to - from) / 2;
+                ranges.push((middle.succ_opt().unwrap(), to));
+                ranges.push((from, middle));
+            }
+            None => bail!("{issuer}: Justel lists too many acts adopted on {from}"),
+        }
+    }
     Ok(acts)
 }
 
@@ -948,8 +1069,8 @@ fn write_listing(path: &std::path::Path, day: NaiveDate, acts: &[JustelListed]) 
     Ok(())
 }
 
-/// The acts a listing names, once each and without the German translations the Moniteur numbers
-/// apart, as texts `<prefix>/<numac>`: those whose page the cache holds first, then the codes, the
+/// The acts a listing names, once each and without the German translations and unofficial German
+/// coordinations the Moniteur numbers apart, as texts `<prefix>/<numac>`: those whose page the cache holds first, then the codes, the
 /// laws, ordinances and decrees, the regulations, the orders and the rest, each newest first.
 fn justel_targets(
     acts: Vec<JustelListed>,
@@ -962,7 +1083,14 @@ fn justel_targets(
     let mut targets: Vec<(bool, usize, Option<String>, Target)> = acts
         .into_iter()
         .filter(|a| {
-            !a.heading.trim_end().ends_with("Traduction allemande")
+            let heading = a.heading.trim_end();
+            ![
+                "Traduction allemande",
+                "Coordination officieuse en langue allemande",
+                "Officieuze coördinatie in het Duits",
+            ]
+            .iter()
+            .any(|german| heading.ends_with(german))
                 && seen.insert(a.numac.clone())
                 && selected(&a.numac)
         })
@@ -1042,27 +1170,41 @@ fn ids(only: Option<&str>, keyed: &str) -> Result<Vec<u64>> {
 }
 
 /// The lanes of a run: one for a country's publisher, one per canton, each holding the texts
-/// `only` selects: a key, or every key under it.
+/// `only` selects: keys separated by commas, each one or every key under it.
 async fn lanes(
     country: NormsCountry,
     proxy: &str,
+    coe_api_key: &str,
     only: Option<&str>,
     cache: &std::path::Path,
     relist: bool,
+    treaty_records: &[TreatyRecord],
 ) -> Result<Vec<Lane>> {
     let selected = |key: &str| {
-        only.is_none_or(|o| key == o || key.strip_prefix(o).is_some_and(|r| r.starts_with('/')))
+        only.is_none_or(|o| {
+            o.split(',')
+                .any(|o| key == o || key.strip_prefix(o).is_some_and(|r| r.starts_with('/')))
+        })
     };
     let (publisher, listed) = match country {
         NormsCountry::BeDg => unreachable!("sync_norms reads be-dg on its own"),
         NormsCountry::BeGallilex => unreachable!("sync_norms loads be-gallilex on its own"),
-        NormsCountry::CaQc | NormsCountry::CaNb => {
-            unreachable!("sync_norms loads ca-qc and ca-nb on their own")
+        NormsCountry::Tn => unreachable!("sync_norms reads tn on its own"),
+        NormsCountry::CaQc
+        | NormsCountry::CaNb
+        | NormsCountry::CaBc
+        | NormsCountry::CaAb
+        | NormsCountry::CaYt
+        | NormsCountry::CaNl
+        | NormsCountry::CaMb => {
+            unreachable!(
+                "sync_norms loads ca-qc, ca-nb, ca-bc, ca-ab, ca-yt, ca-nl and ca-mb on their own"
+            )
         }
         NormsCountry::Ch => {
             let client = FedlexClient::new(proxy)?;
             let mut targets = Vec::new();
-            for act in client.index().await? {
+            for act in client.index(false).await? {
                 if act.rs.starts_with("131.") || !selected(&act.rs) {
                     continue;
                 }
@@ -1107,8 +1249,174 @@ async fn lanes(
             }
             tracing::info!(acts = targets.len(), "systematic collection read");
             return Ok(vec![Lane {
-                publisher: Publisher::Fedlex(client),
+                publisher: Publisher::Fedlex(client, HashMap::new()),
                 targets,
+            }]);
+        }
+        NormsCountry::ChIntl => {
+            let client = FedlexClient::new(proxy)?;
+            let acts = client.index(true).await?;
+            let signed: HashMap<String, String> = acts
+                .iter()
+                .filter_map(|a| Some((a.rs.clone(), a.signed.clone()?)))
+                .collect();
+            let targets = treaties::fedlex_targets(acts, treaty_records, &selected);
+            tracing::info!(
+                treaties = targets.len(),
+                held = targets
+                    .iter()
+                    .filter(|t| !t.text_uid.starts_with(treaties::RS_PREFIX))
+                    .count(),
+                "international law of the systematic collection read"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::Fedlex(client, signed),
+                targets,
+            }]);
+        }
+        NormsCountry::EuIntl => {
+            let client = EuAgreementsClient::new(proxy)?;
+            let agreements = client.agreements().await?;
+            let signed: HashMap<String, String> = agreements
+                .iter()
+                .filter_map(|a| Some((a.celex.clone(), a.signed.clone()?)))
+                .collect();
+            let targets = treaties::eu_targets(agreements, treaty_records, &selected);
+            tracing::info!(
+                agreements = targets.len(),
+                held = targets
+                    .iter()
+                    .filter(|t| !t.text_uid.starts_with(treaties::CELEX_PREFIX))
+                    .count(),
+                "the Union's agreements read"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::EuAgreements(client, signed),
+                targets,
+            }]);
+        }
+        NormsCountry::CoeIntl => {
+            let client = CoeClient::new(proxy, coe_api_key)?;
+            let listed = client.treaties().await?;
+            let pdfs: CoeListed = listed
+                .iter()
+                .map(|t| {
+                    (
+                        treaties::coe_key(&t.number),
+                        (t.pdf.clone(), t.opened.clone()),
+                    )
+                })
+                .collect();
+            let titles: HashMap<String, String> = listed
+                .iter()
+                .map(|t| (treaties::coe_key(&t.number), t.title.clone()))
+                .collect();
+            let targets = treaties::coe_targets(listed, treaty_records, &selected);
+            for t in targets
+                .iter()
+                .filter(|t| !t.text_uid.starts_with(treaties::STCE_PREFIX))
+            {
+                tracing::info!(
+                    key = t.key,
+                    text_uid = t.text_uid,
+                    title = titles.get(&t.key).map_or("", String::as_str),
+                    held_title = t.title,
+                    "treaty matched"
+                );
+            }
+            tracing::info!(
+                treaties = targets.len(),
+                held = targets
+                    .iter()
+                    .filter(|t| !t.text_uid.starts_with(treaties::STCE_PREFIX))
+                    .count(),
+                "the Council of Europe's treaties read"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::Coe(client, pdfs),
+                targets,
+            }]);
+        }
+        NormsCountry::UnIntl => {
+            let client = UntcClient::new(proxy)?;
+            let listed = client.treaties().await?;
+            let targets = treaties::un_targets(&listed, treaty_records, &selected);
+            let listed: UntcListed = listed
+                .into_iter()
+                .map(|t| (treaties::un_key(&t.number), t))
+                .collect();
+            for t in targets
+                .iter()
+                .filter(|t| !t.text_uid.starts_with(treaties::MTDSG_PREFIX))
+            {
+                tracing::info!(
+                    key = t.key,
+                    text_uid = t.text_uid,
+                    title = listed.get(&t.key).map_or("", |u| u.title.as_str()),
+                    held_title = t.title,
+                    "treaty matched"
+                );
+            }
+            tracing::info!(
+                treaties = targets.len(),
+                held = targets
+                    .iter()
+                    .filter(|t| !t.text_uid.starts_with(treaties::MTDSG_PREFIX))
+                    .count(),
+                "the treaties deposited with the UN read"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::Untc(client, listed),
+                targets,
+            }]);
+        }
+        NormsCountry::CaIntl => unreachable!("sync_norms lists ca-intl on its own"),
+        NormsCountry::LuIntl => {
+            let client = LegiluxClient::new(proxy)?;
+            let listed = client.treaties().await?;
+            let targets = treaties::lu_targets(&listed, treaty_records, &selected);
+            let listed: LuListed = listed
+                .into_iter()
+                .map(|t| (treaties::lu_key(&t.id), t))
+                .collect();
+            for t in targets
+                .iter()
+                .filter(|t| !t.text_uid.starts_with(treaties::LU_PREFIX))
+            {
+                tracing::info!(
+                    key = t.key,
+                    text_uid = t.text_uid,
+                    title = listed.get(&t.key).map_or("", |l| l.title.as_str()),
+                    held_title = t.title,
+                    "treaty matched"
+                );
+            }
+            tracing::info!(
+                treaties = targets.len(),
+                held = targets
+                    .iter()
+                    .filter(|t| !t.text_uid.starts_with(treaties::LU_PREFIX))
+                    .count(),
+                "Luxembourg's treaties read"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::LuIntl(client, listed),
+                targets,
+            }]);
+        }
+        NormsCountry::LuMemorial => {
+            let client = LegiluxClient::new(proxy)?;
+            let works = memorial::works(client.index().await?, &selected);
+            return Ok(vec![Lane {
+                publisher: Publisher::Memorial(client, works, only.is_some()),
+                targets: Vec::new(),
+            }]);
+        }
+        NormsCountry::LuCssf => {
+            let slugs = only.map_or_else(Vec::new, |o| o.split(',').map(str::to_string).collect());
+            return Ok(vec![Lane {
+                publisher: Publisher::Cssf(CssfClient::new(proxy)?, slugs),
+                targets: Vec::new(),
             }]);
         }
         NormsCountry::Lu => {
@@ -1232,9 +1540,34 @@ async fn lanes(
         }
         NormsCountry::Nl => {
             let client = BwbClient::new(proxy)?;
-            let targets = bwb::targets(client.listing().await?, &selected);
+            let targets = bwb::targets(client.listing().await?, cache, &selected, None);
             return Ok(vec![Lane {
-                publisher: Publisher::Bwb(client),
+                publisher: Publisher::Bwb(client, None),
+                targets,
+            }]);
+        }
+        NormsCountry::NlIntl => {
+            let client = BwbClient::new(proxy)?;
+            let dutch = match EuAgreementsClient::new(proxy)?.dutch_titles().await {
+                Ok(dutch) => dutch,
+                Err(e) => {
+                    tracing::warn!(error = %e, "CELLAR gave no Dutch titles, the treaties left for a later run");
+                    return Ok(vec![Lane {
+                        publisher: Publisher::Bwb(client, None),
+                        targets: Vec::new(),
+                    }]);
+                }
+            };
+            let claims = treaties::bwb_claims(treaty_records);
+            let targets = bwb::targets(client.listing().await?, cache, &selected, Some(&claims));
+            tracing::info!(
+                treaties = targets.len(),
+                held = claims.len(),
+                agreements = dutch.len(),
+                "the Netherlands' treaties listed"
+            );
+            return Ok(vec![Lane {
+                publisher: Publisher::Bwb(client, Some((treaty_records.to_vec(), dutch))),
                 targets,
             }]);
         }
@@ -1246,21 +1579,40 @@ async fn lanes(
             }]);
         }
         NormsCountry::Mg => {
-            let ids = ids(only, "a CNLEGIS text is keyed by its id")?;
+            let keys: Vec<String> = only
+                .into_iter()
+                .flat_map(|o| o.split(','))
+                .map(|k| k.trim().to_string())
+                .collect();
+            if let Some(k) = keys
+                .iter()
+                .find(|k| k.parse::<u64>().is_err() && !k.starts_with("MG/"))
+            {
+                bail!("a CNLEGIS text is keyed by its id or its uid, not {k:?}");
+            }
             return Ok(vec![Lane {
-                publisher: Publisher::Cnlegis(CnlegisClient::new(proxy)?, ids),
+                publisher: Publisher::Cnlegis(CnlegisClient::new(proxy)?, keys),
                 targets: Vec::new(),
             }]);
         }
         NormsCountry::Bj => {
+            let uids = only.map_or_else(Vec::new, |o| o.split(',').map(str::to_string).collect());
             return Ok(vec![Lane {
-                publisher: Publisher::Anbenin(AnbeninClient::new(proxy)?),
+                publisher: Publisher::Anbenin(AnbeninClient::new(proxy)?, uids),
+                targets: Vec::new(),
+            }]);
+        }
+        NormsCountry::BjSgg => {
+            let uids = only.map_or_else(Vec::new, |o| o.split(',').map(str::to_string).collect());
+            return Ok(vec![Lane {
+                publisher: Publisher::SggBj(SggBjClient::new(proxy)?, uids),
                 targets: Vec::new(),
             }]);
         }
         NormsCountry::Ma => {
+            let ids = ids(only, "an Adala file is keyed by its id")?;
             return Ok(vec![Lane {
-                publisher: Publisher::Adala(AdalaClient::new(proxy)?),
+                publisher: Publisher::Adala(AdalaClient::new(proxy)?, ids),
                 targets: Vec::new(),
             }]);
         }
@@ -1337,7 +1689,8 @@ async fn lanes(
 }
 
 enum Publisher {
-    Fedlex(FedlexClient),
+    /// The client and the day each treaty was signed, by its RS number; none for the federal acts.
+    Fedlex(FedlexClient, HashMap<String, String>),
     /// The client and the states its index gave each act, the codes [`LUXEMBOURG`] follows aside.
     Legilux(LegiluxClient, legilux::Index),
     JusticeLaws(JusticeLawsClient, justice_laws::Index),
@@ -1350,21 +1703,57 @@ enum Publisher {
     Lexfind(LexfindClient),
     /// The client and the posts asked by `--only`, read whatever their visit.
     Ejo(EjoClient, Vec<u64>),
-    /// The client and the texts asked by `--only`, by CNLEGIS id, read whatever their visit.
-    Cnlegis(CnlegisClient, Vec<u64>),
-    Anbenin(AnbeninClient),
-    Adala(AdalaClient),
+    /// The client and the texts asked by `--only`, by CNLEGIS id or uid, read whatever their visit.
+    Cnlegis(CnlegisClient, Vec<String>),
+    /// The client and the laws asked by `--only`, by uid, read whatever their visit.
+    Anbenin(AnbeninClient, Vec<String>),
+    /// The client and the acts asked by `--only`, by uid, read whatever their visit.
+    SggBj(SggBjClient, Vec<String>),
+    Memorial(LegiluxClient, Vec<memorial::Work>, bool),
+    /// The client and the circulars asked by `--only`, by page slug, read whatever their visit.
+    Cssf(CssfClient, Vec<String>),
+    /// The client and the files asked by `--only`, by Adala id, read whatever their visit.
+    Adala(AdalaClient, Vec<u64>),
     /// The client and the place of the works it reads.
     Senlii(SenliiClient, &'static str),
-    Bwb(BwbClient),
+    /// The client and, for the treaties, the records of the base they match and the Union's
+    /// agreements with their Dutch titles.
+    Bwb(BwbClient, Option<(Vec<TreatyRecord>, Vec<Agreement>)>),
+    /// The client and each agreement's signature day, by CELEX number.
+    EuAgreements(EuAgreementsClient, HashMap<String, String>),
+    Coe(CoeClient, CoeListed),
+    Untc(UntcClient, UntcListed),
+    Gac(GacClient, GacListed),
+    LuIntl(LegiluxClient, LuListed),
 }
 
+/// Each Council of Europe treaty's French PDF and opening day, by its key.
+pub(super) type CoeListed = HashMap<String, (String, Option<String>)>;
+
+/// Each treaty deposited with the UN, by its key.
+pub(super) type UntcListed = HashMap<String, UnTreaty>;
+
+/// Each of Canada's treaties by its key, and the ids bearing none to visit.
+pub(super) type GacListed = (HashMap<String, GacTreaty>, Vec<u32>);
+
+/// Each of Luxembourg's treaties, by its key.
+pub(super) type LuListed = HashMap<String, LuTreaty>;
+
 impl Publisher {
+    /// The language a canton's copy of a text is in; the other publishers write their own.
+    fn language(&self) -> Option<&'static str> {
+        match self {
+            Self::Lexwork(c) => Some(c.canton.lang),
+            Self::Lexfind(c) => Some(c.canton.lang),
+            _ => None,
+        }
+    }
+
     /// The source a run writes under: the cantons share LexWork's, whichever collection a
     /// canton is read from, so that a run on one canton finds the visits of a run on all.
     fn name(&self) -> &'static str {
         match self {
-            Self::Fedlex(_) => "fedlex",
+            Self::Fedlex(..) => "fedlex",
             Self::Legilux(..) => "legilux",
             Self::JusticeLaws(..) => "justice_laws",
             Self::Elaws(..) => elaws::SOURCE,
@@ -1375,16 +1764,30 @@ impl Publisher {
             Self::Vd(_) | Self::Lexfind(_) => "lexwork",
             Self::Ejo(..) => ejo::SOURCE,
             Self::Cnlegis(..) => cnlegis::SOURCE,
-            Self::Anbenin(_) => anbenin::SOURCE,
-            Self::Adala(_) => adala::SOURCE,
+            Self::Anbenin(..) => anbenin::SOURCE,
+            Self::SggBj(..) => sgg_bj::SOURCE,
+            Self::Memorial(..) => memorial::SOURCE,
+            Self::Cssf(..) => cssf::SOURCE,
+            Self::Adala(..) => adala::SOURCE,
             Self::Senlii(..) => senlii::SOURCE,
-            Self::Bwb(_) => bwb::SOURCE,
+            Self::Bwb(..) => bwb::SOURCE,
+            Self::EuAgreements(..) => eurlex::SOURCE,
+            Self::Coe(..) => coe::SOURCE,
+            Self::Untc(..) => untc::SOURCE,
+            Self::Gac(..) => gac::SOURCE,
+            Self::LuIntl(..) => lu_intl::SOURCE,
         }
     }
 
     async fn listing(&self, key: &str) -> Result<Listing> {
         let consolidations = match self {
-            Self::Fedlex(c) => c.consolidations(key).await?,
+            Self::Fedlex(c, signed) => {
+                return Ok(Listing {
+                    adopted: signed.get(key).cloned(),
+                    consolidations: c.consolidations(key).await?,
+                    abbreviation: None,
+                })
+            }
             Self::Legilux(c, index) => match index.get(key) {
                 Some(act) => {
                     return Ok(Listing {
@@ -1422,10 +1825,18 @@ impl Publisher {
             }
             Self::Ejo(..) => bail!("an eJO text is read by hundreds, not listed"),
             Self::Cnlegis(..) => bail!("a CNLEGIS text is read by its type's listing"),
-            Self::Anbenin(_) => bail!("an Assembly law is read by the collection's listing"),
-            Self::Adala(_) => bail!("an Adala file is read by its folders' listing"),
+            Self::Anbenin(..) => bail!("an Assembly law is read by the collection's listing"),
+            Self::SggBj(..) => bail!("an SGG act is read by the documentheque's listing"),
+            Self::Memorial(..) => bail!("a Mémorial act is read from its issue"),
+            Self::Cssf(..) => bail!("a CSSF circular is read by the sitemaps"),
+            Self::Adala(..) => bail!("an Adala file is read by its folders' listing"),
             Self::Senlii(..) => bail!("a SenegalLII work is read by the sitemap"),
-            Self::Bwb(_) => bail!("a regeling is read by its manifest"),
+            Self::Bwb(..) => bail!("a regeling is read by its manifest"),
+            Self::EuAgreements(..) => bail!("an agreement is read once, unlisted"),
+            Self::Coe(..) => bail!("a Council of Europe treaty is read once, unlisted"),
+            Self::Untc(..) => bail!("a treaty deposited with the UN is read once, unlisted"),
+            Self::Gac(..) => bail!("a Canadian treaty is read once, unlisted"),
+            Self::LuIntl(..) => bail!("a Luxembourg treaty is read once, unlisted"),
         };
         Ok(Listing {
             adopted: None,
@@ -1436,7 +1847,7 @@ impl Publisher {
 
     async fn xml(&self, url: &str) -> Result<String> {
         Ok(match self {
-            Self::Fedlex(c) => c.xml(url).await?,
+            Self::Fedlex(c, _) => c.xml(url).await?,
             Self::Legilux(c, _) => c.xml(url).await?,
             Self::JusticeLaws(c, _) => c.xml(url).await?,
             Self::Elaws(..) => bail!("an e-Laws text is read by its versions: {url}"),
@@ -1448,10 +1859,20 @@ impl Publisher {
             Self::Wallex(_) => bail!("a Wallex act is read by its page: {url}"),
             Self::Ejo(..) => bail!("an eJO text is read by hundreds: {url}"),
             Self::Cnlegis(..) => bail!("a CNLEGIS text is read by its type's listing: {url}"),
-            Self::Anbenin(_) => bail!("an Assembly law is read by the collection's listing: {url}"),
-            Self::Adala(_) => bail!("an Adala file is read by its folders' listing: {url}"),
+            Self::Anbenin(..) => {
+                bail!("an Assembly law is read by the collection's listing: {url}")
+            }
+            Self::SggBj(..) => bail!("an SGG act is read by the documentheque's listing: {url}"),
+            Self::Memorial(..) => bail!("a Mémorial act is read from its issue: {url}"),
+            Self::Cssf(..) => bail!("a CSSF circular is read from its PDF: {url}"),
+            Self::Adala(..) => bail!("an Adala file is read by its folders' listing: {url}"),
             Self::Senlii(..) => bail!("a SenegalLII work is read by the sitemap: {url}"),
-            Self::Bwb(_) => bail!("a regeling is read by its manifest: {url}"),
+            Self::Bwb(..) => bail!("a regeling is read by its manifest: {url}"),
+            Self::EuAgreements(..) => bail!("an agreement is read by its CELEX number: {url}"),
+            Self::Coe(..) => bail!("a Council of Europe treaty is read from its PDF: {url}"),
+            Self::Untc(..) => bail!("a treaty deposited with the UN is read from its PDF: {url}"),
+            Self::Gac(..) => bail!("a Canadian treaty is read from its text page: {url}"),
+            Self::LuIntl(..) => bail!("a Luxembourg treaty is read from its approval act: {url}"),
         })
     }
 
@@ -1459,7 +1880,7 @@ impl Publisher {
     /// read compares with one rebuilt from the base.
     fn articles(&self, url: &str, xml: &str) -> Result<Vec<ConsolidatedArticle>> {
         let parsed = match self {
-            Self::Fedlex(_) => lj_parse::fedlex_articles(xml),
+            Self::Fedlex(..) => lj_parse::fedlex_articles(xml),
             Self::Legilux(..) => lj_parse::legilux_articles(xml),
             Self::JusticeLaws(..) => lj_parse::justice_laws_articles(xml),
             Self::Elaws(..) => bail!("an e-Laws text is read by its versions: {url}"),
@@ -1471,10 +1892,20 @@ impl Publisher {
             Self::Wallex(_) => bail!("a Wallex act is read by its page: {url}"),
             Self::Ejo(..) => bail!("an eJO text is read by hundreds: {url}"),
             Self::Cnlegis(..) => bail!("a CNLEGIS text is read by its type's listing: {url}"),
-            Self::Anbenin(_) => bail!("an Assembly law is read by the collection's listing: {url}"),
-            Self::Adala(_) => bail!("an Adala file is read by its folders' listing: {url}"),
+            Self::Anbenin(..) => {
+                bail!("an Assembly law is read by the collection's listing: {url}")
+            }
+            Self::SggBj(..) => bail!("an SGG act is read by the documentheque's listing: {url}"),
+            Self::Memorial(..) => bail!("a Mémorial act is read from its issue: {url}"),
+            Self::Cssf(..) => bail!("a CSSF circular is read from its PDF: {url}"),
+            Self::Adala(..) => bail!("an Adala file is read by its folders' listing: {url}"),
             Self::Senlii(..) => bail!("a SenegalLII work is read by the sitemap: {url}"),
-            Self::Bwb(_) => bail!("a regeling is read by its manifest: {url}"),
+            Self::Bwb(..) => bail!("a regeling is read by its manifest: {url}"),
+            Self::EuAgreements(..) => bail!("an agreement is read by its CELEX number: {url}"),
+            Self::Coe(..) => bail!("a Council of Europe treaty is read from its PDF: {url}"),
+            Self::Untc(..) => bail!("a treaty deposited with the UN is read from its PDF: {url}"),
+            Self::Gac(..) => bail!("a Canadian treaty is read from its text page: {url}"),
+            Self::LuIntl(..) => bail!("a Luxembourg treaty is read from its approval act: {url}"),
         };
         let mut articles = parsed.map_err(|e| anyhow!("{url}: {e}"))?;
         for a in &mut articles {
@@ -1596,6 +2027,12 @@ struct Run<'a> {
     cache: std::path::PathBuf,
     /// Past it, an act never visited is left to the next run.
     deadline: Option<std::time::Instant>,
+    /// The Vibe keys a lane that reads scans by the OCR draws on, by tenant prefix.
+    ocr_tenant: Option<String>,
+    /// Records another source owns, which a read gives its articles alone.
+    kept: HashSet<String>,
+    /// Records another source gave articles, which take the names of the lane and no read.
+    named_only: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -1639,17 +2076,50 @@ impl Run<'_> {
         if let Publisher::Cnlegis(client, ids) = &publisher {
             return self.cnlegis_lane(client, ids, limit).await;
         }
-        if let Publisher::Anbenin(client) = &publisher {
-            return self.anbenin_lane(client, limit).await;
+        if let Publisher::Anbenin(client, uids) = &publisher {
+            return self.anbenin_lane(client, uids, limit).await;
         }
-        if let Publisher::Adala(client) = &publisher {
-            return self.adala_lane(client, limit).await;
+        if let Publisher::SggBj(client, uids) = &publisher {
+            return self.sgg_bj_lane(client, uids, limit).await;
+        }
+        if let Publisher::Cssf(client, slugs) = &publisher {
+            return self.cssf_lane(client, slugs, limit).await;
+        }
+        if let Publisher::Memorial(client, works, asked) = &publisher {
+            return self.memorial_lane(client, works, *asked, limit).await;
+        }
+        if let Publisher::Adala(client, ids) = &publisher {
+            return self.adala_lane(client, ids, limit).await;
         }
         if let Publisher::Senlii(client, place) = &publisher {
             return self.senlii_lane(client, place, limit).await;
         }
-        if let Publisher::Bwb(client) = &publisher {
-            return self.bwb_lane(client, &targets, limit).await;
+        if let Publisher::Bwb(client, records) = &publisher {
+            return self
+                .bwb_lane(
+                    client,
+                    &targets,
+                    records.as_ref().map(|(r, a)| (r.as_slice(), a.as_slice())),
+                    limit,
+                )
+                .await;
+        }
+        if let Publisher::EuAgreements(client, signed) = &publisher {
+            return self
+                .eu_agreements_lane(client, signed, &targets, limit)
+                .await;
+        }
+        if let Publisher::Coe(client, listed) = &publisher {
+            return self.coe_lane(client, listed, &targets, limit).await;
+        }
+        if let Publisher::Untc(client, listed) = &publisher {
+            return self.untc_lane(client, listed, &targets, limit).await;
+        }
+        if let Publisher::Gac(client, listed) = &publisher {
+            return self.gac_lane(client, listed, &targets, limit).await;
+        }
+        if let Publisher::LuIntl(client, listed) = &publisher {
+            return self.lu_intl_lane(client, listed, &targets, limit).await;
         }
         if let Publisher::Elaws(client, index) = &publisher {
             return self.elaws_lane(client, index, &targets, limit).await;
@@ -1659,7 +2129,7 @@ impl Run<'_> {
             Publisher::Wallex(client) => Some(self.wallex_changed(client, &mut targets).await),
             Publisher::Vd(_) => Some(Ok(self.listed_moved(&targets))),
             Publisher::JusticeLaws(_, index) => Some(Ok(self.justice_laws_moved(index, &targets))),
-            Publisher::Fedlex(client) => self.fedlex_changed(client).await.transpose(),
+            Publisher::Fedlex(client, _) => self.fedlex_changed(client, &targets).await.transpose(),
             Publisher::Lexfind(client) => self.lexfind_changed(client, &targets).await.transpose(),
             Publisher::Justel(client)
                 if targets
@@ -1684,9 +2154,12 @@ impl Run<'_> {
             if limit.is_some_and(|l| tally.listed >= l) {
                 break;
             }
+            if self.named_only.contains(&t.text_uid) {
+                continue;
+            }
             if self.unchanged(t, changed.as_ref()) {
                 tally.unchanged += 1;
-                if let Publisher::Fedlex(client) = &publisher {
+                if let (Publisher::Fedlex(client, _), false) = (&publisher, self.international()) {
                     if self.compilation_due(t) {
                         if let Err(e) = self.compilation_read(client, t, &mut tally).await {
                             tracing::error!(publisher = self.source, key = t.key, error = %e, "RO acts failed");
@@ -1743,6 +2216,18 @@ impl Run<'_> {
                 Err(e) => {
                     tracing::error!(publisher = self.source, lane, error = %e, "text aliases not written");
                     tally.failed.push(format!("{lane} aliases"));
+                }
+            }
+        }
+        if let (Publisher::Fedlex(_, signed), false) = (&publisher, self.dry_run) {
+            match self.fill_signed(&targets, signed).await {
+                Ok(0) => {}
+                Ok(dated) => {
+                    tracing::warn!(publisher = self.source, dated, "undated treaties dated")
+                }
+                Err(e) => {
+                    tracing::error!(publisher = self.source, error = %e, "treaty dates not written");
+                    tally.failed.push("dates".to_string());
                 }
             }
         }
@@ -2150,6 +2635,31 @@ impl Run<'_> {
             .map_err(|e| anyhow!("put_text_aliases: {e}"))
     }
 
+    /// Dates the lane's treaties that carry no date with the day each was signed.
+    async fn fill_signed(
+        &self,
+        targets: &[Target],
+        signed: &HashMap<String, String>,
+    ) -> Result<usize> {
+        let dates: Vec<(String, NaiveDate)> = targets
+            .iter()
+            .filter_map(|t| {
+                let day = NaiveDate::parse_from_str(signed.get(&t.key)?, "%Y-%m-%d").ok()?;
+                Some((t.text_uid.clone(), day))
+            })
+            .collect();
+        let conn = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| anyhow!("pool.get: {e}"))?;
+        let dated = DecisionRepository::new(&conn)
+            .fill_text_dates(&dates)
+            .await
+            .map_err(|e| anyhow!("fill_text_dates: {e}"))?;
+        Ok(dated.len())
+    }
+
     /// The listed acts Justel's feed says it consolidated since the day before the latest visit:
     /// the act of the day and heading the feed names, else every act of that day.
     async fn justel_changed(
@@ -2395,13 +2905,31 @@ impl Run<'_> {
             .map_err(|e| anyhow!("put_norm_visits {}: {e}", self.source))
     }
 
-    /// The acts with a consolidation Fedlex modified since; `None` on a first read, when every
-    /// act is read.
-    async fn fedlex_changed(&self, client: &FedlexClient) -> Result<Option<HashSet<String>>> {
-        match self.changes_since() {
+    /// The acts with a consolidation Fedlex modified since the day before the lane's latest
+    /// visit, the treaties and the internal acts each read on their own; `None` on a first read,
+    /// when every act is read.
+    async fn fedlex_changed(
+        &self,
+        client: &FedlexClient,
+        targets: &[Target],
+    ) -> Result<Option<HashSet<String>>> {
+        let latest = targets
+            .iter()
+            .filter_map(|t| self.visits.get(&t.key))
+            .map(|v| v.visited_at)
+            .max();
+        match self
+            .relist_before
+            .or(latest.map(|l| l - chrono::Duration::days(1)))
+        {
             Some(since) => Ok(Some(client.changed_since(since.date_naive()).await?)),
             None => Ok(None),
         }
+    }
+
+    /// Whether the run writes treaties, read in French alone and without their RO acts.
+    fn international(&self) -> bool {
+        self.jurisdiction == "INTL"
     }
 
     /// The acts among the canton's changes LexFind lists since; `None` on a first read, when
@@ -2498,7 +3026,7 @@ impl Run<'_> {
             return self.wallex_text(client, t, tally).await;
         }
         let source = self.source;
-        let listing = match publisher {
+        let mut listing = match publisher {
             Publisher::JusticeLaws(client, index) => {
                 let collection = index
                     .get(&t.key)
@@ -2541,10 +3069,17 @@ impl Run<'_> {
                 },
                 _ => publisher.xml(&c.xml_url).await?,
             };
+            if matches!(publisher, Publisher::JusticeLaws(..)) && listing.adopted.is_none() {
+                listing.adopted = lj_parse::justice_laws_made(&xml);
+            }
             let checksum = c
                 .token
                 .unwrap_or_else(|| xxhash_rust::xxh3::xxh3_64(xml.as_bytes()));
-            let articles = publisher.articles(&c.xml_url, &xml)?;
+            let mut articles = publisher.articles(&c.xml_url, &xml)?;
+            if articles.is_empty() && self.international() {
+                articles =
+                    lj_parse::fedlex_unnumbered(&xml).map_err(|e| anyhow!("{}: {e}", c.xml_url))?;
+            }
             if articles.is_empty() {
                 tracing::warn!(
                     publisher = source,
@@ -2576,7 +3111,9 @@ impl Run<'_> {
             read.push((t.key.clone(), current));
         }
         let compilation = match publisher {
-            Publisher::Fedlex(client) if moved > 0 || self.compilation_due(t) => {
+            Publisher::Fedlex(client, _)
+                if !self.international() && (moved > 0 || self.compilation_due(t)) =>
+            {
                 Some(client.compilation_acts(&t.key).await?)
             }
             _ => None,
@@ -2600,7 +3137,7 @@ impl Run<'_> {
             } else {
                 Vec::new()
             };
-            let states = states
+            let mut states = states
                 .into_iter()
                 .map(|(day, arts)| {
                     let arts = match arts {
@@ -2616,7 +3153,29 @@ impl Run<'_> {
                     Ok((day, arts))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let articles = article_versions(&states);
+            if let (Publisher::Fedlex(client, _), true, Some(first)) =
+                (publisher, self.international(), states.first_mut())
+            {
+                let in_force = client.entry_into_force(&t.key).await?;
+                let acts = client.compilation_acts(&t.key).await?;
+                let day = treaties::first_wording_day(first.0, in_force, &acts);
+                if day < first.0 {
+                    tracing::info!(
+                        publisher = source,
+                        key = t.key,
+                        first_state = %first.0,
+                        from = %day,
+                        "treaty's first wording dated back"
+                    );
+                    first.0 = day;
+                }
+            }
+            let mut articles = article_versions(&states);
+            if self.international() {
+                for a in articles.iter_mut().filter(|a| a.num.is_empty()) {
+                    a.num_key = Some("body".to_string());
+                }
+            }
             let versions: usize = articles
                 .iter()
                 .map(|a| a.versions.as_ref().map_or(0, Vec::len))
@@ -2651,7 +3210,16 @@ impl Run<'_> {
                 links: std::mem::take(&mut ro_links),
             };
             if !self.dry_run {
-                load_doc(&repo, &doc, self.read_on, source, &mut tally.publie_targets).await?;
+                if self.kept.contains(&t.text_uid) {
+                    load_articles(&repo, &doc, self.read_on).await?;
+                } else {
+                    load_doc(&repo, &doc, self.read_on, source, &mut tally.publie_targets).await?;
+                }
+                if let Some(language) = publisher.language() {
+                    repo.set_texte_language(&t.text_uid, language)
+                        .await
+                        .map_err(|e| anyhow!("set_texte_language {}: {e}", t.text_uid))?;
+                }
                 tally.written += 1;
             }
         }
@@ -2682,7 +3250,7 @@ impl Run<'_> {
         repo.put_text_aliases(&[&t.text_uid], &rows)
             .await
             .map_err(|e| anyhow!("put_text_aliases {}: {e}", t.text_uid))?;
-        if let Publisher::Fedlex(_) | Publisher::JusticeLaws(..) = publisher {
+        if let Publisher::Fedlex(..) | Publisher::JusticeLaws(..) = publisher {
             let states: String = listing
                 .consolidations
                 .iter()
@@ -2697,7 +3265,7 @@ impl Run<'_> {
             self.justice_laws_english(client, index, t, moved > 0)
                 .await?;
         }
-        if let Publisher::Fedlex(client) = publisher {
+        if let (Publisher::Fedlex(client, _), false) = (publisher, self.international()) {
             self.expressions(client, t, moved > 0).await?;
         }
         Ok(())
@@ -2887,7 +3455,8 @@ impl Run<'_> {
                 let page = lj_parse::justel_page(&html).map_err(|e| anyhow!("{url}: {e}"))?;
                 let until = match page.until {
                     Some(JustelUntil::Day(day)) => NaiveDate::parse_from_str(&day, "%Y-%m-%d")?,
-                    Some(JustelUntil::Undetermined) => {
+                    // Archive 9 of 2008018385 names no end at all, where its neighbours say undetermined.
+                    Some(JustelUntil::Undetermined) | None => {
                         tracing::info!(
                             publisher = source,
                             key = t.key,
@@ -2900,7 +3469,6 @@ impl Run<'_> {
                         ));
                         continue;
                     }
-                    None => bail!("{url} names no day its version stopped applying"),
                 };
                 let whole = page.whole;
                 let articles =
@@ -2988,7 +3556,7 @@ impl Run<'_> {
                 key = t.key,
                 requests,
                 history_from = day,
-                "codex act past its download budget, its history starts at the earliest state read"
+                "codex act walk cut short, its history starts at the earliest state read"
             );
         }
         let articles = walked.articles()?;
@@ -3033,6 +3601,9 @@ impl Run<'_> {
                 links: Vec::new(),
             };
             load_doc(&repo, &doc, self.read_on, source, &mut tally.publie_targets).await?;
+            repo.set_texte_language(&t.text_uid, "nl")
+                .await
+                .map_err(|e| anyhow!("set_texte_language {}: {e}", t.text_uid))?;
             tally.written += 1;
         }
         let publication = publications::moniteur(
@@ -3205,6 +3776,54 @@ impl Run<'_> {
     }
 }
 
+/// Names the language of the texts the Flemish Codex, BWB and the cantons' collections wrote
+/// before their loaders named it, by the uid prefix each keys its texts under. Counts without
+/// `apply`.
+pub async fn backfill_text_languages(apply: bool) -> Result<()> {
+    let settings = Settings::from_env()?;
+    let pool =
+        lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
+    let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    let repo = DecisionRepository::new(&conn);
+    let cantons = lj_sources::lexwork::CANTONS
+        .iter()
+        .map(|c| (c.code, c.lang))
+        .chain(
+            lj_sources::lexfind::CANTONS
+                .iter()
+                .map(|c| (c.code, c.lang)),
+        );
+    let prefixes: Vec<(String, &str)> = [("BE-VLG/".to_string(), "nl"), ("NL/".to_string(), "nl")]
+        .into_iter()
+        .chain(cantons.map(|(code, lang)| (format!("CH-{code}/"), lang)))
+        .collect();
+    for (prefix, language) in &prefixes {
+        let texts = repo
+            .texts_not_in_language(prefix, language)
+            .await
+            .map_err(|e| anyhow!("texts_not_in_language {prefix}: {e}"))?;
+        let mut rows = 0;
+        if apply {
+            for uid in &texts {
+                rows += repo
+                    .set_texte_language(uid, language)
+                    .await
+                    .map_err(|e| anyhow!("set_texte_language {uid}: {e}"))?;
+            }
+        }
+        tracing::warn!(
+            prefix,
+            language,
+            texts = texts.len(),
+            rows,
+            apply,
+            "texts' language named"
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn sync_norms(
     country: NormsCountry,
     scan: NormsScan,
@@ -3213,6 +3832,7 @@ pub async fn sync_norms(
     fresh: bool,
     minutes: Option<u64>,
     dry_run: bool,
+    ocr_tenant: Option<String>,
 ) -> Result<()> {
     if matches!(country, NormsCountry::BeDg) {
         if only.is_some() {
@@ -3233,6 +3853,31 @@ pub async fn sync_norms(
         };
         return lims::sync(site, only.as_deref(), limit, fresh, dry_run).await;
     }
+    if let NormsCountry::CaBc = country {
+        return bclaws::sync(only.as_deref(), limit, fresh, dry_run).await;
+    }
+    if let NormsCountry::CaAb = country {
+        return alberta::sync(only.as_deref(), limit, fresh, dry_run).await;
+    }
+    if let NormsCountry::CaYt = country {
+        return yukon::sync(only.as_deref(), limit, fresh, dry_run).await;
+    }
+    if let NormsCountry::CaNl = country {
+        return newfoundland::sync(only.as_deref(), limit, fresh, dry_run, minutes).await;
+    }
+    if let NormsCountry::CaMb = country {
+        return manitoba::sync(only.as_deref(), limit, fresh, dry_run, minutes).await;
+    }
+    if let NormsCountry::Tn = country {
+        return justice_tn::sync(
+            only.as_deref(),
+            limit,
+            fresh,
+            dry_run,
+            ocr_tenant.as_deref(),
+        )
+        .await;
+    }
     let settings = Settings::from_env()?;
     let (jurisdiction, _, detect_abrogation) = country.followed();
     let now = Utc::now();
@@ -3241,19 +3886,86 @@ pub async fn sync_norms(
 
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 4).map_err(|e| anyhow!("build_pool: {e}"))?;
-    let lanes = lanes(
-        country,
-        &settings.egress_proxy,
-        only.as_deref(),
-        &settings.cache_dir(),
-        scan == NormsScan::Relist,
-    )
-    .await?;
+    let treaty_records = match country.treaties() {
+        Some((source, _)) => {
+            let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+            DecisionRepository::new(&conn)
+                .treaty_records(source)
+                .await
+                .map_err(|e| anyhow!("treaty_records: {e}"))?
+        }
+        None => Vec::new(),
+    };
+    let visited: HashSet<String> = match country {
+        NormsCountry::CaIntl if !fresh => {
+            let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+            DecisionRepository::new(&conn)
+                .norm_visits(gac::SOURCE)
+                .await
+                .map_err(|e| anyhow!("norm_visits {}: {e}", gac::SOURCE))?
+                .into_keys()
+                .collect()
+        }
+        _ => HashSet::new(),
+    };
+    let lanes = match country {
+        NormsCountry::CaIntl => vec![
+            gac::lane(
+                &settings.egress_proxy,
+                only.as_deref(),
+                &treaty_records,
+                &visited,
+                minutes.map(|m| std::time::Instant::now() + std::time::Duration::from_secs(m * 30)),
+            )
+            .await?,
+        ],
+        _ => {
+            lanes(
+                country,
+                &settings.egress_proxy,
+                &settings.coe_api_key,
+                only.as_deref(),
+                &settings.cache_dir(),
+                scan == NormsScan::Relist,
+                &treaty_records,
+            )
+            .await?
+        }
+    };
+    let with_articles: HashSet<&str> = treaty_records
+        .iter()
+        .filter(|r| r.articles)
+        .map(|r| r.text_uid.as_str())
+        .collect();
+    let kept: HashSet<String> = lanes
+        .iter()
+        .flat_map(|l| &l.targets)
+        .filter(|t| {
+            country
+                .treaties()
+                .is_some_and(|(_, prefix)| !t.text_uid.starts_with(prefix))
+        })
+        .map(|t| t.text_uid.clone())
+        .collect();
+    let named_only: HashSet<String> = kept
+        .iter()
+        .filter(|uid| with_articles.contains(uid.as_str()))
+        .cloned()
+        .collect();
+    if !kept.is_empty() {
+        tracing::info!(
+            held = kept.len(),
+            named_only = named_only.len(),
+            "treaties the base holds: those without articles take the lane's"
+        );
+    }
     let Some(source) = lanes.first().map(|l| l.publisher.name()) else {
         bail!("no followed {jurisdiction} text is keyed {only:?}");
     };
     let posts_asked = lanes.iter().any(|l| {
-        matches!(&l.publisher, Publisher::Ejo(_, ids) | Publisher::Cnlegis(_, ids) if !ids.is_empty())
+        matches!(&l.publisher, Publisher::Ejo(_, ids) | Publisher::Adala(_, ids) if !ids.is_empty())
+            || matches!(&l.publisher, Publisher::Cnlegis(_, keys) | Publisher::Anbenin(_, keys) | Publisher::SggBj(_, keys) | Publisher::Cssf(_, keys) if !keys.is_empty())
+            || matches!(&l.publisher, Publisher::Memorial(_, works, _) if !works.is_empty())
     });
     if only.is_some() && !posts_asked && lanes.iter().all(|l| l.targets.is_empty()) {
         bail!("no followed {jurisdiction} text is keyed {only:?}");
@@ -3283,6 +3995,9 @@ pub async fn sync_norms(
         pool: &pool,
         cache: settings.cache_dir(),
         deadline,
+        ocr_tenant,
+        kept,
+        named_only,
     };
     let tallies =
         futures::future::join_all(lanes.into_iter().map(|lane| run.lane(lane, limit))).await;
@@ -3398,7 +4113,7 @@ mod tests {
                 Some(jurisdiction)
             );
             assert!(lj_norm::referential_labels::jurisdiction_label(jurisdiction).is_some());
-            assert!(super::super::slugs::country(jurisdiction).is_ok());
+            assert!(jurisdiction == "INTL" || super::super::slugs::country(jurisdiction).is_ok());
             for f in table {
                 let journal = lj_norm::applicability::journal_code(f.text_uid, jurisdiction);
                 assert!(

@@ -35,6 +35,14 @@ fn jurisdiction_type_code(jt: lj_dtos::JurisdictionType) -> &'static str {
         Ddd => "DDD",
         Adlc => "ADLC",
         Amf => "AMF",
+        Cada => "CADA",
+        Ccomptes => "CCOMPTES",
+        Caf => "CAF",
+        Crtc => "CRTC",
+        Cdbf => "CDBF",
+        Ceds => "CEDS",
+        Onu => "ONU",
+        Cij => "CIJ",
         Comeu => "COMEU",
         CourSupreme => "COUR_SUPREME",
         CourCassation => "COUR_CASSATION",
@@ -149,6 +157,7 @@ pub struct McpSearchFacets {
 #[derive(Debug, Clone, Serialize)]
 pub struct McpDecisionDetail {
     pub title: String,
+    pub citation: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub official_url: Option<String>,
@@ -185,7 +194,19 @@ pub struct McpDecisionDetail {
     pub case_chronology: Vec<McpChronologyStep>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commentaries: Vec<lj_dtos::Commentaire>,
+    /// Decisions of other cases citing this one, most authoritative first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cited_by: Vec<McpCitingDecision>,
+    /// Every decision citing this one, served when `cited_by` lists fewer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cited_by_total: Option<i64>,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpCitingDecision {
+    pub title: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -586,6 +607,7 @@ pub fn present_decision_detail(
     let court_summary = summaries.into_iter().find_map(|c| c.body);
     McpDecisionDetail {
         title,
+        citation: detail.citation.clone(),
         url: format!("{web_base_url}/decision/{}", detail.id),
         official_url: detail.official_url.clone(),
         date: detail.date_lecture.clone(),
@@ -614,6 +636,15 @@ pub fn present_decision_detail(
                 c
             })
             .collect(),
+        cited_by: detail
+            .citantes
+            .iter()
+            .map(|c| McpCitingDecision {
+                title: c.title.clone(),
+                url: format!("{web_base_url}/decision/{}", c.id),
+            })
+            .collect(),
+        cited_by_total: detail.citantes_total,
         text,
     }
 }
@@ -667,13 +698,18 @@ fn paragraph_with_links(text: &str, spans: &[CitationSpan], web_base_url: &str) 
 /// another language, "Article {num}" when the code title is missing. A whole
 /// text has no number, and its title is its own.
 fn law_article_title(num: &str, code_title: Option<&str>) -> String {
+    let unit = if lj_dtos::num_names_its_unit(num) {
+        num.to_string()
+    } else {
+        format!("Article {num}")
+    };
     match code_title {
         Some(t) if num.is_empty() => t.to_string(),
         Some(t) if !t.is_empty() => match lj_dtos::instrument_with_de(t) {
-            Some(of_text) => format!("Article {num} {of_text}"),
-            None => format!("Article {num}, {t}"),
+            Some(of_text) => format!("{unit} {of_text}"),
+            None => format!("{unit}, {t}"),
         },
-        _ => format!("Article {num}"),
+        _ => unit,
     }
 }
 
@@ -1017,9 +1053,9 @@ pub struct McpJournalHit {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// The corpus the notice comes from (`marche`, `bodacc`, `joafe`, `jo`).
+    /// The corpus the notice comes from (`marche`, `bodacc`, `joafe`, `jo`, `raa`).
     pub fund: String,
-    /// An official journal's act: the journal that printed it.
+    /// An official journal's act: the journal that printed it; a recueil's act: the recueil.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub journal: Option<String>,
     /// Who the notice is about, and how its corpus names them.
@@ -1089,6 +1125,54 @@ fn annonce_url(web_base_url: &str, hit: &lj_dtos::JournalHit) -> String {
     )
 }
 
+/// A deed listed as a hit of the `rne` fund, landing on the page its words were found on.
+pub fn present_deed_hit(
+    deed: &lj_store::repository::InpiDeedHit,
+    web_base_url: &str,
+) -> McpJournalHit {
+    let uid = crate::inpi::deed_uid(&deed.siren, &deed.inpi_id);
+    let page = deed.page.map(|n| format!("#page={n}")).unwrap_or_default();
+    McpJournalHit {
+        title: deed.title.clone(),
+        description: deed.excerpt.clone(),
+        fund: lj_mcp_tools::DEED_FUND.to_string(),
+        journal: None,
+        actor: deed.company.clone().unwrap_or_else(|| deed.siren.clone()),
+        actor_role: lj_dtos::journal_acteur_role(lj_vocab::JOURNAL_FOND_BODACC).to_string(),
+        url: format!("{web_base_url}{}{page}", lj_vocab::notice_path("FR", &uid)),
+        platform_url: None,
+        zones: Vec::new(),
+        nature: None,
+        cpv: None,
+        deadline: None,
+        published: deed.filed.map(|d| d.to_string()).unwrap_or_default(),
+        reference: None,
+        channels: Vec::new(),
+    }
+}
+
+/// A deed read as a notice: its label, filing date and company, its text left to the caller.
+pub fn present_deed_notice(
+    deed: &lj_store::repository::InpiDeedHit,
+    web_base_url: &str,
+) -> McpNotice {
+    let uid = crate::inpi::deed_uid(&deed.siren, &deed.inpi_id);
+    McpNotice {
+        title: deed.title.clone(),
+        url: format!("{web_base_url}{}", lj_vocab::notice_path("FR", &uid)),
+        journal: "Registre national des entreprises".to_string(),
+        published: deed.filed.map(|d| d.to_string()),
+        entity: Some(McpNoticeEntity {
+            name: deed.company.clone().unwrap_or_else(|| deed.siren.clone()),
+            url: format!(
+                "{web_base_url}{}",
+                lj_vocab::entity_path("siren", &deed.siren)
+            ),
+        }),
+        ..McpNotice::default()
+    }
+}
+
 /// One notice read whole: a publication fills its text, a register notice its
 /// fields, a tender its buyer, deadline and lots.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1126,6 +1210,11 @@ pub struct McpNotice {
     pub articles: Vec<McpNoticeArticle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// The pages the body holds, `37-52`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signatories: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1253,6 +1342,17 @@ pub fn present_publication_notice(n: &lj_dtos::PublicationNotice, web_base_url: 
     }
 }
 
+impl McpNotice {
+    /// The pages `window` serves, its text the body when it holds part of the notice only.
+    pub fn serve_pages(&mut self, window: &crate::notice_pages::PageWindow) {
+        if window.first > 1 || window.last < window.count {
+            self.body = Some(window.text.clone());
+        }
+        self.pages = Some(window.span());
+        self.page_count = Some(window.count);
+    }
+}
+
 pub fn present_tender_notice(d: &lj_dtos::AnnonceDetailResponse, web_base_url: &str) -> McpNotice {
     let a = &d.annonce;
     McpNotice {
@@ -1298,6 +1398,24 @@ mod tests {
         SearchHit, SearchResponse,
     };
     use lj_store::repository::FacetValueRow;
+
+    #[test]
+    fn a_recital_the_visas_and_an_annex_are_titled_without_article() {
+        let directive = Some("Directive (UE) 2019/790 du Parlement européen");
+        assert_eq!(
+            law_article_title("Considérant 18", directive),
+            "Considérant 18 de la Directive (UE) 2019/790 du Parlement européen"
+        );
+        assert_eq!(
+            law_article_title("Visas", directive),
+            "Visas de la Directive (UE) 2019/790 du Parlement européen"
+        );
+        assert_eq!(law_article_title("Annexe I", None), "Annexe I");
+        assert_eq!(
+            law_article_title("1er", directive),
+            "Article 1er de la Directive (UE) 2019/790 du Parlement européen"
+        );
+    }
 
     /// The type labels and the tags the fixtures need.
     fn refs() -> Referential {
@@ -1359,6 +1477,7 @@ mod tests {
             summary: Some("Résumé de la décision.".into()),
             summary_quote: None,
             summary_body: None,
+            summary_lang: None,
             official_url: Some(
                 "https://www.courdecassation.fr/decision/6194ba445a317cc1d116fbb9".into(),
             ),
@@ -1618,6 +1737,7 @@ mod tests {
             id: "ce-1".into(),
             jurisdiction_type: JurisdictionType::Ce,
             title: String::new(),
+            citation: String::new(),
             case_name: None,
             paragraphs: vec!["Para 1.".into(), "Para 2.".into()],
             paragraph_spans: Vec::new(),
@@ -1667,6 +1787,7 @@ mod tests {
             id: "tj-1".into(),
             jurisdiction_type: JurisdictionType::Tj,
             title: String::new(),
+            citation: String::new(),
             case_name: None,
             paragraphs: vec!["Motifs.".into()],
             paragraph_spans: Vec::new(),
@@ -1760,6 +1881,7 @@ mod tests {
             id: "ce-1".into(),
             jurisdiction_type: JurisdictionType::Ce,
             title: String::new(),
+            citation: String::new(),
             case_name: None,
             paragraphs: vec![para.into(), "Rejette la requête.".into()],
             paragraph_spans: vec![spans, vec![]],
@@ -1865,6 +1987,7 @@ mod tests {
                     label: "Article 1241 du Code civil".into(),
                 }],
             }],
+            lang: None,
             texte_original: None,
             lang_original: None,
             translation: "officiel".into(),
@@ -1924,6 +2047,7 @@ mod tests {
                 num_key: "700".into(),
                 titre_path: Some("Livre Ier > Titre XVIII".into()),
                 snippet: "les <mark>dépens</mark>".into(),
+                lang: None,
                 source: "legifrance".into(),
                 status: Some("VIGUEUR".into()),
                 date_debut: None,
@@ -1988,6 +2112,7 @@ mod tests {
                 num_key: String::new(),
                 titre_path: None,
                 snippet: String::new(),
+                lang: None,
                 source: "loi".into(),
                 status: None,
                 date_debut: None,
@@ -2194,6 +2319,7 @@ mod tests {
             id: "cc-1".into(),
             jurisdiction_type: JurisdictionType::Cc,
             title: String::new(),
+            citation: String::new(),
             case_name: None,
             paragraphs: vec!["Motifs.".into()],
             paragraph_spans: Vec::new(),
@@ -2275,14 +2401,28 @@ mod tests {
                 },
             ],
             ruling_url: None,
-            citantes: Vec::new(),
-            citantes_total: None,
+            citantes: vec![lj_dtos::CitingDecisionHit {
+                id: "cc-3".into(),
+                title: "Cour de cassation, 3e chambre civile, 12 juin 2027, 25-10.001".into(),
+                jurisdiction_type: JurisdictionType::Cc,
+                jurisdiction_code: Some("cc".into()),
+                jurisdiction_name: Some("Cour de cassation".into()),
+                court_names: Default::default(),
+                date_lecture: Some("2027-06-12".into()),
+                publication_codes: vec!["b".into()],
+                summary: None,
+                summary_quote: None,
+                summary_body: None,
+                cited_articles: Vec::new(),
+            }],
+            citantes_total: Some(12),
             lang: None,
             texts: Vec::new(),
         };
         let out = present_decision_detail(&detail, "https://librejustice.fr", &refs());
         let served = serde_json::to_value(&out).unwrap();
         assert!(!out.publication.is_empty());
+        assert_eq!(out.cited_by[0].url, "https://librejustice.fr/decision/cc-3");
         assert_eq!(out.court_summary_kind, Some("Sommaire"));
         assert!(out.commentaries.iter().all(|c| c.kind != "summary"));
         conforms(
@@ -2311,6 +2451,7 @@ mod tests {
             article_count,
             upcoming_versions: Vec::new(),
             body: None,
+            lang: None,
             status: Some("VIGUEUR".into()),
             nor: None,
             date_texte: Some("1804-03-21".into()),
@@ -2322,6 +2463,7 @@ mod tests {
             commentaires: Vec::new(),
             publication: None,
             notice: None,
+            companions: Vec::new(),
         }
     }
 
@@ -2464,6 +2606,7 @@ mod tests {
                     i
                 })
                 .collect(),
+            lang: None,
             omitted,
             top_cited: Vec::new(),
             citing_texts: Vec::new(),
@@ -2633,13 +2776,354 @@ mod tests {
         );
         assert_eq!(tender.published.as_deref(), Some("2026-11-18"));
 
+        let mut recueil = present_publication_notice(&notice, base);
+        let pages = vec!["Arrêté portant délégation de signature.\n".repeat(100); 20];
+        let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
+        recueil.serve_pages(&crate::notice_pages::page_window(&pages, 12, 10..=14));
+        assert_eq!(recueil.pages.as_deref(), Some("10-14"));
+
         let schema = lj_mcp_tools::get_notice_output_schema();
         let publication = serde_json::to_value(&publication).unwrap();
         let tender = serde_json::to_value(&tender).unwrap();
+        let recueil = serde_json::to_value(&recueil).unwrap();
         conforms(&schema, &publication, "publication").unwrap();
         conforms(&schema, &tender, "tender").unwrap();
+        conforms(&schema, &recueil, "recueil").unwrap();
         let mut both = publication.as_object().unwrap().clone();
         both.extend(tender.as_object().unwrap().clone());
+        both.extend(recueil.as_object().unwrap().clone());
         covers(&schema, &serde_json::Value::Object(both), &[], "notice").unwrap();
     }
+}
+
+// ── Entities ────────────────────────────────────────────────────────────────
+
+/// Courts listed in `by_court`, the largest first; the site lists them all, 283
+/// for the most litigious company.
+const ENTITY_COURTS_LIMIT: usize = 10;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityHit {
+    pub name: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legal_form: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub siren: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rna: Option<String>,
+    pub active: bool,
+    pub decision_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntitySearchResponse {
+    pub hits: Vec<McpEntityHit>,
+}
+
+/// The identifier a uid carries under its own name: a SIREN or an RNA.
+fn registry_ids(uid: &str) -> (Option<String>, Option<String>) {
+    match uid.split_once(':') {
+        Some(("siren", id)) => (Some(id.to_string()), None),
+        Some(("rna", id)) => (None, Some(id.to_string())),
+        _ => (None, None),
+    }
+}
+
+fn entity_url(web_base_url: &str, uid: &str) -> String {
+    let (ns, id) = uid.split_once(':').expect("an entity uid is ns:id");
+    format!("{web_base_url}{}", lj_vocab::entity_path(ns, id))
+}
+
+pub fn present_entity_search(
+    response: &lj_dtos::EntitySearchResponse,
+    web_base_url: &str,
+) -> McpEntitySearchResponse {
+    McpEntitySearchResponse {
+        hits: response
+            .items
+            .iter()
+            .map(|e| {
+                let (siren, rna) = registry_ids(&e.uid);
+                McpEntityHit {
+                    name: e.denomination.clone(),
+                    url: entity_url(web_base_url, &e.uid),
+                    legal_form: e.forme.clone(),
+                    siren,
+                    rna,
+                    active: e.active,
+                    decision_count: e.decision_count,
+                }
+            })
+            .collect(),
+    }
+}
+
+/// One entity's page. Past the first page of decisions, the name, the url and the
+/// decisions alone.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct McpEntity {
+    pub name: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acronym: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legal_form: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub siren: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rna: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub siret: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vat_numbers: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workforce: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub establishments: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_establishments: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub name_history: Vec<McpEntityName>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub officers: Vec<McpEntityOfficer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<McpEntityAccounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub official_url: Option<String>,
+    pub decision_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_applicant: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_defendant: Option<i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_year: BTreeMap<String, i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_court: Vec<McpEntityCourt>,
+    pub decisions: Vec<McpEntityDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_page: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<McpEntityNotices>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityName {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityOfficer {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityAccounts {
+    pub year: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turnover: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_income: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityCourt {
+    pub court: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityDecision {
+    pub title: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruling: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityNotices {
+    pub label: String,
+    pub total: i64,
+    pub hits: Vec<McpEntityNotice>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct McpEntityNotice {
+    pub title: String,
+    pub published: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<String>,
+}
+
+/// The entity's part in a decision: its counsel first, else its side.
+fn entity_role(side: Option<&str>, quality: &str) -> Option<&'static str> {
+    if matches!(quality, "law_firm" | "counsel_name") {
+        return Some("counsel");
+    }
+    match side {
+        Some("applicant") => Some("applicant"),
+        Some("defendant") => Some("defendant"),
+        _ => None,
+    }
+}
+
+/// The url of a page of an entity's decisions, the first being the page itself.
+fn entity_page_url(url: &str, page: i64) -> String {
+    match page {
+        1 => url.to_string(),
+        n => format!("{url}?page={n}"),
+    }
+}
+
+pub fn present_entity_decisions(
+    entity: &mut McpEntity,
+    decisions: &lj_dtos::EntityDecisionsResponse,
+    web_base_url: &str,
+) {
+    entity.decision_count = decisions.total;
+    entity.decisions = decisions
+        .items
+        .iter()
+        .map(|item| McpEntityDecision {
+            title: strip_marks(&item.hit.title_html),
+            url: format!("{web_base_url}/decision/{}", item.hit.id),
+            role: entity_role(item.side.as_deref(), &item.quality),
+            ruling: item.hit.solution.as_ref().map(|t| t.label.clone()),
+        })
+        .collect();
+    let own = entity.url.split('?').next().unwrap_or_default().to_string();
+    entity.next_page = (decisions.page * decisions.page_size < decisions.total)
+        .then(|| entity_page_url(&own, decisions.page + 1));
+}
+
+/// A page of the fiche past the first, which serves its decisions alone.
+pub fn present_entity_later_page(
+    fiche: &lj_dtos::EntityPageResponse,
+    web_base_url: &str,
+    page: i64,
+) -> McpEntity {
+    McpEntity {
+        name: fiche.header.denomination.clone(),
+        url: entity_page_url(&entity_url(web_base_url, &fiche.header.uid), page),
+        ..McpEntity::default()
+    }
+}
+
+/// The fiche's first page: what the base holds, then the registry's live part.
+pub fn present_entity(
+    page: &lj_dtos::EntityPageResponse,
+    registre: lj_dtos::EntityRegistreResponse,
+    web_base_url: &str,
+) -> McpEntity {
+    let header = &page.header;
+    let stats = &page.stats;
+    let (siren, rna) = registry_ids(&header.uid);
+    let name_history = match header.denominations.len() {
+        0 | 1 => Vec::new(),
+        _ => header
+            .denominations
+            .iter()
+            .rev()
+            .map(|d| McpEntityName {
+                name: d.denomination.clone(),
+                from: d.date_debut.clone(),
+                to: d.date_fin.clone(),
+            })
+            .collect(),
+    };
+    let mut entity = McpEntity {
+        name: header.denomination.clone(),
+        url: entity_url(web_base_url, &header.uid),
+        acronym: header
+            .sigle
+            .clone()
+            .filter(|s| !s.eq_ignore_ascii_case(&header.denomination)),
+        legal_form: header.forme.clone(),
+        active: Some(header.active),
+        siren,
+        rna,
+        name_history,
+        official_url: registre.liens.first().map(|l| l.url.clone()),
+        decision_count: stats.decision_count,
+        as_applicant: Some(stats.as_applicant),
+        as_defendant: Some(stats.as_defendant),
+        by_year: stats
+            .by_year
+            .iter()
+            .map(|y| (y.year.to_string(), y.count))
+            .collect(),
+        by_court: stats
+            .by_jurisdiction
+            .iter()
+            .take(ENTITY_COURTS_LIMIT)
+            .map(|j| McpEntityCourt {
+                court: j.label.clone(),
+                count: j.count,
+            })
+            .collect(),
+        notices: registre
+            .journals
+            .iter()
+            .map(|g| McpEntityNotices {
+                label: g.label.clone(),
+                total: g.total,
+                hits: g
+                    .items
+                    .iter()
+                    .map(|h| McpEntityNotice {
+                        title: h.titre.clone(),
+                        published: h.date_publication.clone(),
+                        url: annonce_url(web_base_url, h),
+                        deadline: h.echeance.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        ..McpEntity::default()
+    };
+    if let Some(e) = registre.entreprise {
+        entity.siret = e.siege_siret;
+        entity.vat_numbers = e.tva;
+        entity.address = e.siege_adresse;
+        entity.activity = e.activite_naf;
+        entity.created = e.date_creation;
+        entity.workforce = e.effectif;
+        entity.establishments = e.etablissements;
+        entity.open_establishments = e.etablissements_ouverts;
+        entity.officers = e
+            .dirigeants
+            .into_iter()
+            .map(|d| McpEntityOfficer {
+                name: d.nom,
+                role: d.qualite,
+            })
+            .collect();
+        entity.accounts = e
+            .finances
+            .into_iter()
+            .map(|f| McpEntityAccounts {
+                year: f.annee,
+                turnover: f.chiffre_affaires,
+                net_income: f.resultat_net,
+            })
+            .collect();
+    }
+    entity
 }

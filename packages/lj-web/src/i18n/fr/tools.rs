@@ -3,7 +3,7 @@ use crate::i18n::{ToolCopy, ToolsUi};
 
 pub const TOOLS: ToolsUi = ToolsUi {
     title: "Outils - LibreJustice",
-    description: "Les outils de LibreJustice : connecteur MCP, API REST, anonymisation de documents et versement de décisions.",
+    description: "Les outils de LibreJustice : connecteur MCP, API REST, anonymisation de documents, versement de décisions et relevé du préjudice corporel en France.",
     eyebrow: "Outils",
     heading_lead: "Ce que LibreJustice fait ",
     heading_em: "en dehors de la recherche.",
@@ -20,6 +20,10 @@ pub const TOOLS: ToolsUi = ToolsUi {
     redact: ToolCopy {
         title: "Anonymisation",
         body: "L'outil repère les noms et autres données identifiantes dans un PDF, un document Word ou une image et vous choisissez celles à retirer. Tout ça sans que le fichier quitte votre navigateur.",
+    },
+    quantum: ToolCopy {
+        title: "Préjudice corporel en France",
+        body: "Les sommes que les juridictions françaises allouent pour chaque poste du préjudice corporel, relevées dans le texte des décisions, avec leurs médianes et leurs quartiles par âge, taux, juridiction ou année.",
     },
     contribute: ToolCopy {
         title: "Verser une décision",

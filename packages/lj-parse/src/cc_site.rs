@@ -32,8 +32,72 @@ pub enum CcSiteRefused {
     NoText,
 }
 
+/// A document the Conseil constitutionnel publishes beside a decision, linked from its page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CcAnnexKind {
+    Commentary,
+    DocumentaryFile,
+}
+
+impl CcAnnexKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            CcAnnexKind::Commentary => "Commentaire",
+            CcAnnexKind::DocumentaryFile => "Dossier documentaire",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CcAnnex {
+    pub kind: CcAnnexKind,
+    pub url: String,
+}
+
 fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).unwrap())
+}
+
+/// The first commentary and documentary file a decision page links to; one announced unlinked is none.
+pub fn cc_site_annexes(html: &str) -> Vec<CcAnnex> {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    static TITLE: OnceLock<Regex> = OnceLock::new();
+    let mut annexes: Vec<CcAnnex> = Vec::new();
+    for c in regex(
+        &LINK,
+        r#"(?s)<a href="([^"]+)" class="lien-element-cartouche"[^>]*>(.*?)</a>"#,
+    )
+    .captures_iter(html)
+    {
+        let title = regex(&TITLE, r#"<span class="titre-cartouche ?">([^<]*)</span>"#)
+            .captures(&c[2])
+            .map(|t| t[1].trim().to_string());
+        let kind = match title.as_deref() {
+            Some("Commentaire") => CcAnnexKind::Commentary,
+            Some("Dossier documentaire") => CcAnnexKind::DocumentaryFile,
+            _ => continue,
+        };
+        if annexes.iter().all(|a| a.kind != kind) {
+            annexes.push(CcAnnex {
+                kind,
+                url: c[1].replace("&amp;", "&"),
+            });
+        }
+    }
+    annexes
+}
+
+/// The page read, and one outgoing `note` per annex it links, none when it links none.
+pub fn cc_annexes_source_fields(page_url: &str, annexes: &[CcAnnex]) -> Value {
+    json!({
+        "page": page_url,
+        "commentaires": annexes.iter().map(|a| json!({
+            "kind": "note",
+            "title": a.kind.title(),
+            "publisher": "Conseil constitutionnel",
+            "url": a.url,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 /// The number and kind come from the page's address, which names every number of a joined
@@ -142,6 +206,60 @@ mod tests {
             Some(vec!["2026-1230".to_string(), "2026-1231".to_string()])
         );
         assert_eq!(decision.date_lecture.as_deref(), Some("2026-10-23"));
+    }
+
+    #[test]
+    fn a_page_links_its_commentary_and_documentary_file_and_nothing_else() {
+        let cartouche = |href: &str, title: &str| {
+            format!(
+                r#"<div class="field__item">  <div class="element-cartouche"><a href="{href}" class="lien-element-cartouche" data-smarttag="[]" target="_blank"><span class="picto-cartouche picto-file" >picto</span><span class="titre-cartouche ">{title}</span><span class="infos-file">Pdf 281.3 Ko</span></a></div>"#
+            )
+        };
+        let bank = "https://www.conseil-constitutionnel.fr/sites/default/files/as/root/bank_mm";
+        let html = [
+            cartouche("https://www.conseil-constitutionnel.fr/actualites/communique/x", "Communiqué de presse"),
+            r#"<div class="element-cartouche"><span class="lien-element-cartouche" data-smarttag="[]" target="_blank"><span class="picto-cartouche picto-file" >picto</span><span class="titre-cartouche ">Commentaire</span><span class="infos-file">Document à venir</span></span></div>"#.to_string(),
+            cartouche(&format!("{bank}/commentaires/cahier19/ccc_512dc.pdf"), "Commentaire"),
+            cartouche(&format!("{bank}/decisions/2005512dc/doc.pdf"), "Dossier documentaire"),
+            cartouche(&format!("{bank}/decisions/2005512dc/doc2.pdf"), "Dossier documentaire complémentaire"),
+            cartouche(&format!("{bank}/decisions/2005512dc/doc3.pdf"), "Dossier documentaire"),
+            cartouche("https://www.conseil-constitutionnel.fr/les-decisions/x-references-doctrinales", "Références doctrinales"),
+        ]
+        .concat();
+        let annexes = cc_site_annexes(&html);
+        assert_eq!(
+            annexes,
+            vec![
+                CcAnnex {
+                    kind: CcAnnexKind::Commentary,
+                    url: format!("{bank}/commentaires/cahier19/ccc_512dc.pdf"),
+                },
+                CcAnnex {
+                    kind: CcAnnexKind::DocumentaryFile,
+                    url: format!("{bank}/decisions/2005512dc/doc.pdf"),
+                },
+            ]
+        );
+        let fields = cc_annexes_source_fields(
+            "https://www.conseil-constitutionnel.fr/decision/2005/2005512DC.htm",
+            &annexes,
+        );
+        assert_eq!(fields["commentaires"][0]["title"], "Commentaire");
+        assert_eq!(fields["commentaires"][1]["kind"], "note");
+        assert_eq!(
+            fields["commentaires"][1]["publisher"],
+            "Conseil constitutionnel"
+        );
+
+        let bare = cc_site_annexes(&cartouche(
+            "https://www.conseil-constitutionnel.fr/les-decisions/x-saisine",
+            "Saisine par 60 députés",
+        ));
+        assert!(bare.is_empty());
+        assert_eq!(
+            cc_annexes_source_fields("u", &bare)["commentaires"],
+            json!([])
+        );
     }
 
     #[test]

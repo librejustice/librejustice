@@ -115,9 +115,9 @@ fn NormesLoaded(juris: String, response: NormCatalogueResponse) -> impl IntoView
         (ui.catalogue_title_for)(&juris.to_uppercase())
     };
     let description = ui.catalogue_description;
-    let url = format!("https://librejustice.fr/norm-index/{juris}");
+    let url = crate::site::web_url(&format!("/norm-index/{juris}"));
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
+        (all.shell.home, crate::site::web_url("/")),
         (all.norm.norms, url.clone()),
     ]);
     let search_href = norms_href([("jurisdiction", lj_vocab::jurisdiction_of_segment(&juris))]);
@@ -262,10 +262,10 @@ fn NormFondLoaded(hub: NormFondResponse) -> impl IntoView {
     let title = (ui.fond_title)(&hub.label);
     let description = (ui.fond_description)(&group_thousands(numbers, hub.text_count), &hub.label);
     let index = format!("/norm-index/{}", hub.jurisdiction);
-    let url = format!("https://librejustice.fr{index}/{}", hub.fond);
+    let url = crate::site::web_url(&format!("{index}/{}", hub.fond));
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
-        (all.norm.norms, format!("https://librejustice.fr{index}")),
+        (all.shell.home, crate::site::web_url("/")),
+        (all.norm.norms, crate::site::web_url(&index)),
         (&hub.label, url.clone()),
     ]);
     let dated: Vec<i32> = hub.years.iter().filter_map(|y| y.year).collect();
@@ -410,7 +410,7 @@ fn NormYearLoaded(page: NormYearResponse) -> impl IntoView {
     let index = format!("/norm-index/{}", page.jurisdiction);
     let hub_href = format!("{index}/{}", page.fond);
     let year_href = format!("{hub_href}/{}", year_token(page.year));
-    let base_url = format!("https://librejustice.fr{year_href}");
+    let base_url = crate::site::web_url(&year_href);
     // Canonical par page (?page=N au-delà de la première) : chaque page de la
     // pagination est un document distinct, pas un doublon de la première.
     let canonical = if page.page > 1 {
@@ -419,9 +419,9 @@ fn NormYearLoaded(page: NormYearResponse) -> impl IntoView {
         base_url.clone()
     };
     let jsonld = breadcrumb_jsonld(&[
-        (all.shell.home, "https://librejustice.fr/".to_string()),
-        (all.norm.norms, format!("https://librejustice.fr{index}")),
-        (&page.label, format!("https://librejustice.fr{hub_href}")),
+        (all.shell.home, crate::site::web_url("/")),
+        (all.norm.norms, crate::site::web_url(&index)),
+        (&page.label, crate::site::web_url(&hub_href)),
         (&ylabel, base_url.clone()),
     ]);
     let bounds = page.year.into_iter().flat_map(|y| {

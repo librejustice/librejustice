@@ -7,12 +7,13 @@ use std::sync::LazyLock;
 use anyhow::{anyhow, Result};
 use lj_bucket::{key, Bucket};
 use lj_norm::text_aliases::{self, TextAlias};
-use lj_parse::{ConsolidatedArticle, PeachjamListed, PeachjamPage};
+use lj_parse::{ConsolidatedArticle, JorsAct, PeachjamListed, PeachjamPage};
 use lj_sources::senlii::SenliiClient;
 use lj_store::repository::DecisionRepository;
 use regex::Regex;
 use serde_json::Value;
 
+use super::super::jors;
 use super::super::legal_corpus::{
     article_status, load_doc, write_aliases, CorpusArticle, CorpusDoc, CorpusVersion,
 };
@@ -307,6 +308,53 @@ fn text_articles(text: &str) -> Vec<CorpusArticle> {
     }
 }
 
+/// The act a PDF holding a whole Journal officiel issue prints under the work's uid, `None` within
+/// when the issue prints none; `None` when the PDF is no issue. SenegalLII serves an act it has not
+/// marked up as the issue that published it, the same file for each act of the issue.
+fn issue_act(uid: &str, issue_year: &str, text: &str) -> Option<Option<JorsAct>> {
+    uid.strip_prefix("SN/")?;
+    lj_parse::jors_masthead_number(text)?;
+    let key = jors::bare_key(uid);
+    Some(
+        lj_parse::jors_acts(text)
+            .into_iter()
+            .find(|a| jors::bare_key(&jors::uid(a, issue_year)) == key),
+    )
+}
+
+/// What a PDF's text gives its work.
+struct Reading {
+    articles: Vec<CorpusArticle>,
+    /// The act's own day, as its issue prints it.
+    day: Option<String>,
+    /// Whether the PDF holds a whole issue, and then whether the issue prints the work's act.
+    issue: Option<bool>,
+}
+
+/// A PDF's articles, its pages' running heads dropped: the work's act cut from the issue the PDF
+/// holds, none when the issue prints no act under its uid, else the whole text's.
+fn reading(uid: &str, page: &PeachjamPage, text: &str) -> Reading {
+    let issue_year = page.expression_date.get(..4).unwrap_or_default();
+    let text = &lj_parse::jors_without_running_heads(text);
+    match issue_act(uid, issue_year, text) {
+        None => Reading {
+            articles: text_articles(text),
+            day: None,
+            issue: None,
+        },
+        Some(Some(act)) => Reading {
+            articles: jors::articles(&act.text),
+            day: act.day,
+            issue: Some(true),
+        },
+        Some(None) => Reading {
+            articles: Vec::new(),
+            day: None,
+            issue: Some(false),
+        },
+    }
+}
+
 /// A work served as a scan, read once the text layers are.
 struct Scanned {
     work: String,
@@ -324,6 +372,17 @@ fn normalised(mut articles: Vec<ConsolidatedArticle>) -> Vec<ConsolidatedArticle
     }
     articles.retain(|a| !a.texte.trim().is_empty());
     articles
+}
+
+/// A work's PDF from the bucket, else from SenegalLII and kept in the bucket.
+async fn senlii_pdf(client: &SenliiClient, bucket: &Bucket, pdf: &str) -> Result<Vec<u8>> {
+    let kept = format!("senlii{pdf}");
+    if let Some(bytes) = bucket.get(&kept).await? {
+        return Ok(bytes.to_vec());
+    }
+    let bytes = client.pdf(pdf).await?;
+    bucket.put(&kept, bytes.clone()).await?;
+    Ok(bytes)
 }
 
 impl Run<'_> {
@@ -400,26 +459,28 @@ impl Run<'_> {
         }
     }
 
-    /// A scan's text, from Mistral's answer kept in the bucket, else read by the OCR, its answer kept.
+    /// A scan's text, from Mistral's answer kept in the bucket, else read by `ocr`, its answer
+    /// kept; `None` when the bucket keeps no answer and no OCR is given.
     async fn senlii_ocr(
         &self,
         client: &SenliiClient,
-        ocr: &Ocr,
+        ocr: Option<&Ocr>,
         bucket: &Bucket,
         pdf: &str,
         label: &str,
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         let answer = key::ocr(&format!("senlii{pdf}"));
-        let pages = match ocr::kept::<Vec<Value>>(bucket, &answer).await? {
-            Some(pages) => pages,
-            None => {
-                let bytes = client.pdf(pdf).await?;
+        let pages = match (ocr::kept::<Vec<Value>>(bucket, &answer).await?, ocr) {
+            (Some(pages), _) => pages,
+            (None, Some(ocr)) => {
+                let bytes = senlii_pdf(client, bucket, pdf).await?;
                 ocr.document_kept(bucket, &answer, &bytes, label)
                     .await?
                     .pages
             }
+            (None, None) => return Ok(None),
         };
-        Ok(lj_parse::clean_ocr_markdown(&ocr::text(&pages)))
+        Ok(Some(lj_parse::clean_ocr_markdown(&ocr::text(&pages))))
     }
 
     /// The articles of a work its page renders in Akoma Ntoso, from every expression it lists.
@@ -545,15 +606,14 @@ impl Run<'_> {
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
+        let bucket = crate::config::Settings::from_env()?.bucket()?;
         let reader = match self.dry_run {
             true => None,
-            false => match Ocr::from_pool(&repo).await? {
-                Some(ocr) => Some((ocr, crate::config::Settings::from_env()?.bucket()?)),
-                None => None,
-            },
+            false => Ocr::from_pool(&repo).await?,
         };
         let mut scanned: Vec<Scanned> = Vec::new();
         let (mut native, mut akn, mut stopped, mut left) = (0usize, 0usize, false, 0usize);
+        let (mut cut, mut uncut) = (0usize, 0usize);
         for (l, uid, cited, sum) in to_read {
             if self.spent() {
                 left += 1;
@@ -568,9 +628,14 @@ impl Run<'_> {
                 };
                 let Some(pdf) = &page.pdf else {
                     let articles = self.senlii_expressions(client, &uid, &page).await?;
-                    return anyhow::Ok((page, Some(articles), 0));
+                    let read = Reading {
+                        articles,
+                        day: None,
+                        issue: None,
+                    };
+                    return anyhow::Ok((page, Some(read), 0));
                 };
-                let bytes = client.pdf(pdf).await?;
+                let bytes = senlii_pdf(client, &bucket, pdf).await?;
                 let pages =
                     lj_sources::pdf::page_count(&bytes).map_err(|e| anyhow!("{pdf}: {e}"))?;
                 let text = lj_sources::pdf::pdftotext_extract(&bytes)
@@ -579,10 +644,11 @@ impl Run<'_> {
                 if chars < NATIVE_CHARS_PER_PAGE * pages.max(1) as usize {
                     return Ok((page, None, pages));
                 }
-                Ok((page, Some(text_articles(&text)), pages))
+                let read = reading(&uid, &page, &text);
+                Ok((page, Some(read), pages))
             };
-            let (page, articles) = match read.await {
-                Ok((page, Some(articles), _)) => (page, articles),
+            let (page, read) = match read.await {
+                Ok((page, Some(read), _)) => (page, read),
                 Ok((page, None, pages)) => {
                     let kind = kind(&page.title, &uid);
                     scanned.push(Scanned {
@@ -610,13 +676,25 @@ impl Run<'_> {
                 Some(_) => native += 1,
                 None => akn += 1,
             }
-            let doc = self.senlii_doc(&uid, &page, articles);
+            cut += usize::from(read.issue == Some(true));
+            uncut += usize::from(read.issue == Some(false));
+            let mut doc = self.senlii_doc(&uid, &page, read.articles);
+            doc.date_texte = doc.date_texte.or(read.day);
             if self.dry_run {
                 tracing::info!(
                     publisher = self.source,
                     key = uid,
                     title = doc.title,
                     pdf = page.pdf.is_some(),
+                    issue = ?read.issue,
+                    day = ?doc.date_texte,
+                    body = xxhash_rust::xxh3::xxh3_64(
+                        doc.articles
+                            .iter()
+                            .filter_map(|a| a.texte.as_deref())
+                            .collect::<String>()
+                            .as_bytes()
+                    ),
                     expressions = page.expressions.len().max(1),
                     articles = doc.articles.len(),
                     versions = doc
@@ -658,16 +736,16 @@ impl Run<'_> {
                 visited.push((s.work, s.sum));
                 continue;
             }
-            let Some((ocr, bucket)) = reader
+            let ocr = reader
                 .as_ref()
-                .filter(|(ocr, _)| !stopped && !ocr.spent() && !self.spent())
-            else {
-                unread += 1;
-                continue;
-            };
+                .filter(|ocr| !stopped && !ocr.spent() && !self.spent());
             let pdf = s.page.pdf.as_deref().expect("a scan is served as a PDF");
-            let text = match self.senlii_ocr(client, ocr, bucket, pdf, &s.uid).await {
-                Ok(text) => text,
+            let text = match self.senlii_ocr(client, ocr, &bucket, pdf, &s.uid).await {
+                Ok(Some(text)) => text,
+                Ok(None) => {
+                    unread += 1;
+                    continue;
+                }
                 Err(e) => {
                     tracing::error!(publisher = self.source, key = s.uid, error = %e, "the OCR of a scan failed");
                     stopped |= refused(&e);
@@ -676,7 +754,23 @@ impl Run<'_> {
                 }
             };
             ocr_read += 1;
-            let doc = self.senlii_doc(&s.uid, &s.page, text_articles(&text));
+            let read = reading(&s.uid, &s.page, &text);
+            cut += usize::from(read.issue == Some(true));
+            uncut += usize::from(read.issue == Some(false));
+            let mut doc = self.senlii_doc(&s.uid, &s.page, read.articles);
+            doc.date_texte = doc.date_texte.or(read.day);
+            if self.dry_run {
+                tracing::info!(
+                    publisher = self.source,
+                    key = s.uid,
+                    title = doc.title,
+                    issue = ?read.issue,
+                    day = ?doc.date_texte,
+                    articles = doc.articles.len(),
+                    "SenegalLII scan read"
+                );
+                continue;
+            }
             if self
                 .senlii_write(&repo, &doc, s.cited.as_deref(), tally)
                 .await
@@ -690,7 +784,7 @@ impl Run<'_> {
                 visited.clear();
             }
         }
-        if let Some((ocr, _)) = &reader {
+        if let Some(ocr) = &reader {
             ocr.park_spent(&repo).await?;
         }
         if !self.dry_run {
@@ -705,6 +799,8 @@ impl Run<'_> {
             akn,
             native,
             ocr_read,
+            cut,
+            uncut,
             "SenegalLII texts read"
         );
         if later + twice + unkeyed > 0 {
@@ -732,6 +828,34 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_work_served_as_its_issue_takes_the_act_the_issue_prints_under_its_uid() {
+        let issue = "REPUBLIQUE DU SENEGAL\n168e ANNEE - N° 7632\nSAMEDI 03 JUIN 2023\n\
+            JOURNAL OFFICIEL\n\nPARTIE OFFICIELLE\n\n\
+            Décret n° 2023-463 du 06 mars 2023 modifiant le\n\
+            décret n° 71-860 du 28 juillet 1971 relatif aux étrangers\n\n\
+            Article premier. - Les dispositions des articles 2 et 6 sont modifiées.\n\
+            Art. 2. - Le Ministre de l'Intérieur est chargé de l'exécution du présent décret.\n\n\
+            Décret n° 2023-462 du 06 mars 2023\n\
+            portant dénomination de l'Université virtuelle du Sénégal\n\n\
+            Article premier. - L'Université virtuelle du Sénégal est dénommée.\n";
+        let act = issue_act("SN/DECRET-2023-463", "2023", issue)
+            .expect("an issue")
+            .expect("its act");
+        assert_eq!(act.day.as_deref(), Some("2023-03-06"));
+        assert!(act.text.contains("articles 2 et 6") && !act.text.contains("dénommée"));
+        assert!(issue_act("SN/DECRET-2023-269", "2023", issue)
+            .expect("an issue")
+            .is_none());
+        assert!(issue_act("OHADA/AUDCG", "2023", issue).is_none());
+        assert!(issue_act(
+            "SN/DECRET-2023-463",
+            "2023",
+            "Décret n° 2023-463 du 06 mars 2023"
+        )
+        .is_none());
+    }
 
     #[test]
     fn a_work_is_keyed_by_the_number_it_is_cited_by() {

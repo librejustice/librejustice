@@ -64,6 +64,12 @@
   --color-mode-hybrid-soft: oklch(94% 0.025 220);
   --color-mode-lexical: oklch(48% 0.12 60);
   --color-mode-lexical-soft: oklch(94% 0.04 80);
+  /* Categorical series of a chart, in this order; checked for colour-blind separation on both themes. */
+  --color-series-1: oklch(50% 0.119 250);
+  --color-series-2: oklch(62% 0.148 59);
+  --color-series-3: oklch(48% 0.14 320);
+  --color-series-4: oklch(60% 0.121 150);
+  --color-series-other: oklch(70% 0.011 248);
 
   /* Sémantique (alias canonique sur les tokens ci-dessus) */
   --color-background: var(--color-parchment);
@@ -462,6 +468,11 @@
   --color-mode-lexical-soft: oklch(30% 0.06 70);
   --color-accent-foreground: oklch(20% 0.005 260);
   --color-skeleton-sheen: oklch(31% 0.008 260);
+  --color-series-1: oklch(62% 0.12 250);
+  --color-series-2: oklch(66% 0.15 60);
+  --color-series-3: oklch(62% 0.139 320);
+  --color-series-4: oklch(64% 0.12 150);
+  --color-series-other: oklch(54% 0.011 258);
 }
 
 .dark,

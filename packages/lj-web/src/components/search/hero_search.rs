@@ -100,7 +100,7 @@ fn example_groups(ui: &'static Ui, juris: &str) -> [ExampleGroup; 4] {
             examples: (ui.home.examples_case_law_queries)(juris),
         },
         ExampleGroup {
-            label: ui.home.examples_texts,
+            label: (ui.home.examples_texts)(juris),
             scope: Scope::Textes,
             examples: (ui.home.examples_texts_queries)(juris),
         },
@@ -187,7 +187,7 @@ pub fn HeroSearch() -> impl IntoView {
                 </em>
             </h1>
             <p class="max-w-2xl text-base leading-relaxed text-[var(--color-ink-muted)] sm:text-lg">
-                {ui.home.tagline}
+                {move || (ui.home.tagline)(&juris.code())}
             </p>
         </div>
     }

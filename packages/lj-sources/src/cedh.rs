@@ -1,4 +1,4 @@
-//! Downloader HUDOC (CEDH) — I/O réseau au bord lj-sources.
+//! HUDOC's network I/O, the Court's library and the European Committee of Social Rights'.
 //!
 //! API publique sans auth, deux endpoints :
 //! - **list**: `sort` required (else 404), `length` capped, and a capped global
@@ -25,6 +25,18 @@ use std::time::Duration;
 
 /// Base HUDOC.
 pub const BASE_URL: &str = "https://hudoc.echr.coe.int";
+/// The European Committee of Social Rights' HUDOC.
+pub const ESC_BASE_URL: &str = "https://hudoc.esc.coe.int";
+/// The rows of one ESC listing page: the whole stock beside the conclusions, 1,702 rows on
+/// 30/11/2026, in one request.
+pub const ESC_PAGE_SIZE: usize = 2_000;
+/// The ESC columns a decision is read with.
+pub const ESC_COLUMNS: &str = "escdcidentifier,escrawdctype,escdclanguage,escdatedec,esctitle,\
+esccomplnum,esccomplorg,escrawstateparty,escarticle,escarticleviolated,escarticlenotviolated,\
+esccharterid,escimportance,escsession,esccontentstoretype";
+/// The ESC documents beside the conclusions on national reports: the complaint decisions, the
+/// separate opinions, the follow-up assessments and the Committee of Ministers' texts.
+const ESC_QUERY: &str = "contentsitename:ESC AND NOT escrawdctype:CR AND NOT escdctype:CON";
 /// Throttle de courtoisie entre fetchs.
 pub const THROTTLE: Duration = Duration::from_millis(250);
 /// Tentatives face aux transitoires HUDOC, backoff `THROTTLE << attempt`.
@@ -43,7 +55,7 @@ decisiondate,introductiondate,doctype,typedescription,documentcollectionid2,arti
 nonviolation,conclusion,importance,respondent,originatingbody_name,separateopinion,kpthesaurus,\
 scl,sclappnos,externalsources,languageisocode";
 
-use crate::state_paths::CEDH_DIR;
+use crate::state_paths::{CEDH_DIR, HUDOC_ESC_DIR};
 
 /// Filtre HUDOC bilingue FR-prioritaire, borné à une année par `kpdate:[…]`
 /// (`NOT (doctype=PR OR HFCOMOLD OR HECOMOLD)`). On ramène FR et EN ;
@@ -74,18 +86,22 @@ fn is_transient(status: u16) -> bool {
     status == 429 || (500..600).contains(&status)
 }
 
-/// HUDOC client.
-pub struct CedhClient {
+/// HUDOC client, on the Court's library or the Committee's.
+pub struct HudocClient {
     base_url: String,
+    /// `ECHR` or `ESC`, the library the conversion endpoint reads a body from.
+    library: &'static str,
+    /// The cache folder of the library's bodies, `cedh` or `hudoc-esc`.
+    dir: &'static str,
     client: ClientWithMiddleware,
-    /// Cache disque des corps HTML bruts (`<cache_dir>/cedh/bodies/{itemid}.html`).
+    /// Cache disque des corps HTML bruts (`<cache_dir>/<dir>/bodies/{itemid}.html`).
     /// Posé → [`Self::body_text`] lit le cache avant tout appel réseau et y écrit
     /// les corps 200. Découple le fetch (throttlé, une fois) de l'ingest (relecture
     /// locale, sans réseau — seul l'embedding reste). `None` → pas de cache.
     cache_dir: Option<std::path::PathBuf>,
 }
 
-impl CedhClient {
+impl HudocClient {
     /// Production client (base [`BASE_URL`]), through the egress gateway.
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
@@ -93,15 +109,40 @@ impl CedhClient {
                 "HUDOC is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
             ));
         }
-        Ok(Self::build(BASE_URL, Some(reqwest::Proxy::all(proxy)?)))
+        Ok(Self::build(
+            BASE_URL,
+            "ECHR",
+            CEDH_DIR,
+            Some(reqwest::Proxy::all(proxy)?),
+        ))
+    }
+
+    /// The European Committee of Social Rights' library, through the egress gateway.
+    pub fn esc(proxy: &str) -> Result<Self> {
+        if proxy.is_empty() {
+            return Err(SourceError::Invalid(
+                "HUDOC ESC is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+            ));
+        }
+        Ok(Self::build(
+            ESC_BASE_URL,
+            "ESC",
+            HUDOC_ESC_DIR,
+            Some(reqwest::Proxy::all(proxy)?),
+        ))
     }
 
     /// Client sur une base donnée (`base_url` normalisée, trailing `/` retiré).
     pub fn with_base_url(base_url: impl Into<String>) -> Self {
-        Self::build(base_url, None)
+        Self::build(base_url, "ECHR", CEDH_DIR, None)
     }
 
-    fn build(base_url: impl Into<String>, proxy: Option<reqwest::Proxy>) -> Self {
+    fn build(
+        base_url: impl Into<String>,
+        library: &'static str,
+        dir: &'static str,
+        proxy: Option<reqwest::Proxy>,
+    ) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         // No User-Agent. Cloudflare in front of HUDOC waves through what reads as an
         // HTTP library and challenges the rest.
@@ -124,12 +165,14 @@ impl CedhClient {
         .build();
         Self {
             base_url,
+            library,
+            dir,
             client,
             cache_dir: None,
         }
     }
 
-    /// Active le cache disque des corps sous `cache_dir` (`<cache_dir>/cedh/bodies/`).
+    /// Active le cache disque des corps sous `cache_dir` (`<cache_dir>/<dir>/bodies/`).
     pub fn with_body_cache(mut self, cache_dir: impl Into<std::path::PathBuf>) -> Self {
         self.cache_dir = Some(cache_dir.into());
         self
@@ -139,7 +182,7 @@ impl CedhClient {
     /// `[0-9-]+`, sûrs comme nom de fichier).
     fn body_cache_path(&self, itemid: &str) -> Option<std::path::PathBuf> {
         self.cache_dir.as_ref().map(|d| {
-            d.join(CEDH_DIR)
+            d.join(self.dir)
                 .join("bodies")
                 .join(format!("{itemid}.html"))
         })
@@ -155,29 +198,60 @@ impl CedhClient {
 
     /// A page of the documents of a year, raw `{resultcount, results:[{columns}]}`.
     pub async fn results_page(&self, year: i32, start: usize) -> Result<Value> {
-        self.query_page(year_query(year), start).await
+        self.echr_page(year_query(year), start).await
     }
 
     /// A page of the legal summaries of a year, in the shape of [`Self::results_page`].
     pub async fn legal_summaries_page(&self, year: i32, start: usize) -> Result<Value> {
-        self.query_page(legal_summaries_query(year), start).await
+        self.echr_page(legal_summaries_query(year), start).await
     }
 
     /// A page of the cases communicated to France, in the shape of [`Self::results_page`].
     pub async fn communicated_france_page(&self, start: usize) -> Result<Value> {
-        self.query_page(COMMUNICATED_FRANCE_QUERY.to_string(), start)
+        self.echr_page(COMMUNICATED_FRANCE_QUERY.to_string(), start)
             .await
     }
 
-    /// `sort` is mandatory: HUDOC answers 404 without it.
-    async fn query_page(&self, query: String, start: usize) -> Result<Value> {
+    async fn echr_page(&self, query: String, start: usize) -> Result<Value> {
+        self.query_page(query, SELECT_COLUMNS, "kpdate Descending", start, PAGE_SIZE)
+            .await
+    }
+
+    /// The Committee's documents beside its conclusions, each row's columns, every page read
+    /// until HUDOC's count is reached. HUDOC ESC lists a few documents twice, kept once.
+    pub async fn esc_documents(&self) -> Result<Vec<Value>> {
+        let mut rows: BTreeMap<String, Value> = BTreeMap::new();
+        let mut start = 0;
+        loop {
+            let page = self
+                .query_page(ESC_QUERY.to_string(), ESC_COLUMNS, "", start, ESC_PAGE_SIZE)
+                .await?;
+            let count = page["resultcount"].as_u64().unwrap_or(0) as usize;
+            let served = page["results"].as_array().map_or(0, Vec::len);
+            rows.extend(esc_rows(&page));
+            start += ESC_PAGE_SIZE;
+            if served == 0 || start >= count {
+                return Ok(rows.into_values().collect());
+            }
+        }
+    }
+
+    /// `sort` is mandatory at the Court's library: HUDOC answers 404 without it.
+    async fn query_page(
+        &self,
+        query: String,
+        select: &str,
+        sort: &str,
+        start: usize,
+        length: usize,
+    ) -> Result<Value> {
         let url = format!("{}/app/query/results", self.base_url);
         let params: [(&str, String); 5] = [
             ("query", query),
-            ("select", SELECT_COLUMNS.to_string()),
-            ("sort", "kpdate Descending".to_string()),
+            ("select", select.to_string()),
+            ("sort", sort.to_string()),
             ("start", start.to_string()),
-            ("length", PAGE_SIZE.to_string()),
+            ("length", length.to_string()),
         ];
         let mut last = (0u16, String::new());
         for attempt in 0..CEDH_RETRIES {
@@ -241,7 +315,7 @@ impl CedhClient {
         }
         let url = format!("{}/app/conversion/docx/html/body", self.base_url);
         let params: [(&str, String); 4] = [
-            ("library", "ECHR".to_string()),
+            ("library", self.library.to_string()),
             ("id", itemid.to_string()),
             ("filename", format!("{itemid}.docx")),
             ("logEvent", "False".to_string()),
@@ -363,6 +437,24 @@ pub fn parse_results(resp: &Value) -> (u64, Vec<CedhResult>) {
     (resultcount, out)
 }
 
+/// The rows of an ESC listing page by their `escdcidentifier`, the volatile `rank` dropped.
+fn esc_rows(resp: &Value) -> Vec<(String, Value)> {
+    resp["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let mut columns = item["columns"].clone();
+            let id = columns["escdcidentifier"].as_str()?.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            columns.as_object_mut()?.remove("rank");
+            Some((id, columns))
+        })
+        .collect()
+}
+
 /// Watermark CEDH par fond : dernière année dont la liste a été entièrement
 /// drainée. Variante CEDH du [`crate::dila::DilaManifest`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -428,7 +520,7 @@ mod tests {
 
     #[test]
     fn base_url_trailing_slash_trimmed() {
-        let c = CedhClient::with_base_url("https://x/");
+        let c = HudocClient::with_base_url("https://x/");
         assert_eq!(c.base_url, "https://x");
     }
 

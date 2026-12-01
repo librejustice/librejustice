@@ -6,7 +6,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     eyebrow: "MCP-Connector",
     heading: "Ihre KI, ",
     heading_em: "mit dem Recht verbunden.",
-    intro: "Verbinden Sie Claude, ChatGPT oder Ihren eigenen Agenten über das Protokoll MCP mit dem französischen Recht (Rechtsprechung und Erlasse). Gesucht wird nach Stichwörtern und nach Umformulierungen, direkt im Kontext Ihrer KI.",
+    intro: "Verbinden Sie Claude, ChatGPT oder Ihren eigenen Agenten über das Protokoll MCP mit Rechtsprechung und Erlassen. Gesucht wird nach Stichwörtern und nach Umformulierungen, direkt im Kontext Ihrer KI.",
     add_to_claude: "Zu Claude hinzufügen",
     add_to_chatgpt: "Zu ChatGPT hinzufügen",
     demo: "Demo",
@@ -81,19 +81,15 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
     ],
     skills_heading: "Skills",
     skills_intro: &[
-        Text("Zum Connector gehören zwei Skills: "),
-        Strong("recherche-jurisprudence"),
-        Text(" und "),
-        Strong("recherche-normes"),
-        Text(". Ein Skill ist eine Anleitung, die Ihr Agent liest, bevor er sucht: einen Entscheid vollständig lesen, bevor er ihn zitiert, die Fassung eines Erlasses heranziehen, die zum Zeitpunkt des Streits galt, die Fallstricke des Bestands umgehen. Der Connector funktioniert auch ohne, doch mit Skills sind die Antworten deutlich zuverlässiger."),
+        Text("Zum Connector gehört ein Skill: "),
+        Strong("legal-research"),
+        Text(". Ein Skill ist eine Anleitung, die Ihr Agent liest, bevor er sucht: einen Entscheid vollständig lesen, bevor er ihn zitiert, die Fassung eines Erlasses heranziehen, die zum Zeitpunkt des Streits galt, die Fallstricke des Bestands umgehen. Der Connector funktioniert auch ohne, doch mit dem Skill sind die Antworten deutlich zuverlässiger."),
     ],
     claude_web: "Claude Web",
     claude_web_steps: &[
         &[
             Text("Laden Sie den Skill herunter: "),
-            Download("/skills/recherche-jurisprudence.zip", "recherche-jurisprudence.zip"),
-            Text(" oder "),
-            Download("/skills/recherche-normes.zip", "recherche-normes.zip"),
+            Download("/skills/legal-research.zip", "legal-research.zip"),
             Text("."),
         ],
         &[
@@ -107,7 +103,7 @@ pub const MCP_GUIDE: McpGuideUi = McpGuideUi {
         ],
     ],
     chatgpt: "ChatGPT",
-    chatgpt_skills: "Die App aus dem Verzeichnis installiert die beiden Skills zusammen mit dem Connector.",
+    chatgpt_skills: "Die App aus dem Verzeichnis installiert ihre Skills zusammen mit dem Connector.",
     prompts_heading: "Beispielanfragen",
     prompts_intro: "Kopieren Sie diese Anfragen in Ihren KI-Client, um die Integration zu testen.",
     prompts: &[

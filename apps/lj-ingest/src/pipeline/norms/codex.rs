@@ -20,7 +20,8 @@ pub(super) struct Walked {
     pub published: Option<String>,
     pub checksum: u64,
     pub requests: usize,
-    /// The earliest day read, when the budget stopped the walk before the act's first state.
+    /// The earliest day read, when the budget or a state the Codex did not serve stopped the walk
+    /// before the act's first state.
     pub cut: Option<String>,
     versions: Vec<CodexVersion>,
 }
@@ -69,20 +70,31 @@ pub(super) fn cached_latest(cache: &Path, id: u64) -> Result<Option<lj_parse::Co
 }
 
 /// Reads today's state, then the day before the latest version start no state read yet explains,
-/// a dated state from the cache when it holds it, until the budget runs out.
+/// a dated state from the cache when it holds it, until the budget runs out or a state is not
+/// served, the history then starting at the earliest state read.
 pub(super) async fn walk(client: &CodexClient, id: u64, cache: &Path) -> Result<Walked> {
     let mut by_id: HashMap<u64, CodexVersion> = HashMap::new();
     let mut order: Vec<u64> = Vec::new();
     let (mut starts, mut walked) = (BTreeSet::new(), HashSet::new());
     let mut head: Option<(Option<String>, Option<String>, u64)> = None;
-    let mut day: Option<String> = None;
+    let (mut day, mut read): (Option<String>, Option<String>) = (None, None);
     let (mut requests, mut downloaded) = (0, 0);
     let mut cut = None;
     loop {
         let payload = match day.as_deref().map(|d| cached(cache, id, d)).transpose()? {
             Some(Some(payload)) => payload,
             _ => {
-                let payload = client.state(id, day.as_deref()).await?;
+                let payload = match client.state(id, day.as_deref()).await {
+                    Ok(payload) => payload,
+                    Err(e) if head.is_some() => {
+                        tracing::warn!(id, day = day.as_deref(), error = %e, "codex state not served, the walk stops");
+                        cut = Some(
+                            read.unwrap_or_else(|| chrono::Utc::now().date_naive().to_string()),
+                        );
+                        break;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
                 if let Some(d) = &day {
                     keep(cache, id, d, &payload)?;
                 }
@@ -117,7 +129,7 @@ pub(super) async fn walk(client: &CodexClient, id: u64, cache: &Path) -> Result<
         }
         let before = NaiveDate::parse_from_str(&next, "%Y-%m-%d")? - chrono::Duration::days(1);
         walked.insert(next);
-        day = Some(before.to_string());
+        read = day.replace(before.to_string());
     }
     let (adopted, published, checksum) = head.expect("the loop reads the current state first");
     Ok(Walked {

@@ -42,7 +42,7 @@ pub const NOTICES: NoticesUi = NoticesUi {
     follow_department: "Dieses Departement verfolgen",
     follow_text: "Zwei Feeds, ohne Konto und ohne Anmeldung: die Neuheiten in Ihrem Feedreader, die Fristen in Ihrem Kalender.",
     calendar: "Fristenkalender (ICS)",
-    merged: "Diese Ausschreibung wurde zusammengeführt: zum aktuellen Eintrag",
+    merged: "Zum aktuellen Eintrag dieser Ausschreibung",
     description_awarded,
     description_open,
     description_other,

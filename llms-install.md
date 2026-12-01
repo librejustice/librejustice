@@ -1,6 +1,6 @@
 # LibreJustice: agent install guide
 
-This guide is written for an AI agent installing LibreJustice on behalf of its user, typically inside a desktop app (ChatGPT Desktop, Claude Desktop…) or any agent able to edit its own configuration or run commands. LibreJustice is a remote MCP server for searching French and European case law and legal texts, plus two research skills.
+This guide is written for an AI agent installing LibreJustice on behalf of its user, typically inside a desktop app (ChatGPT Desktop, Claude Desktop…) or any agent able to edit its own configuration or run commands. LibreJustice is a remote MCP server for searching the case law, legal texts and official journals of European (France, Switzerland, Benelux, Monaco…) and African (Senegal, Morocco, Tunisia, Mali…) countries and Canada, plus a research skill.
 
 ## 1. Connect the MCP server
 
@@ -11,7 +11,7 @@ This guide is written for an AI agent installing LibreJustice on behalf of its u
 Claude and ChatGPT carry it in their directory. Hand your user the link rather than editing a configuration:
 
 - Claude (web, desktop, mobile): <https://claude.ai/directory/connectors/librejustice>
-- ChatGPT: <https://chatgpt.com/plugins/plugin_asdk_app_6a053194fe5c81918e1a3b98ab1f4d63>, which installs the two skills of step 2 along with the connector.
+- ChatGPT: <https://chatgpt.com/plugins/plugin_asdk_app_6a053194fe5c81918e1a3b98ab1f4d63>, which installs its skills along with the connector.
 
 Any client that reads a JSON MCP config: add to `mcpServers`:
 
@@ -19,7 +19,7 @@ Any client that reads a JSON MCP config: add to `mcpServers`:
 {"librejustice": {"type": "http", "url": "https://librejustice.fr/mcp"}}
 ```
 
-Agents with a plugin system (Claude Code, Codex): the plugin installs the connector and the skills together (then skip step 2):
+Agents with a plugin system (Claude Code, Codex): the plugin installs the connector and the skill together (then skip step 2):
 
 ```
 /plugin marketplace add librejustice/librejustice
@@ -31,15 +31,15 @@ codex plugin marketplace add librejustice/librejustice
 codex plugin add librejustice@librejustice
 ```
 
-## 2. Install the skills
+## 2. Install the skill
 
-The two skills teach the research method (read decisions in full before citing, fetch legal texts as of the relevant date, corpus traps). The connector works without them, but answers are markedly more reliable with them.
+The skill teaches the research method (read decisions in full before citing, fetch legal texts as of the relevant date, corpus traps). The connector works without it, but answers are markedly more reliable with it.
 
 ```
 npx skills add librejustice/librejustice
 ```
 
-or copy the `skills/recherche-jurisprudence` and `skills/recherche-normes` folders of this repository into the agent's skills directory.
+or copy the `skills/legal-research` folder of this repository into the agent's skills directory.
 
 ## 3. Verify
 

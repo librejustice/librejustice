@@ -348,6 +348,11 @@ impl Credential {
         self.secret.get("key")?.as_str()
     }
 
+    /// Where the credential is spent, when not at its provider's own endpoint.
+    pub fn url(&self) -> Option<&str> {
+        self.secret.get("url")?.as_str()
+    }
+
     /// The access token, for an OAuth credential.
     pub fn access_token(&self) -> Option<&str> {
         self.secret.get("access_token")?.as_str()

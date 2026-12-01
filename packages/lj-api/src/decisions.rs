@@ -10,7 +10,9 @@ use lj_dtos::{
     SimilarDecisionHit, SimilarDecisionsResponse,
 };
 use lj_parse::FromSourceFields;
-use lj_store::repository::{DecisionRepository, SimilarLegs, SimilarPanels};
+use lj_store::repository::{
+    similar_principe_in_scope, DecisionRepository, SimilarGraph, SimilarLegs, SimilarPanels,
+};
 use lj_vocab::DocumentKind;
 
 use tracing::instrument;
@@ -518,7 +520,11 @@ pub async fn get_decision(
               ARRAY(SELECT p.lang || ':' || p.text_status FROM decision_text p
                     WHERE p.decision_id = d.id ORDER BY {order}),
               sm.summary_lang,
-              d.kind
+              d.kind,
+              d.procedure_uid,
+              (SELECT ds5.source_fields->'META_JURI_JUDI'->'PUBLI_BULL'->>'#text' FROM decision_sources ds5
+                WHERE ds5.decision_id = d.id AND ds5.deleted_at IS NULL AND ds5.source = 'dila-cass'
+                LIMIT 1)
             FROM decisions d
             LEFT JOIN jurisdiction j ON j.code = d.jurisdiction_code
             LEFT JOIN LATERAL (
@@ -619,6 +625,14 @@ pub async fn get_decision(
     let judilibre_summary: Option<String> = row.get(29);
     let lang: Option<String> = row.get(32);
     let summary_lang: Option<String> = row.get(34);
+    let procedure_uid: Option<String> = row.get(36);
+    let bulletin: Option<String> = row.get(37);
+    let nature: Option<String> = source_fields.as_ref().and_then(|sf| {
+        sf.get("type")
+            .or_else(|| sf.pointer("/META_COMMUN/NATURE"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    });
     let texts: Vec<lj_dtos::DecisionText> = row
         .get::<_, Vec<String>>(33)
         .iter()
@@ -1222,6 +1236,21 @@ pub async fn get_decision(
             .and_then(lj_core::titles::docket_display)
             .as_deref(),
     );
+    let citation = lj_core::cite::decision_citation(&lj_core::cite::CitedDecision {
+        jurisdiction_type: &jur_type_raw,
+        jurisdiction_code: jurisdiction_code.as_deref(),
+        jurisdiction: &jur_display,
+        seat: seat_stored.as_ref(),
+        formation_paths: &formation_paths,
+        office_uid: office_uid.as_deref(),
+        procedure_uid: procedure_uid.as_deref(),
+        nature: nature.as_deref(),
+        date_lecture: date_lecture.as_deref(),
+        case_name: case_name.as_deref(),
+        docket_numbers: docket_numbers.as_deref().unwrap_or_default(),
+        publication_codes: &publication_codes,
+        bulletin: bulletin.as_deref(),
+    });
 
     let seat_path = crate::titles::seat_path_tag(&seat_paths);
 
@@ -1231,6 +1260,7 @@ pub async fn get_decision(
         jurisdiction_type: jur_type,
         court_names,
         title,
+        citation,
         case_name,
         paragraphs,
         paragraph_spans,
@@ -1795,7 +1825,7 @@ pub async fn decision_preview(
 
 /// Similar decisions in two panels for a `public_id`, the principe one (notable
 /// decisions on the same question of law) and the espece one (similar facts),
-/// `limit` each.
+/// `limit` each, drawn from the decision's jurisdiction scope.
 #[instrument(skip(state), fields(db.system = "postgresql", public_id = %public_id))]
 pub async fn similar_decisions(
     state: &AppState,
@@ -1811,7 +1841,8 @@ pub async fn similar_decisions(
             .await?
             .ok_or(ApiError::NotFound)?
     };
-    let legs = similar_legs(state, source_id, limit).await?;
+    let seats = crate::jurisdictions::similar_scope(&meta.seat_paths);
+    let legs = similar_legs(state, source_id, &seats, limit).await?;
     let panels = SimilarPanels::assemble(&meta, legs, limit);
 
     let mut by_id = hydrate_similar_hits(
@@ -1836,21 +1867,33 @@ pub async fn similar_decisions(
     })
 }
 
-/// The five legs at once on three connections of the pool.
-pub async fn similar_legs(state: &AppState, source_id: i64, limit: usize) -> Result<SimilarLegs> {
+/// The legs at once on three connections of the pool, drawn from `seats`; the
+/// principe legs only where `seats` can hold a notable decision.
+pub async fn similar_legs(
+    state: &AppState,
+    source_id: i64,
+    seats: &[String],
+    limit: usize,
+) -> Result<SimilarLegs> {
     let _permit = state
         .similar_permits
         .acquire()
         .await
         .map_err(|e| ApiError::Internal(format!("similar semaphore: {e}")))?;
+    let principe_in_scope = similar_principe_in_scope(seats);
     let espece = async {
         let conn = state.pool.get().await?;
-        let ids = DecisionRepository::new(&conn)
-            .similar_espece_knn(source_id, limit, state.settings.vchord_probes)
+        let repo = DecisionRepository::new(&conn);
+        let ids = repo
+            .similar_espece_knn(source_id, seats, limit, state.settings.vchord_probes)
             .await?;
-        Ok::<_, ApiError>(ids)
+        let chronology = repo.similar_chronology(source_id).await?;
+        Ok::<_, ApiError>((ids, chronology))
     };
     let principe = async {
+        if !principe_in_scope {
+            return Ok(Vec::new());
+        }
         let conn = state.pool.get().await?;
         let ids = DecisionRepository::new(&conn)
             .similar_principe_knn(source_id, limit)
@@ -1858,17 +1901,24 @@ pub async fn similar_legs(state: &AppState, source_id: i64, limit: usize) -> Res
         Ok::<_, ApiError>(ids)
     };
     let graph = async {
+        if !principe_in_scope {
+            return Ok(SimilarGraph {
+                direct: Vec::new(),
+                idf: Vec::new(),
+            });
+        }
         let conn = state.pool.get().await?;
         let graph = DecisionRepository::new(&conn)
             .similar_graph(source_id, limit)
             .await?;
         Ok::<_, ApiError>(graph)
     };
-    let (espece_knn, principe_knn, graph) = tokio::try_join!(espece, principe, graph)?;
+    let ((espece_knn, chronology), principe_knn, graph) =
+        tokio::try_join!(espece, principe, graph)?;
     Ok(SimilarLegs {
         direct: graph.direct,
         idf: graph.idf,
-        chronology: graph.chronology,
+        chronology,
         principe_knn,
         espece_knn,
     })
@@ -1900,12 +1950,14 @@ async fn hydrate_similar_hits(
               d.formation_paths,
               d.publication_codes,
               {summary},
-              {bounds}
+              {bounds},
+              {summary_lang}
             FROM decisions d
             WHERE d.id = ANY($1)
             ",
                 summary = lj_store::repository::pick::summary("d", "$2"),
-                bounds = lj_store::repository::pick::summary_bounds("d", "$2")
+                bounds = lj_store::repository::pick::summary_bounds("d", "$2"),
+                summary_lang = lj_store::repository::pick::summary_lang("d", "$2")
             ),
             &[&ids, &lang],
         )
@@ -1928,6 +1980,7 @@ async fn hydrate_similar_hits(
         let (summary_quote, summary_body) = lj_store::repository::pick::bounds(row.get(10));
         let (summary, summary_quote, summary_body) =
             listed_summary(row.get(9), summary_quote, summary_body);
+        let summary_lang = summary.as_ref().and(row.get::<_, Option<String>>(11));
 
         hits.insert(
             internal_id,
@@ -1948,6 +2001,7 @@ async fn hydrate_similar_hits(
                 summary,
                 summary_quote,
                 summary_body,
+                summary_lang,
             },
         );
     }

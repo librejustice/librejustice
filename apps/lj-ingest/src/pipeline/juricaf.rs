@@ -214,11 +214,15 @@ impl Loader {
     /// or a PDF's text layer, else its OCR, Mistral's answer kept beside it, an OHADATA file cut
     /// to its decision.
     async fn recovered(&self, slug: &str) -> Result<Option<Recovered>> {
-        let Some(url) = self.bucket.get(&key::juricaf(slug, "url")).await? else {
+        let Some(url) = self.bucket.get_zstd(&key::juricaf(slug, "url.zst")).await? else {
             return Ok(None);
         };
-        let url = String::from_utf8(url.to_vec())?.trim().to_string();
-        let text = match self.bucket.get(&key::juricaf(slug, "html")).await? {
+        let url = String::from_utf8(url)?.trim().to_string();
+        let text = match self
+            .bucket
+            .get_zstd(&key::juricaf(slug, "html.zst"))
+            .await?
+        {
             Some(page) => archived_text(&page),
             None => {
                 let pdf = self
@@ -248,13 +252,13 @@ impl Loader {
             return Ok(decision(raw).map(|text| reflow_page_text(&text)));
         }
         let answer = key::ocr(&key::juricaf(slug, "pdf"));
-        let cached = key::juricaf(slug, "ocr.md");
+        let cached = key::juricaf(slug, "ocr.md.zst");
         let markdown = if let Some(pages) =
             ocr::kept::<Vec<serde_json::Value>>(&self.bucket, &answer).await?
         {
             ocr::text(&pages)
-        } else if let Some(markdown) = self.bucket.get(&cached).await? {
-            String::from_utf8(markdown.to_vec())?
+        } else if let Some(markdown) = self.bucket.get_zstd(&cached).await? {
+            String::from_utf8(markdown)?
         } else {
             let Some(ocr) = &self.ocr else {
                 tracing::warn!(slug, "juricaf: a scan waits for a Mistral key");
@@ -521,6 +525,13 @@ fn halves(from: NaiveDate, to: NaiveDate) -> Option<[(NaiveDate, NaiveDate); 2]>
     ])
 }
 
+/// A country a primary source serves some courts of, read court by court.
+fn by_court(country: &str) -> bool {
+    SERVED_ELSEWHERE
+        .iter()
+        .any(|(c, court)| *c == country && court.is_some())
+}
+
 /// The searches a country is read by: none, the country whole, or each of its courts no primary
 /// source serves. `--country` reads a country a primary source serves whole, never a court one
 /// serves.
@@ -532,10 +543,7 @@ fn searches<'a>(country: &str, courts: &'a [Court], given: &[String]) -> Vec<Opt
     if !read {
         return Vec::new();
     }
-    if !SERVED_ELSEWHERE
-        .iter()
-        .any(|(c, court)| *c == country && court.is_some())
-    {
+    if !by_court(country) {
         return vec![None];
     }
     courts
@@ -607,7 +615,6 @@ async fn listed(
 async fn imported_since(
     client: &JuricafClient,
     dir: &Path,
-    courts: &[Court],
     given: &[String],
     cursor: Option<NaiveDate>,
     today: NaiveDate,
@@ -622,9 +629,17 @@ async fn imported_since(
             _ => break,
         }
     }
+    imports.retain(|i| cursor.is_none_or(|c| i.day >= c));
+    // The statistics page takes 30 s to over 60 s to render, past which the egress gateway cuts
+    // the connection: it is read only for a country listed court by court.
+    let courts = if imports.iter().any(|i| by_court(&i.country)) {
+        client.courts().await?
+    } else {
+        Vec::new()
+    };
     let mut wanted = BTreeSet::new();
-    for import in imports.iter().filter(|i| cursor.is_none_or(|c| i.day >= c)) {
-        for court in searches(&import.country, courts, given) {
+    for import in &imports {
+        for court in searches(&import.country, &courts, given) {
             for slug in listed(client, &import.country, court, Some(import.day)).await? {
                 if due(dir, &slug, Some(import.day))? {
                     wanted.insert(slug);
@@ -688,9 +703,8 @@ pub async fn sync_juricaf(countries: &[String], full: bool, list: bool) -> Resul
     let settings = Settings::from_env()?;
     let dir = pages_dir(&settings);
     let client = JuricafClient::new(&settings.egress_proxy)?;
-    let courts = client.courts().await?;
     if list {
-        for court in &courts {
+        for court in &client.courts().await? {
             println!("{}\t{}\t{}", court.count, court.country, court.court);
         }
         return Ok(());
@@ -705,7 +719,7 @@ pub async fn sync_juricaf(countries: &[String], full: bool, list: bool) -> Resul
     let today = Utc::now().date_naive();
     let cursor_path = cursor_path(&settings);
     let wanted = if full {
-        stock(&client, &dir, &courts, countries).await?
+        stock(&client, &dir, &client.courts().await?, countries).await?
     } else {
         let cursor = match std::fs::read_to_string(&cursor_path) {
             Ok(day) => Some(NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d")?),
@@ -715,7 +729,7 @@ pub async fn sync_juricaf(countries: &[String], full: bool, list: bool) -> Resul
             }
             Err(e) => return Err(e.into()),
         };
-        imported_since(&client, &dir, &courts, countries, cursor, today).await?
+        imported_since(&client, &dir, countries, cursor, today).await?
     };
     let wanted: Vec<String> = wanted.into_iter().collect();
     tracing::info!(full, wanted = wanted.len(), dir = %dir.display(), "juricaf sync: pages to fetch");

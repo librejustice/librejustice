@@ -5,8 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
+use chrono::NaiveDate;
 use lj_bucket::{key, Bucket};
 use lj_dtos::{EntityDocumentDto, EntityDocumentsResponse};
+use lj_store::repository::{DecisionRepository, InpiDeedFilter, InpiDeedHit};
 use reqwest::StatusCode;
 use serde::Deserialize;
 
@@ -18,9 +20,11 @@ use crate::typed_cache::TypedCache;
 
 const RNE: &str = "https://registre-national-entreprises.inpi.fr/api";
 /// Daily cap on INPI calls.
-const CALLS_PER_DAY: u32 = 5_000;
+const CALLS_PER_DAY: u32 = 1_000;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const LISTINGS: u64 = 5_000;
+/// A scanned deed's text layer is empty or a stamp: fewer letters than this a page is no text.
+const LETTERS_PER_PAGE: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -124,6 +128,10 @@ impl Inpi {
             .bytes()
             .await
             .map_err(|e| upstream("download body", &e))?;
+        if !bytes.starts_with(b"%PDF") {
+            tracing::warn!(object, "inpi served no PDF");
+            return Err(ApiError::BadGateway("INPI".to_string()));
+        }
         self.bucket
             .put(&object, bytes.clone())
             .await
@@ -197,10 +205,171 @@ pub async fn documents(state: &AppState, ns: &str, id: &str) -> Result<EntityDoc
 pub async fn file(state: &AppState, ns: &str, id: &str, kind: &str, doc: &str) -> Result<Bytes> {
     let (inpi, siren) = target(state, ns, id)?;
     let kind = Kind::parse(kind).ok_or(ApiError::NotFound)?;
-    if doc.is_empty() || doc.len() > 64 || !doc.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    if !doc_shaped(doc) {
         return Err(ApiError::NotFound);
     }
     inpi.file(siren, kind, doc).await
+}
+
+/// A deed's uid among the notices, `rne:{siren}-{id}`.
+pub fn deed_uid(siren: &str, id: &str) -> String {
+    format!("{}:{siren}-{id}", lj_mcp_tools::DEED_FUND)
+}
+
+/// The SIREN and the id a deed's uid names.
+pub fn parse_deed_uid(uid: &str) -> Option<(&str, &str)> {
+    let (fund, rest) = uid.split_once(':')?;
+    let (siren, id) = rest.split_once('-')?;
+    (fund == lj_mcp_tools::DEED_FUND && siren_shaped(siren) && doc_shaped(id))
+        .then_some((siren, id))
+}
+
+/// The deed's PDF on the site.
+pub fn deed_file(siren: &str, id: &str) -> String {
+    file_path(siren, Kind::Acte, id)
+}
+
+fn file_path(siren: &str, kind: Kind, id: &str) -> String {
+    format!(
+        "/internal/entity/siren/{siren}/documents/{}/{id}",
+        kind.slug()
+    )
+}
+
+/// The deeds a search finds among those the harvest listed, or in the INPI's listing for a
+/// company it has not, paid from the app's calls. Returns the total and the hits.
+pub async fn search(
+    state: &AppState,
+    filter: &InpiDeedFilter<'_>,
+    limit: i64,
+) -> Result<(i64, Vec<InpiDeedHit>)> {
+    let conn = state.pool.get().await?;
+    let repo = DecisionRepository::new(&conn);
+    if let Some(siren) = filter.siren {
+        let (listed, company) = repo.inpi_company(siren).await?;
+        if !listed {
+            drop(conn);
+            return listed_live(state, siren, company, filter, limit).await;
+        }
+    }
+    let total = repo.inpi_deed_total(filter).await?;
+    let mut hits = repo.inpi_deed_search(filter, limit).await?;
+    for hit in &mut hits {
+        hit.excerpt = hit.excerpt.as_deref().map(crate::journals_raa::unescape);
+    }
+    Ok((total, hits))
+}
+
+/// The company's public deeds as the INPI lists them, newest first, those whose label holds
+/// every word of the filter's text.
+async fn listed_live(
+    state: &AppState,
+    siren: &str,
+    company: Option<String>,
+    filter: &InpiDeedFilter<'_>,
+    limit: i64,
+) -> Result<(i64, Vec<InpiDeedHit>)> {
+    let (inpi, siren) = target(state, "siren", siren)?;
+    let filed = inpi.filed(siren).await?;
+    let words: Vec<String> = filter
+        .text
+        .map(|t| t.split_whitespace().map(lj_fold::fold).collect())
+        .unwrap_or_default();
+    let mut hits: Vec<InpiDeedHit> = filed
+        .actes
+        .iter()
+        .map(|a| InpiDeedHit {
+            inpi_id: a.id.clone(),
+            siren: siren.to_string(),
+            filed: a
+                .date_depot
+                .as_deref()
+                .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()),
+            title: acte_label(a),
+            company: company.clone(),
+            page: None,
+            excerpt: None,
+        })
+        .filter(|h| {
+            let label = lj_fold::fold(&h.title);
+            words.iter().all(|w| label.contains(w.as_str()))
+                && filter
+                    .from
+                    .is_none_or(|from| h.filed.is_some_and(|f| f >= from))
+                && filter.to.is_none_or(|to| h.filed.is_some_and(|f| f <= to))
+        })
+        .collect();
+    hits.sort_by_key(|h| std::cmp::Reverse(h.filed));
+    let total = hits.len() as i64;
+    hits.truncate(usize::try_from(limit).unwrap_or(0));
+    Ok((total, hits))
+}
+
+/// A deed read whole: its row, its page count, and its text layer, a form feed closing each
+/// page, `None` for a scan.
+pub struct DeedRead {
+    pub deed: InpiDeedHit,
+    pub pages: usize,
+    pub text: Option<String>,
+}
+
+pub async fn read(state: &AppState, siren: &str, id: &str) -> Result<DeedRead> {
+    let (inpi, siren) = target(state, "siren", siren)?;
+    let conn = state.pool.get().await?;
+    let repo = DecisionRepository::new(&conn);
+    let row = repo.inpi_deed(siren, id).await?;
+    let company = match row {
+        Some(_) => None,
+        None => repo.inpi_company(siren).await?.1,
+    };
+    drop(conn);
+    let deed = match row {
+        Some(deed) => deed,
+        None => {
+            let filter = InpiDeedFilter::default();
+            let (_, hits) = listed_live(state, siren, company, &filter, i64::MAX).await?;
+            hits.into_iter()
+                .find(|h| h.inpi_id == id)
+                .ok_or(ApiError::NotFound)?
+        }
+    };
+    let out = pdftotext(&inpi.file(siren, Kind::Acte, id).await?).await?;
+    let pages = out.matches('\u{c}').count().max(1);
+    let letters = out.chars().filter(|c| c.is_alphabetic()).count();
+    Ok(DeedRead {
+        deed,
+        pages,
+        text: (letters >= LETTERS_PER_PAGE * pages).then_some(out),
+    })
+}
+
+async fn pdftotext(pdf: &[u8]) -> Result<String> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = tokio::process::Command::new("pdftotext")
+        .args(["-q", "-enc", "UTF-8", "-", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| ApiError::Internal(format!("pdftotext: {e}")))?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let bytes = pdf.to_vec();
+    let writer = tokio::spawn(async move { stdin.write_all(&bytes).await });
+    let out = child
+        .wait_with_output()
+        .await
+        .map_err(|e| ApiError::Internal(format!("pdftotext: {e}")))?;
+    let _ = writer.await;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn siren_shaped(id: &str) -> bool {
+    id.len() == 9 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn doc_shaped(doc: &str) -> bool {
+    !doc.is_empty() && doc.len() <= 64 && doc.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn target<'a>(state: &'a AppState, ns: &str, id: &'a str) -> Result<(&'a Inpi, &'a str)> {
@@ -208,7 +377,7 @@ fn target<'a>(state: &'a AppState, ns: &str, id: &'a str) -> Result<(&'a Inpi, &
         .inpi
         .as_deref()
         .ok_or_else(|| ApiError::Unavailable("documents INPI".to_string()))?;
-    if ns != "siren" || id.len() != 9 || !id.bytes().all(|b| b.is_ascii_digit()) {
+    if ns != "siren" || !siren_shaped(id) {
         return Err(ApiError::NotFound);
     }
     Ok((inpi, id))
@@ -302,12 +471,7 @@ impl Filed {
     }
 
     fn present(&self, siren: &str) -> EntityDocumentsResponse {
-        let url = |kind: Kind, id: &str| {
-            format!(
-                "/internal/entity/siren/{siren}/documents/{}/{id}",
-                kind.slug()
-            )
-        };
+        let url = |kind: Kind, id: &str| file_path(siren, kind, id);
         let comptes = newest_first(
             self.bilans
                 .iter()

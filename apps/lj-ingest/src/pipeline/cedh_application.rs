@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use lj_extract::cedh::{introduced_on, CedhFacts};
 use lj_extract::chrono::ChronoSnapshot;
-use lj_sources::cedh::{parse_results, CedhClient, CedhResult, PAGE_SIZE};
+use lj_sources::cedh::{parse_results, CedhResult, HudocClient, PAGE_SIZE};
 use lj_store::repository::{CedhApplicationRow, DecisionRepository};
 
 use crate::config::Settings;
@@ -14,7 +14,7 @@ pub async fn ingest_cedh_applications() -> Result<()> {
     let pool = super::europe::europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let repo = DecisionRepository::new(&conn);
-    let client = CedhClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
+    let client = HudocClient::new(&settings.egress_proxy)?.with_body_cache(settings.cache_dir());
     let rows = communicated(&client).await?;
     let held = repo.cedh_application_itemids().await?;
     let snap = chrono_snapshot(&repo).await?;
@@ -60,7 +60,7 @@ pub async fn ingest_cedh_applications() -> Result<()> {
     Ok(())
 }
 
-async fn communicated(client: &CedhClient) -> Result<Vec<CedhResult>> {
+async fn communicated(client: &HudocClient) -> Result<Vec<CedhResult>> {
     let first = client
         .communicated_france_page(0)
         .await

@@ -19,15 +19,18 @@ pub(crate) const DILA_DIR: &str = "dila";
 pub(crate) const JUDILIBRE_DIR: &str = "judilibre";
 pub(crate) const OPENDATA_DIR: &str = "opendata_conseil_etat";
 pub(crate) const CEDH_DIR: &str = "cedh";
+pub(crate) const HUDOC_ESC_DIR: &str = "hudoc-esc";
 pub(crate) const CNDA_DIR: &str = "cnda";
 pub(crate) const DDD_DIR: &str = "ddd";
 pub(crate) const ADLC_DIR: &str = "adlc";
 pub(crate) const AMF_DIR: &str = "amf";
+pub(crate) const CADA_DIR: &str = "cada";
 pub(crate) const JURADM_SITE_DIR: &str = "juradm-site";
 pub(crate) const CJUE_DIR: &str = "cjue";
 pub(crate) const EU_LAW_DIR: &str = "eu_law";
 pub(crate) const PRESSE_DIR: &str = "presse";
 pub(crate) const DECP_DIR: &str = "decp";
+pub(crate) const INPI_DIR: &str = "inpi";
 
 /// Résout et compose les chemins sous `state_dir`.
 #[derive(Debug, Clone)]
@@ -128,6 +131,11 @@ impl StatePaths {
         self.cache().join(AMF_DIR)
     }
 
+    /// `ingest/cache/cada`, the CADA's data.gouv file.
+    pub fn cada(&self) -> PathBuf {
+        self.cache().join(CADA_DIR)
+    }
+
     /// `ingest/cache/juradm-site`, the items read on the sites of the administrative courts.
     pub fn juradm_site(&self) -> PathBuf {
         self.cache().join(JURADM_SITE_DIR)
@@ -154,6 +162,11 @@ impl StatePaths {
     /// commande publique, un fichier par fenêtre de notification.
     pub fn decp(&self) -> PathBuf {
         self.cache().join(DECP_DIR)
+    }
+
+    /// `ingest/cache/inpi`, the companies whose deeds were listed at the INPI.
+    pub fn inpi(&self) -> PathBuf {
+        self.cache().join(INPI_DIR)
     }
 }
 

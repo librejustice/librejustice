@@ -18,7 +18,7 @@ use tokio::signal::unix::{signal, SignalKind};
 use anyhow::{anyhow, bail, Result};
 use lj_llm::codex;
 use lj_llm::gemini::{GeminiClient, GeminiError};
-use lj_llm::luna::{LunaClient, LunaError, LunaSeat};
+use lj_llm::luna::{self, Login, LunaClient, LunaError, LunaSeat};
 use lj_store::repository::{
     CollageRow, Credential, DecisionRepository, MissingSummaryRow, PickedText, StoredSummary,
     SummaryContext,
@@ -323,6 +323,9 @@ impl Pool {
     }
 }
 
+/// What a refused answer's log line carries of it.
+const REFUSED_ANSWER_CHARS: usize = 1_200;
+
 /// What the model is asked for on a decision, and what its answer becomes.
 ///
 /// Two shapes, because a decision whose court published its own commentary does not
@@ -371,7 +374,10 @@ impl Work {
         };
         match written {
             Some(written) => Attempt::Written(written),
-            None => Attempt::Failed("answer without its opening and body lines".to_string()),
+            None => Attempt::Failed(format!(
+                "answer without its opening and body lines: {:?}",
+                raw.chars().take(REFUSED_ANSWER_CHARS).collect::<String>()
+            )),
         }
     }
 
@@ -591,6 +597,13 @@ async fn pull(
             }
             Attempt::Failed(err) => {
                 job.attempts += 1;
+                tracing::warn!(
+                    decision_id = job.decision_id,
+                    engine = engine.code(),
+                    attempt = job.attempts,
+                    error = %err,
+                    "summary_refused"
+                );
                 if job.attempts >= MAX_ATTEMPTS {
                     tracing::error!(
                         decision_id = job.decision_id,
@@ -674,8 +687,10 @@ pub async fn backfill_summaries(
     langs: &[String],
     reader: Option<&str>,
     stop_after: Option<std::time::Duration>,
+    max_in_flight: Option<u16>,
 ) -> Result<()> {
     let stop_at = stop_after.map(|after| std::time::Instant::now() + after);
+    let in_flight_cap = max_in_flight.map_or(usize::MAX, usize::from);
     let langs: Vec<&str> = langs.iter().map(String::as_str).collect();
     let _run = Run::start();
     let settings = Settings::from_env()?;
@@ -765,6 +780,7 @@ pub async fn backfill_summaries(
         luna_seats,
         pools = pools.len(),
         drivers,
+        max_in_flight,
         "summary_backfill_pools"
     );
 
@@ -947,11 +963,11 @@ pub async fn backfill_summaries(
             pools
                 .iter()
                 .filter(|p| p.rank() == 0)
-                .map(|p| p.drivers(jobs))
+                .map(|p| p.drivers(jobs).min(in_flight_cap))
                 .sum(),
         ));
         for pool in &pools {
-            for _ in 0..pool.drivers(jobs) {
+            for _ in 0..pool.drivers(jobs).min(in_flight_cap) {
                 running.push(tokio::spawn(drive(
                     Arc::clone(pool),
                     Arc::clone(&queue),
@@ -1065,7 +1081,8 @@ pub async fn backfill_summaries(
 ///
 /// This is a priority and not a rotation: `Ledger::reserve` takes the first seat
 /// that can pay, so the head absorbs everything its bucket admits. A seat the
-/// endpoint will not answer for goes last rather than stopping the run.
+/// endpoint will not answer for goes last rather than stopping the run, and so does
+/// a relay, which shows no window.
 async fn by_expiry(seats: Vec<LunaSeat>) -> Vec<LunaSeat> {
     let http = match reqwest::Client::builder()
         .user_agent("librejustice-ingest")
@@ -1076,7 +1093,15 @@ async fn by_expiry(seats: Vec<LunaSeat>) -> Vec<LunaSeat> {
     };
     let mut keyed: Vec<(i64, i64, LunaSeat)> = Vec::with_capacity(seats.len());
     for seat in seats {
-        let key = match codex::usage(&http, &seat.access_token, &seat.account_id).await {
+        let read = match &seat.login {
+            Login::Seat {
+                account_id,
+                access_token,
+                ..
+            } => codex::usage(&http, access_token, account_id).await,
+            Login::Key(_) => Err(anyhow!("a relay key reads no window")),
+        };
+        let key = match read {
             Ok(usage) => usage
                 .windows()
                 .first()
@@ -1113,11 +1138,18 @@ async fn luna_client(
             .map(|(_, cap)| *cap)
     };
     let seat_of = |c: &Credential| {
+        let login = match c.kind.as_str() {
+            "oauth" => Login::Seat {
+                account_id: c.account.clone()?,
+                access_token: c.access_token()?.to_string(),
+                refresh_token: c.refresh_token()?.to_string(),
+            },
+            _ => Login::Key(c.api_key()?.to_string()),
+        };
         Some(LunaSeat {
             fingerprint: c.fingerprint.clone(),
-            account_id: c.account.clone()?,
-            access_token: c.access_token()?.to_string(),
-            refresh_token: c.refresh_token()?.to_string(),
+            url: c.url().unwrap_or(luna::DEFAULT_URL).to_string(),
+            login,
             cap_percent: cap_of(c),
         })
     };
@@ -1160,7 +1192,15 @@ async fn reopened(repo: &DecisionRepository<'_>, parked: Vec<LunaSeat>) -> Resul
         .build()?;
     let mut back = Vec::new();
     for seat in parked {
-        let Ok(usage) = codex::usage(&http, &seat.access_token, &seat.account_id).await else {
+        let Login::Seat {
+            account_id,
+            access_token,
+            ..
+        } = &seat.login
+        else {
+            continue;
+        };
+        let Ok(usage) = codex::usage(&http, access_token, account_id).await else {
             continue;
         };
         let used: Vec<f64> = usage.windows().iter().map(|w| w.used_percent).collect();

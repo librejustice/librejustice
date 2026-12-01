@@ -102,7 +102,10 @@ fn auth_error(code: &str) -> Option<&'static str> {
         "google_sans_email" | "microsoft_sans_email" => {
             "Dit account geeft geen e-mailadres vrij: er kan geen LibreJustice-account mee worden aangemaakt."
         }
-        "id_token_invalide" | "etat_invalide" => "Het inloggen is niet gelukt. Probeer het opnieuw.",
+        "id_token_invalide" | "etat_invalide" | "provider_error" => "Het inloggen is niet gelukt. Probeer het opnieuw.",
+        "consent_declined" => {
+            "Er is geen toegang verleend. Als uw organisatie toestemming van een beheerder vereist, log dan in per e-mail."
+        }
         "tour_expire" => "Deze inlogpoging is verlopen of al gebruikt. Begin opnieuw.",
         "google_non_configure" | "microsoft_non_configure" => {
             "Deze inlogmethode is momenteel niet beschikbaar."

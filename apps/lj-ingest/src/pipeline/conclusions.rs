@@ -34,8 +34,7 @@ pub(super) async fn put_texts(
 ) -> Result<()> {
     for (lang, text) in texts {
         let key = lj_bucket::key::conclusions_text(source, uid, lang);
-        let packed = zstd::encode_all(text.as_bytes(), zstd::DEFAULT_COMPRESSION_LEVEL)?;
-        bucket.put(&key, packed).await?;
+        bucket.put_zstd(&key, text.as_bytes()).await?;
         if !bucket.contains(&key).await? {
             return Err(anyhow!("{key}: absent from the bucket after its put"));
         }
@@ -94,12 +93,12 @@ pub async fn page_cjue_conclusions(dry_run: bool) -> Result<()> {
                 let eu = eu_of_iso_639_1(&iso)
                     .ok_or_else(|| anyhow!("{}: language {iso}", opinion.celex))?;
                 let key = lj_bucket::key::conclusions_text(EUR_LEX, &opinion.celex, &iso);
-                let Some(packed) = bucket.get(&key).await? else {
+                let Some(text) = bucket.get_zstd(&key).await? else {
                     missing += 1;
                     tracing::warn!(celex = %opinion.celex, lang = %iso, "conclusions page: no text in the bucket");
                     continue;
                 };
-                let text = String::from_utf8(zstd::decode_all(&packed[..])?)?;
+                let text = String::from_utf8(text)?;
                 texts += 1;
                 if opinion.retired.is_none() {
                     fields["resource_obtained_language"] = serde_json::json!(eu);

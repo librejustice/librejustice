@@ -15,7 +15,7 @@
 use anyhow::{anyhow, Result};
 use lj_vocab::passage_zones::{ANNEXES, SUMMARY, TEXT};
 use lj_vocab::tokens::chars_per_token_safe;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub const DEFAULT_CHUNK_TOKENS: usize = 8192;
 
@@ -118,6 +118,60 @@ pub fn norm_passages(
         NORM_PASSAGE_TOKENS,
         tokenizer,
     )
+}
+
+/// Share of a passage's bytes on rows of cells split by ` | ` from which it is a table.
+const TABLE_ROWS: f64 = 0.5;
+/// Share of a table's bytes in distinct cells of [`PROSE_WORDS`] words under which it is data:
+/// 9% of the passages of the norms past 64 KB fall under it, tables of descriptions from 0.18.
+const TABLE_PROSE: f64 = 0.15;
+const PROSE_WORDS: usize = 4;
+
+/// The passages of a version worth a vector: its first, which names it, and each
+/// following one but a table of data, rows of codes, figures and repeated labels.
+pub fn norm_embedded(passages: Vec<Chunk>) -> Vec<Chunk> {
+    passages
+        .into_iter()
+        .enumerate()
+        .filter(|(i, c)| *i == 0 || !data_table(&c.body))
+        .map(|(_, c)| c)
+        .collect()
+}
+
+fn data_table(body: &str) -> bool {
+    let mut seen = HashSet::new();
+    let (mut rows, mut prose) = (0, 0);
+    for line in body.split('\n') {
+        if line.contains(" | ") {
+            rows += line.len();
+        }
+        for cell in line.split(" | ") {
+            if words(cell) >= PROSE_WORDS
+                && seen.insert(
+                    cell.to_lowercase()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            {
+                prose += cell.len();
+            }
+        }
+    }
+    let bytes = body.len() as f64;
+    rows as f64 >= TABLE_ROWS * bytes && (prose as f64) < TABLE_PROSE * bytes
+}
+
+/// Runs of two letters or more.
+fn words(cell: &str) -> usize {
+    let (mut n, mut run) = (0, 0);
+    for c in cell.chars() {
+        run = if c.is_alphabetic() { run + 1 } else { 0 };
+        if run == 2 {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// `body` cut behind `prefix` as a decision is, in passages of `tokens`: in
@@ -566,33 +620,68 @@ fn room(prep: &Prepared) -> Result<usize> {
         })
 }
 
-/// The cuts of the DP at the smallest feasible number of chunks.
+/// Rooms past which a text is cut span by span, the DP growing with the square of
+/// a text: 4.25M chars take 31 s and 400 MB whole, 3 s in spans.
+const SPAN_ROOMS: usize = 64;
+
+/// The cuts of the DP at the smallest feasible number of chunks, made span by
+/// span past [`SPAN_ROOMS`] rooms.
 fn least_cuts(prep: &Prepared, params: &ChunkerParams) -> Result<Vec<usize>> {
     let room = room(prep)?;
-    if prep.t_total <= room {
-        return Ok(vec![0, prep.t_total]);
+    let infeasible = || {
+        anyhow!(
+            "chunker DP infeasible: T={} K={} prefix={}",
+            prep.t_total,
+            prep.k,
+            prep.pi
+        )
+    };
+    let mut cuts = vec![0];
+    for (a, b) in spans(&prep.cands, &prep.rhos, prep.t_total, room).ok_or_else(infeasible)? {
+        let (lo, hi) = (
+            prep.cands.partition_point(|&s| s < a),
+            bisect_right(&prep.cands, b),
+        );
+        let s: Vec<usize> = prep.cands[lo..hi].iter().map(|&s| s - a).collect();
+        let span = span_cuts(&s, &prep.rhos[lo..hi], b - a, prep.k, room, params)
+            .ok_or_else(infeasible)?;
+        cuts.extend(span[1..].iter().map(|&c| c + a));
     }
-    let n_lo = prep.t_total.div_ceil(room).max(2);
-    (n_lo..n_lo + 50)
-        .find_map(|n| {
-            dp_for_n(
-                &prep.cands,
-                &prep.rhos,
-                n,
-                prep.t_total,
-                prep.k,
-                room,
-                params,
-            )
-        })
-        .ok_or_else(|| {
-            anyhow!(
-                "chunker DP infeasible: T={} K={} prefix={}",
-                prep.t_total,
-                prep.k,
-                prep.pi
-            )
-        })
+    Ok(cuts)
+}
+
+/// `[0, t]` in spans of at most [`SPAN_ROOMS`] rooms, each ending on the least-penalty candidate
+/// of its last room; `None` when that room holds none, which no chunk can cross.
+fn spans(s: &[usize], rho: &[f64], t: usize, room: usize) -> Option<Vec<(usize, usize)>> {
+    let width = SPAN_ROOMS * room;
+    let mut spans = Vec::new();
+    let mut a = 0;
+    while t - a > width {
+        let b = (bisect_right(s, a + width - room)..bisect_right(s, a + width))
+            .min_by(|&x, &y| rho[x].total_cmp(&rho[y]).then(y.cmp(&x)))
+            .map(|j| s[j])?;
+        spans.push((a, b));
+        a = b;
+    }
+    spans.push((a, t));
+    Some(spans)
+}
+
+/// The cuts of `[0, t]` among the candidates `s` at the smallest feasible
+/// number of chunks.
+fn span_cuts(
+    s: &[usize],
+    rho: &[f64],
+    t: usize,
+    k: usize,
+    room: usize,
+    params: &ChunkerParams,
+) -> Option<Vec<usize>> {
+    if t <= room {
+        return Some(vec![0, t]);
+    }
+    let n_lo = t.div_ceil(room).max(2);
+    (n_lo..n_lo + 50).find_map(|n| dp_for_n(s, rho, n, t, k, room, params))
 }
 
 /// The `Chunk`s of `cuts`, units turned into chars.
@@ -799,6 +888,77 @@ mod tests {
         assert!(chunks
             .iter()
             .all(|c| c.embedding_text().chars().count() <= budget));
+    }
+
+    #[test]
+    fn a_text_past_the_span_is_cut_span_by_span_on_line_ends_and_a_shorter_one_whole() {
+        let lines = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("Phrase numero {i} du corps.\n"))
+                .collect()
+        };
+        let params = ChunkerParams::default();
+        let prep = |text: &str| prepare_char(text, "fr", "HDR\n\n", 64, &params);
+        let long = prep(&lines(3_000));
+        let room = room(&long).unwrap();
+        let parts = spans(&long.cands, &long.rhos, long.t_total, room).unwrap();
+        assert!(parts.len() > 3);
+        assert_eq!((parts[0].0, parts.last().unwrap().1), (0, long.t_total));
+        for w in parts.windows(2) {
+            assert_eq!(w[0].1, w[1].0);
+            assert_eq!(long.chars[w[0].1 - 1], '\n');
+        }
+        assert!(parts.iter().all(|(a, b)| b - a <= SPAN_ROOMS * room));
+        let cuts = least_cuts(&long, &params).unwrap();
+        assert!(parts.iter().all(|(_, b)| cuts.contains(b)));
+        assert!(cuts.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] <= room));
+
+        let short = prep(&lines(SPAN_ROOMS * room / 30));
+        assert_eq!(
+            spans(&short.cands, &short.rhos, short.t_total, room).unwrap(),
+            [(0, short.t_total)]
+        );
+        let whole = span_cuts(
+            &short.cands,
+            &short.rhos,
+            short.t_total,
+            short.k,
+            room,
+            &params,
+        );
+        assert_eq!(Some(least_cuts(&short, &params).unwrap()), whole);
+    }
+
+    #[test]
+    fn a_passage_past_the_first_is_embedded_unless_a_table_of_data() {
+        let rows =
+            |n: usize, row: &dyn Fn(usize) -> String| -> String { (0..n).map(row).collect() };
+        let data = rows(200, &|i| {
+            format!("SMER_{i:04}_CR | Risque de crédit et positions de négociation | IE | Note {i} | Sans objet | Sans objet\n")
+        });
+        let grid = rows(200, &|i| {
+            format!("{i} | {} | {},37 €\n", 100 + i, 1_400 + i)
+        });
+        let table = rows(60, &|i| {
+            format!("Tableau {i} | Affections provoquées par le produit numéro {i} | Travaux exposant aux poussières du type {i}\n")
+        });
+        let prose = rows(100, &|i| {
+            format!("Le preneur du bail {i} est informé par écrit de la cession.\n")
+        });
+        let passage = |body: &str| Chunk {
+            chunk_index: 0,
+            char_start: 0,
+            char_end: 0,
+            body: body.to_string(),
+            prefix: String::new(),
+        };
+        let kept = norm_embedded(
+            [&data, &data, &grid, &table, &prose]
+                .map(|b| passage(b))
+                .to_vec(),
+        );
+        let kept: Vec<&str> = kept.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(kept, [&data, &table, &prose]);
     }
 
     #[test]

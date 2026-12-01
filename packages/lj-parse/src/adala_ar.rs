@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::adala::{CODES, UPLOADED};
 use crate::ejo::{articles_at, Head};
 use crate::{AdalaIdentity, ConsolidatedArticle};
 
@@ -14,6 +15,8 @@ static DECISION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:قرار|مقرر)\s+(?:ال)?(?:محكمة|مجلس|غرفة)").unwrap());
 static CONSTITUTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*دستور\s+المملكة\s+المغربية\s+(?:لسنة\s+)?(\d{4})").unwrap());
+static REPEALED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\(\s*نسخ|نسخ\s*\)|تم\s+نسخ").unwrap());
 /// The law a dahir promulgates, `بتنفيذ القانون رقم 65.99`, `بتنفيذ قانون المالية رقم 50.25`.
 static PROMULGATED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
@@ -66,12 +69,48 @@ static CONSOLIDATED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"صيغة\s+محينة\s+(?:بتاريخ|في|إلى\s+غاية)\s+(فاتح|\d{1,2})\s+(\p{L}+)\s+(\d{4})")
         .unwrap()
 });
-static DAY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(\s*(فاتح|\d{1,2})\s+(\p{L}+)\s+(\d{4})\s*\)").unwrap());
+/// A Gregorian day in brackets the text layer may mirror, `)26 يناير 1972)`, or after `موافق`.
+static DAY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[()]|(?:ال)?موافق\s+)\s*(فاتح|\d{1,2})\s+(\p{L}+)\s*(?:سنة\s+)?(\d{4})")
+        .unwrap()
+});
+/// A number the portal cut a long file name inside, `رقم 1.1اعة التقليدية`.
+static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d[./\-]?\p{Arabic}").unwrap());
+/// A number typed right to left in a shape no number has, and the order it reads in.
+static REVERSED: LazyLock<[(Regex, &'static str); 4]> = LazyLock::new(|| {
+    let rx = |r: &str| Regex::new(&format!(r"رقم\s+{r}(\s|$)")).unwrap();
+    [
+        (rx(r"(\d{1,4})\.? +([12])\.(\d\d)"), "رقم $2.$3.$1$4"),
+        (rx(r"(\d\d)\.(\d{3,4})\. +([12])"), "رقم $3.$1.$2$4"),
+        (rx(r"(\d{2,4})-(\d\d)-([12])"), "رقم $3.$2.$1$4"),
+        (rx(r"(\d\d)[.\-](\d)"), "رقم $2-$1$3"),
+    ]
+});
+/// A number's shape by kind: a law's `65-99`, a dahir's `1-03-194` or `421-66`, a decree's.
+static SHAPED: LazyLock<[(&'static str, Regex); 4]> = LazyLock::new(|| {
+    [
+        ("LOI", Regex::new(r"^\d{1,3}-\d\d$").unwrap()),
+        (
+            "DAHIR",
+            Regex::new(r"^(?:1-\d\d-\d{1,4}|\d{1,4}-\d\d)$").unwrap(),
+        ),
+        ("DECRET-LOI", Regex::new(r"^2-\d\d-\d{1,4}$").unwrap()),
+        (
+            "DECRET",
+            Regex::new(r"^(?:[12]-\d{2,3}-\d{1,4}|\d{1,4}-\d\d)$").unwrap(),
+        ),
+    ]
+});
 static PROMULGATES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[يت]نف[ذد]\s+و[يت]نشر|(?:يصادق|يوافق)\s+على\s+(?:ال)?نص").unwrap()
+    Regex::new(
+        r"[يت]نف[ذد]\s+و[يت]نشر|(?:يصادق|يوافق)\s+على\s+(?:ال)?نص|(?:عقب|كملحق\s+ل|الملحق[ةا]?\s+ب|المضاف\s+نصه\s+[إا]لى)\s*ظهيرنا",
+    )
+    .unwrap()
 });
 static SIGNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*و?حرر\s+ب").unwrap());
+/// A signature line and the next, where its day can wrap.
+static SIGNATURE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t]*و?حرر\s+ب[^\n]*\n?[^\n]*").unwrap());
 static PAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-?\s*\d{1,4}\s*-?$").unwrap());
 static FOOTNOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,3}\s*-\s*(?:ال)?جريدة\s+(?:ال)?رسمية").unwrap());
@@ -85,20 +124,6 @@ static RUNNING: LazyLock<Regex> = LazyLock::new(|| {
 static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:ال)?(جزء|كتاب|قسم|باب|فصل|فرع)\s+(?:ال\p{L}+|\d+|تمهيدي)").unwrap()
 });
-/// The acts that made the codes Adala's French files key by their title.
-const CODES: [(&str, &str); 10] = [
-    ("70-03", "CODE-FAMILLE"),
-    ("65-99", "CODE-TRAVAIL"),
-    ("1-59-413", "CODE-PENAL"),
-    ("15-95", "CODE-COMMERCE"),
-    ("39-08", "CODE-DROITS-REELS"),
-    ("15-97", "CODE-RECOUVREMENT-CREANCES-PUBLIQUES"),
-    ("17-04", "CODE-MEDICAMENT-PHARMACIE"),
-    ("1-58-250", "CODE-NATIONALITE-MAROCAINE"),
-    ("1-74-447", "CODE-PROCEDURE-CIVILE"),
-    ("22-01", "CODE-PROCEDURE-PENALE"),
-];
-
 /// An Arabic text as the parsers read it: NFKC, the tatweel and the direction marks gone,
 /// Persian forms and Eastern digits as Arabic and Western ones.
 pub fn adala_arabic_text(raw: &str) -> String {
@@ -118,9 +143,16 @@ pub fn adala_arabic_text(raw: &str) -> String {
         .collect()
 }
 
-fn coded(code: &str, nature: &'static str, number: &str) -> AdalaIdentity {
+/// The act `number` keys, `None` when the number has no shape its kind's numbers have: digits
+/// the text layer garbled, `20828-8` for a dahir.
+fn coded(code: &str, nature: &'static str, number: &str) -> Option<AdalaIdentity> {
     let number = crate::journal_number_key(number);
-    match CODES.iter().find(|(n, _)| *n == number) {
+    if let Some((_, shape)) = SHAPED.iter().find(|(c, _)| *c == code) {
+        if !shape.is_match(&number) {
+            return None;
+        }
+    }
+    Some(match CODES.iter().find(|(n, _)| *n == number) {
         Some((_, key)) if matches!(nature, "LOI" | "DAHIR") => AdalaIdentity {
             code: key.to_string(),
             nature: "CODE",
@@ -131,7 +163,7 @@ fn coded(code: &str, nature: &'static str, number: &str) -> AdalaIdentity {
             nature,
             number: Some(number),
         },
-    }
+    })
 }
 
 fn promulgated(s: &str) -> Option<AdalaIdentity> {
@@ -140,7 +172,7 @@ fn promulgated(s: &str) -> Option<AdalaIdentity> {
         Some(_) => "LOI_ORGANIQUE",
         None => "LOI",
     };
-    Some(coded("LOI", nature, &c[2]))
+    coded("LOI", nature, &c[2])
 }
 
 fn numbered(line: &str, laws: bool) -> Option<AdalaIdentity> {
@@ -152,23 +184,39 @@ fn numbered(line: &str, laws: bool) -> Option<AdalaIdentity> {
         if !laws && matches!(*code, "LOI" | "DAHIR") {
             return None;
         }
-        Some(coded(code, nature, &c[c.len() - 1]))
+        coded(code, nature, &c[c.len() - 1])
     })
 }
 
-/// The act an Arabic file holds, read as a French file's is, its name's or its path's act
-/// first: a code by the act that made it, a constitution by its year, two old dahirs by their
-/// names. A court's decision is none.
-pub fn adala_arabic_identity(name: &str, path: &str, text: &str) -> Option<AdalaIdentity> {
-    let name = adala_arabic_text(name);
-    let stem = adala_arabic_text(path.rsplit('/').next().unwrap_or(path));
+/// `s` with its numbers in reading order: `رقم 275. 1.80` 1.80.275, `رقم 75.242. 1` 1.75.242,
+/// `رقم 1371-58-2` 2.58.1371, `رقم 00-2` 2-00.
+fn typed(s: &str) -> String {
+    REVERSED.iter().fold(s.to_string(), |s, (rx, to)| {
+        rx.replace_all(&s, *to).into_owned()
+    })
+}
+
+/// Whether Adala names a file as a repealed act, `(نسخ)`: its text names the act that repealed
+/// it, and nothing gives the day it ended.
+pub fn adala_arabic_repealed(name: &str) -> bool {
+    REPEALED.is_match(name)
+}
+
+/// The act an Arabic file holds, read as a French file's is: a constitution by its year, else
+/// its name's or its path's act, a code by the act that made it, two old dahirs by their
+/// names. A court's decision is none. A path the portal cut inside a number is not read, nor a
+/// text whose first day is none up to the year `until`, its digits garbled.
+pub fn adala_arabic_identity(
+    name: &str,
+    path: &str,
+    text: &str,
+    until: i32,
+) -> Option<AdalaIdentity> {
+    let read = |s: &str| typed(&adala_arabic_text(&UPLOADED.replace(s, "")));
+    let name = read(name);
+    let stem = read(path.rsplit('/').next().unwrap_or(path));
     if DECISION.is_match(&name) {
         return None;
-    }
-    for s in [&name, &stem] {
-        if let Some(identity) = promulgated(s).or_else(|| numbered(s, true)) {
-            return Some(identity);
-        }
     }
     if let Some(c) = CONSTITUTION.captures(&name) {
         return Some(AdalaIdentity {
@@ -176,6 +224,13 @@ pub fn adala_arabic_identity(name: &str, path: &str, text: &str) -> Option<Adala
             nature: "CONSTITUTION",
             number: None,
         });
+    }
+    let read = [Some(&name), (!CUT.is_match(&stem)).then_some(&stem)];
+    for s in read.into_iter().flatten() {
+        let promulgates = || promulgated(s).filter(|_| !ACT.is_match(s));
+        if let Some(identity) = promulgates().or_else(|| numbered(s, true)) {
+            return Some(identity);
+        }
     }
     let titled = |code: &str| {
         Some(AdalaIdentity {
@@ -191,6 +246,10 @@ pub fn adala_arabic_identity(name: &str, path: &str, text: &str) -> Option<Adala
         return titled("CODE-COMMERCE-MARITIME");
     }
     let head: String = text.chars().take(1500).collect();
+    if first_day(&head).is_some_and(|c| date(&c[1], &c[2], &c[3], until).is_none()) {
+        return None;
+    }
+    let head = typed(&head);
     let head = AMENDED
         .find(&head)
         .map_or(head.as_str(), |m| &head[..m.start()]);
@@ -206,7 +265,7 @@ pub fn adala_arabic_identity(name: &str, path: &str, text: &str) -> Option<Adala
     promulgated(head).or_else(|| lines.iter().find_map(|l| numbered(l, true)))
 }
 
-fn month(name: &str) -> Option<u32> {
+pub(crate) fn month(name: &str) -> Option<u32> {
     let folded: String = name
         .chars()
         .map(|c| match c {
@@ -215,15 +274,15 @@ fn month(name: &str) -> Option<u32> {
         })
         .collect();
     Some(match folded.as_str() {
-        "يناير" => 1,
-        "فبراير" => 2,
+        "يناير" | "جانفي" => 1,
+        "فبراير" | "يبراير" | "فيفري" => 2,
         "مارس" => 3,
-        "ابريل" => 4,
+        "ابريل" | "افريل" => 4,
         "ماي" | "مايو" => 5,
-        "يونيو" | "يونيه" => 6,
-        "يوليو" | "يوليوز" => 7,
-        "غشت" | "اغسطس" => 8,
-        "شتنبر" | "سبتمبر" => 9,
+        "يونيو" | "يونيه" | "يونية" | "جوان" => 6,
+        "يوليو" | "يوليوز" | "جويلية" => 7,
+        "غشت" | "اغسطس" | "اوت" => 8,
+        "شتنبر" | "سبتمبر" | "سيتمبر" => 9,
         "اكتوبر" => 10,
         "نونبر" | "نوفمبر" => 11,
         "دجنبر" | "ديسمبر" => 12,
@@ -231,37 +290,62 @@ fn month(name: &str) -> Option<u32> {
     })
 }
 
-fn date(c: &regex::Captures) -> Option<String> {
-    let day: u32 = match &c[1] {
+/// A day from its day, month and year captures, `None` past `until` or before 1700: a year the
+/// text layer garbled, `0377` for 1977.
+fn date(day: &str, month_name: &str, year: &str, until: i32) -> Option<String> {
+    let day: u32 = match day {
         "فاتح" => 1,
         d => d.parse().ok()?,
     };
-    let iso = format!("{}-{:02}-{day:02}", &c[3], month(&c[2])?);
+    if !(1700..=until).contains(&year.parse::<i32>().ok()?) {
+        return None;
+    }
+    let iso = format!("{year}-{:02}-{day:02}", month(month_name)?);
     lj_core::dates::parse_date_fr(&iso).map(|d| d.to_string())
 }
 
-/// The day of the consolidation a text's first page names, `صيغة محينة بتاريخ 16 يوليو 2026`.
-pub fn adala_arabic_consolidated(text: &str) -> Option<String> {
+/// The day of the consolidation a text's first page names, `صيغة محينة بتاريخ 16 يوليو 2026`,
+/// up to the year `until`.
+pub fn adala_arabic_consolidated(text: &str, until: i32) -> Option<String> {
     let head: String = text.chars().take(1500).collect();
-    date(&CONSOLIDATED.captures(&head)?)
+    let c = CONSOLIDATED.captures(&head)?;
+    date(&c[1], &c[2], &c[3], until)
 }
 
-/// The first Gregorian day `s` gives after a Hegirian one, `(11 سبتمبر 2003)`.
-pub fn adala_arabic_day(s: &str) -> Option<String> {
-    DAY.captures_iter(s).find_map(|c| date(&c))
+fn first_day(s: &str) -> Option<regex::Captures<'_>> {
+    DAY.captures_iter(s).find(|c| month(&c[2]).is_some())
+}
+
+/// The Gregorian days `s` gives after Hegirian ones, `(11 سبتمبر 2003)`, in reading order, up to
+/// the first that falls past the year `until`.
+pub fn adala_arabic_days(s: &str, until: i32) -> impl Iterator<Item = String> + '_ {
+    DAY.captures_iter(s)
+        .filter(|c| month(&c[2]).is_some())
+        .map_while(move |c| date(&c[1], &c[2], &c[3], until))
+}
+
+/// The first line a file is signed on, `حرر بالرباط في 7 جمادى الأولى 1405 (29 يناير 1985).`, and
+/// the next.
+pub fn adala_arabic_signature(text: &str) -> Option<&str> {
+    SIGNATURE.find(text).map(|m| m.as_str())
 }
 
 /// Where the act a file prints after the dahir promulgating or approving it begins, and the
-/// line the dahir is signed on, `وحرر بتطوان في 14 من رجب 1424 (11 سبتمبر 2003).`.
+/// line the dahir is signed on, `وحرر بتطوان في 14 من رجب 1424 (11 سبتمبر 2003).`; `None` when
+/// the dahir's own articles outnumber the text's, an annexed table rather than an act.
 pub fn adala_arabic_promulgation(text: &str) -> Option<(usize, &str)> {
     let mut promulgates = false;
     let mut at = 0;
+    let mut previous = "";
     for line in text.split_inclusive('\n') {
         at += line.len();
-        promulgates |= PROMULGATES.is_match(line);
+        promulgates |= PROMULGATES.is_match(&format!("{} {line}", previous.trim_end()));
         if SIGNED.is_match(line) {
-            return promulgates.then_some((at, line.trim()));
+            let printed = adala_arabic_articles(&text[at..]).len();
+            let own = adala_arabic_articles(&text[..at]).len();
+            return (promulgates && printed >= own).then_some((at, line.trim()));
         }
+        previous = line;
     }
     None
 }
@@ -280,7 +364,7 @@ pub fn adala_arabic_body(text: &str) -> String {
 }
 
 /// An ordinal in words, `الأولى` 1, `الحادية عشرة` 11, `الثالثة والعشرون` 23.
-fn ordinal(words: &str) -> Option<u32> {
+pub(crate) fn ordinal(words: &str) -> Option<u32> {
     let fold = |w: &str| -> String {
         w.trim_start_matches('و')
             .trim_start_matches("ال")
@@ -331,16 +415,23 @@ fn ordinal(words: &str) -> Option<u32> {
     }
 }
 
-/// The heads of a text's articles: `المادة` with a figure or an ordinal, or `الفصل` in a text
-/// no `المادة` with a figure opens. Word lays some dashed numbers out reversed in an Arabic
-/// line, so a dashed number is read both ways.
+/// The heads of a text's articles: lines opening on `المادة` or `الفصل` with a figure or an
+/// ordinal, whichever word opens more of them. Word lays some dashed numbers out reversed in an
+/// Arabic line, so a dashed number is read both ways.
 fn heads(lines: &[String]) -> Vec<Head> {
-    let word = match lines.iter().any(|l| {
-        HEAD.captures(l).is_some_and(|c| {
-            &c[1] == "المادة"
-                && (c.get(2).is_some() || c.get(3).is_some_and(|w| ordinal(w.as_str()).is_some()))
-        })
-    }) {
+    let opening = |word: &str| {
+        lines
+            .iter()
+            .filter_map(|l| HEAD.captures(l))
+            .filter(|c| {
+                &c[1] == word
+                    && !RUNNING.is_match(c.get(6).map_or("", |m| m.as_str()))
+                    && (c.get(2).is_some()
+                        || c.get(3).is_some_and(|w| ordinal(w.as_str()).is_some()))
+            })
+            .count()
+    };
+    let word = match opening("المادة") >= opening("الفصل") {
         true => "المادة",
         false => "الفصل",
     };
@@ -369,7 +460,7 @@ fn heads(lines: &[String]) -> Vec<Head> {
                 numbers
             }
             (None, Some(words)) => match words.as_str() {
-                "الفريدة" | "الوحيدة" => vec!["unique".to_string()],
+                "الفريدة" | "الوحيدة" | "الوحيد" => vec!["unique".to_string()],
                 w => match ordinal(w) {
                     Some(n) => vec![n.to_string()],
                     None => continue,
@@ -416,7 +507,7 @@ mod tests {
     use super::*;
 
     fn id(name: &str, path: &str, text: &str) -> Option<(String, &'static str, Option<String>)> {
-        adala_arabic_identity(name, path, text).map(|i| (i.code, i.nature, i.number))
+        adala_arabic_identity(name, path, text, 2026).map(|i| (i.code, i.nature, i.number))
     }
 
     #[test]
@@ -493,10 +584,91 @@ mod tests {
             Some(("CODE-PENAL".into(), "CODE", None))
         );
         assert_eq!(
-            adala_arabic_consolidated(amended).as_deref(),
+            adala_arabic_consolidated(amended, 2026).as_deref(),
             Some("2024-08-22")
         );
-        assert_eq!(adala_arabic_day(amended).as_deref(), Some("1962-11-26"));
+        assert_eq!(
+            adala_arabic_days(amended, 2026).next().as_deref(),
+            Some("1962-11-26")
+        );
+    }
+
+    #[test]
+    fn a_file_name_is_read_without_its_upload_stamp_its_cut_or_its_reversed_numbers() {
+        assert_eq!(
+            id(
+                "القانون التنظيمي المتعلق بالمحكمة الدستورية",
+                "uploads/2026/03/24/ظـهـيـر شـريـف رقـم 1.14.139 _بتنفيذ القانون التنظيمي رقم 066.13-1774362576103.pdf",
+                ""
+            ),
+            Some(("LOI".into(), "LOI_ORGANIQUE", Some("066-13".into())))
+        );
+        assert_eq!(
+            id(
+                "قانون بمثابة النظام الأساسي لغرف الصناعة التقليدية",
+                "uploads/2024/10/21/ظهير شريف رقم 1.1اعة التقليدية-1729507670396.pdf",
+                ""
+            ),
+            None
+        );
+        assert_eq!(
+            id(
+                "ظهير شريف يتعلق بتحديد اختصاصات كتاب الدولة",
+                "uploads/2025/05/19/ظهير شريف رقم 275. 1.80 يتعلق بتحديد اختصاصات كتاب الدولة-1747653871203.pdf",
+                ""
+            ),
+            Some(("DAHIR".into(), "DAHIR", Some("1-80-275".into())))
+        );
+        assert_eq!(
+            id(
+                "مرسوم في تحديد تأليف اللجنة",
+                "uploads/2025/02/14/مرسوم رقم 1371-58-2 صادر بتاريخ 6 يونيو 1959 في تحديد تأليف اللجنة-1739530250807.pdf",
+                ""
+            ),
+            Some(("DECRET".into(), "DECRET", Some("2-58-1371".into())))
+        );
+        assert_eq!(
+            id(
+                "دستور المملكة المغربية لسنة 1996",
+                "uploads/2025/03/05/ظهير شريف رقم 1.96.157 بتنفيذ نص الدستور المراجع-1741168841533.pdf",
+                ""
+            ),
+            Some(("CONSTITUTION-1996".into(), "CONSTITUTION", None))
+        );
+    }
+
+    #[test]
+    fn digits_the_text_layer_garbled_give_no_number_and_no_day() {
+        let garbled =
+            "القانون المتعلق بالأرشيف\nظهير شريف رقم 071170.1 صادر في 01 من ذي القعدة 0241\n\
+            (01 نوفمبر 4111) بتنفيذ القانون رقم 1711. المتعلق\nبالأرشيف";
+        assert_eq!(
+            id(
+                "قانون متعلق بالأرشيف",
+                "uploads/2024/12/09/الأرشيف-1733743153142.pdf",
+                garbled
+            ),
+            None
+        );
+        assert_eq!(adala_arabic_days(garbled, 2026).next(), None);
+        assert_eq!(
+            adala_arabic_days(
+                "صادر في 16 من شوال 0937 (4 أكتوبر 0377)\nالقانون الصادر في (5 ماي 2014)",
+                2026
+            )
+            .next(),
+            None
+        );
+        assert_eq!(
+            adala_arabic_days("صادر في 14 من رجب 1424 (11 سبتمبر 2003)", 2026)
+                .next()
+                .as_deref(),
+            Some("2003-09-11")
+        );
+        assert_eq!(
+            adala_arabic_consolidated("صيغة محينة بتاريخ 30 أغسطس 6102", 2026),
+            None
+        );
     }
 
     #[test]
@@ -568,5 +740,29 @@ mod tests {
         let dahir =
             "ينفد وينشر بالجريدة الرسمية القانون رقم 63.17.\nوحرر بتطوان في 7 ذي الحجة 1440.\n";
         assert!(adala_arabic_promulgation(dahir).is_some());
+    }
+
+    #[test]
+    fn a_dahir_approving_a_code_it_annexes_gives_way_to_the_code_and_a_table_does_not() {
+        let nums = |text: &str| -> Vec<String> {
+            let law = adala_arabic_promulgation(text).map_or(text, |(at, _)| &text[at..]);
+            adala_arabic_articles(law)
+                .into_iter()
+                .map(|a| a.num)
+                .collect()
+        };
+        let code =
+            "الفصل الأول\nيصادق جنابنا الشريف على مجموعة القانون الجنائي حسبما هي منشورة كملحق\n\
+            لظهيرنا الشريف هذا.\nالفصل الثاني\nيعمل بها ابتداء من 17 يونيو 1963.\n\
+            وحرر بالرباط في 28 جمادى الثانية 1382.\nالمادة 1 من المرسوم السالف الذكر.\n\
+            الفصل 1\nنص أول.\nالفصل 2\nنص ثان.\nالفصل 3\nنص ثالث.\n";
+        assert_eq!(nums(code), ["1", "2", "3"]);
+        let table =
+            "الفصل الأول\nتبين المواد في الجدول الملحق بظهيرنا الشريف هذا.\nالفصل الثاني\nنص.\n\
+            وحرر برباط الفتح في ثاني عشر ربيع الثاني عام 1341.\nالجدول\n";
+        assert_eq!(nums(table), ["1", "2"]);
+        assert!(adala_arabic_repealed(
+            "ظهير شريف في احداث مجلس أعلى للاتفاقيات الجماعية (نسخ)"
+        ));
     }
 }

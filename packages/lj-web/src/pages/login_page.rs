@@ -14,9 +14,6 @@
 
 #[path = "auth_errors.rs"]
 pub(crate) mod auth_errors;
-#[cfg(feature = "hydrate")]
-#[path = "browser.rs"]
-pub(crate) mod browser;
 
 use leptos::prelude::*;
 use leptos_meta::{Meta, Title};

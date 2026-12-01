@@ -10,6 +10,9 @@ use tokio_postgres::types::ToSql;
 
 use lj_core::docket_key::QueryNumber;
 use lj_dtos::SearchRequest;
+use lj_textsearch::arabic;
+
+use crate::referential::Referential;
 
 use super::filters::{
     as_refs, build_array_filter_queries, build_facet_filter, compose_tantivy_query, parts_query,
@@ -74,29 +77,37 @@ pub(crate) async fn bm25_leg(
     req: &SearchRequest,
     leg_limit: i64,
 ) -> std::result::Result<HashMap<i64, f64>, StoreError> {
-    let body_query = match quoted_constraint(&req.query) {
-        Some(constraint) => constrained_parse(&req.query, &constraint),
-        None if is_boolean_query(&req.query) => translate_boolean(&req.query),
-        None => phrase_combo_parse(&req.query),
+    let (body_query, forms) = match quoted_constraint(&req.query) {
+        Some(constraint) => (constrained_parse(&req.query, &constraint), None),
+        None if is_boolean_query(&req.query) => (translate_boolean(&req.query), None),
+        None => (
+            phrase_combo_parse(&req.query),
+            arabic::query_forms(&req.query),
+        ),
     };
-    bm25_parse_leg(conn, req, &body_query, leg_limit).await
+    bm25_parse_leg(conn, req, &body_query, forms, leg_limit).await
 }
 
 /// BM25 body leg on `decision_text_bm25`, in the parts the search asks: the SQL
-/// `LIMIT` counts texts, a decision keeping its best one. Returns
-/// `{decision_id: score}`, like [`title_leg`].
-#[tracing::instrument(skip(conn, req, translated_query), fields(leg_limit))]
+/// `LIMIT` counts texts, a decision keeping its best one, and `forms` are an Arabic
+/// query's other forms. Returns `{decision_id: score}`, like [`title_leg`].
+#[tracing::instrument(skip(conn, req, translated_query, forms), fields(leg_limit))]
 pub(crate) async fn bm25_parse_leg(
     conn: &Client,
     req: &SearchRequest,
     translated_query: &str,
+    forms: Option<String>,
     leg_limit: i64,
 ) -> std::result::Result<HashMap<i64, f64>, StoreError> {
     let mut params: Params = Vec::new();
     params.push(Box::new(translated_query.to_string()));
-    let mut idx = 2usize;
+    let forms_at = forms.map(|forms| {
+        params.push(Box::new(forms));
+        "$2"
+    });
+    let mut idx = params.len() + 1;
     let array_filters = build_array_filter_queries(req, &mut idx, &mut params);
-    let query_expr = compose_tantivy_query(&parts_query(req, "$1"), array_filters);
+    let query_expr = compose_tantivy_query(&parts_query(req, "$1", forms_at), array_filters);
     let facet_filter = build_facet_filter(
         req,
         &mut idx,
@@ -334,10 +345,32 @@ pub(crate) async fn reference_leg(
         .collect())
 }
 
-/// ANN VectorChord sur `decision_chunks.embedding` (pre-filter conditionnel).
-#[tracing::instrument(skip(conn, req, query_vec), fields(leg_limit, probes))]
+/// Up to this many decisions in the seat scope, every chunk of it is ranked
+/// exactly: 15k chunks take 0.14 s where the index scan took 6 s and found 69 %
+/// of the nearest, and 240k take 6 s.
+const SEAT_EXACT_MAX: i64 = 100_000;
+
+/// Decisions the seat clauses admit at most, by last night's counts: the
+/// smaller of the home scope's and the seat filter's.
+fn seat_scope_size(refs: &Referential, req: &SearchRequest) -> Option<i64> {
+    let size = |paths: &[String]| paths.iter().map(|p| refs.seat_size(p)).sum::<i64>();
+    let home = req
+        .home
+        .as_deref()
+        .map(|home| size(&crate::jurisdictions::scope_seats(home)));
+    let seat = super::filters::nonempty(&req.seat).map(|seats| size(&seats));
+    match (home, seat) {
+        (Some(home), Some(seat)) => Some(home.min(seat)),
+        (home, seat) => home.or(seat),
+    }
+}
+
+/// ANN VectorChord on `decision_chunks.embedding`, prefiltered when it filters,
+/// or every chunk of a narrow seat scope ranked exactly.
+#[tracing::instrument(skip(conn, refs, req, query_vec), fields(leg_limit, probes, exact = tracing::field::Empty))]
 pub(crate) async fn ann_leg(
     conn: &mut Client,
+    refs: &Referential,
     req: &SearchRequest,
     query_vec: &[f32],
     leg_limit: i64,
@@ -354,24 +387,34 @@ pub(crate) async fn ann_leg(
         FilterTable::Chunks,
     );
     let has_filter = params.len() > 1 || super::filters::conclusions_alone(req);
+    let exact = seat_scope_size(refs, req).is_some_and(|n| n <= SEAT_EXACT_MAX);
+    tracing::Span::current().record("exact", exact);
     let limit_idx = idx;
     params.push(Box::new(chunk_fetch_limit(leg_limit)));
-    let sql = format!(
-        "SELECT c.id, c.decision_id, c.chunk_index, \
-         c.embedding <=> quantize_to_rabitq8($1::vector)::rabitq8(1024) AS distance \
-         FROM decision_chunks c \
-         WHERE c.embedding IS NOT NULL{cf} \
-         ORDER BY distance LIMIT ${limit_idx}",
-        cf = chunk_filter,
-        limit_idx = limit_idx,
-    );
-    // SET LOCAL dans une transaction (probes + prefilter).
+    let distance = "c.embedding <=> quantize_to_rabitq8($1::vector)::rabitq8(1024)";
     let tx = conn.transaction().await?;
-    tx.batch_execute(&format!(
-        "SET LOCAL vchordrq.probes = {probes}; SET LOCAL vchordrq.prefilter = {};",
-        if has_filter { "on" } else { "off" }
-    ))
-    .await?;
+    let sql = if exact {
+        // Compiling the plan takes longer than ranking the scope: 0.40 s against 0.14 s.
+        tx.batch_execute("SET LOCAL jit = off").await?;
+        format!(
+            "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance FROM ( \
+               SELECT c.id, c.decision_id, c.chunk_index, c.embedding FROM decision_chunks c \
+               WHERE c.embedding IS NOT NULL{chunk_filter} OFFSET 0 \
+             ) c ORDER BY distance LIMIT ${limit_idx}"
+        )
+    } else {
+        tx.batch_execute(&format!(
+            "SET LOCAL vchordrq.probes = {probes}; SET LOCAL vchordrq.prefilter = {};",
+            if has_filter { "on" } else { "off" }
+        ))
+        .await?;
+        format!(
+            "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance \
+             FROM decision_chunks c \
+             WHERE c.embedding IS NOT NULL{chunk_filter} \
+             ORDER BY distance LIMIT ${limit_idx}"
+        )
+    };
     let rows = tx.query(sql.as_str(), &as_refs(&params)).await?;
     tx.commit().await?;
     Ok(rows
@@ -961,5 +1004,89 @@ mod tests {
         let kept = truncate_fused(fused);
         assert_eq!(kept.len(), 2);
         assert_eq!(kept[1].0, 2);
+    }
+
+    /// A decision's headnote is an alternative to its text: a text scores on its best part, never on their sum.
+    #[tokio::test]
+    #[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+    async fn a_headnote_adds_nothing_to_the_text_it_sums_up() {
+        let url = std::env::var("LIBREJUSTICE_TEST_DB_URL").expect("LIBREJUSTICE_TEST_DB_URL");
+        let pool = lj_pg::db::build_pool(&url, 1).unwrap();
+        let conn = pool.get().await.unwrap();
+        conn.batch_execute("SET statement_timeout = 0")
+            .await
+            .unwrap();
+        lj_store::migrator::apply_migrations(&conn, lj_store::migrator::MigrationIntent::Apply)
+            .await
+            .unwrap();
+        conn.batch_execute(
+            "INSERT INTO jurisdiction (code, jurisdiction_type, label, source_code) \
+             VALUES ('ca_headnote', 'CA', 'Cour d''appel', 'ca_headnote')",
+        )
+        .await
+        .unwrap();
+        let text = "Le juge des libertés prolonge la rétention administrative de l'étranger, \
+                    la rétention ayant été notifiée avec ses droits.";
+        let mut ids = Vec::new();
+        for name in ["plain", "headnoted"] {
+            let id: i64 = conn
+                .query_one(
+                    "INSERT INTO decisions (jurisdiction_type, jurisdiction_code, public_id, date_lecture) \
+                     VALUES ('CA', 'ca_headnote', $1, '2024-03-01') RETURNING id",
+                    &[&name],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            let uid = format!("judilibre/{name}");
+            conn.execute(
+                "INSERT INTO decision_sources (decision_id, source, source_uid, content_checksum, payload_format, source_fields) \
+                 VALUES ($1, 'judilibre', $2, 'x', 'json', '{}')",
+                &[&id, &uid],
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "SELECT decision_text_put($1, $2, 'fr', $3, NULL)",
+                &[&id, &uid, &text],
+            )
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        let (plain, headnoted) = (ids[0], ids[1]);
+        let headnote = "Rétention administrative. Prolongation par le juge des libertés.";
+        conn.execute(
+            "UPDATE decision_text SET summary = $2, summary_quote_start = 0, summary_quote_end = char_length($2) \
+             WHERE decision_id = $1",
+            &[&headnoted, &headnote],
+        )
+        .await
+        .unwrap();
+
+        let score = |parts: serde_json::Value| {
+            let conn = &conn;
+            async move {
+                let req: SearchRequest =
+                    serde_json::from_value(serde_json::json!({ "query": "x", "searchIn": parts }))
+                        .unwrap();
+                bm25_parse_leg(conn, &req, "rétention prolongation", None, 10)
+                    .await
+                    .unwrap()
+            }
+        };
+        let every = score(serde_json::Value::Null).await;
+        let text_only = score(serde_json::json!(["judgment", "annexes"])).await;
+        let headnote_only = score(serde_json::json!(["headnote"])).await;
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-4;
+
+        assert!(near(every[&plain], text_only[&plain]));
+        assert!(!headnote_only.contains_key(&plain));
+        let best = text_only[&headnoted].max(headnote_only[&headnoted]);
+        assert!(
+            near(every[&headnoted], best),
+            "{every:?} {text_only:?} {headnote_only:?}"
+        );
+        assert!(every[&headnoted] < text_only[&headnoted] + headnote_only[&headnoted] - 1e-4);
     }
 }

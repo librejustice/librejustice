@@ -13,10 +13,9 @@
 //! consolidated act carries inline. The same container holds the declarations
 //! attached to the act, which carry no annex number and do not come out.
 //!
-//! Hors périmètre, ignoré : préambule, considérants, signatures, notes de bas
-//! de page (`<NOTE>`). Un `<ARTICLE>` imbriqué dans un autre (acte modificatif
-//! citant le texte qu'il insère, article d'un accord annexé) reste du corps de
-//! l'article ou de l'annexe englobante, jamais un article distinct.
+//! The preamble comes out apart, from [`parse_formex_preamble`]. Signatures and
+//! footnotes (`<NOTE>`) never do. An `<ARTICLE>` nested in another (an amending
+//! act quoting what it inserts) stays in the body of the enclosing article.
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -438,6 +437,201 @@ pub fn parse_formex_articles(xml: &str) -> Vec<FormexArticle> {
     out
 }
 
+/// Number of the visas unit.
+pub const VISAS: &str = "Visas";
+
+/// Division the recitals sit in.
+pub const RECITALS: &str = "Considérants";
+
+/// A recital being read.
+struct RecitalAcc {
+    depth: usize,
+    no: String,
+    reading_no: bool,
+    body: String,
+}
+
+/// Is the `<NO.P>` just pushed the number of the open recital, rather than a
+/// point inside it? Only its first `<NP>`, a direct child, numbers it.
+fn numbers_recital(acc: &RecitalAcc, stack: &[String]) -> bool {
+    let n = stack.len();
+    acc.no.is_empty()
+        && acc.body.trim().is_empty()
+        && (acc.depth + 1 == n || (acc.depth + 2 == n && stack[n - 2] == "NP"))
+}
+
+/// Where the text being read goes: the recital's number or body, else the visas.
+fn preamble_sink<'a>(
+    recital: &'a mut Option<RecitalAcc>,
+    visas: &'a mut String,
+    visas_at: Option<usize>,
+) -> Option<&'a mut String> {
+    match recital {
+        Some(acc) => Some(if acc.reading_no {
+            &mut acc.no
+        } else {
+            &mut acc.body
+        }),
+        None => visas_at.map(|_| visas),
+    }
+}
+
+/// The preamble of an act: its visas as one unit numbered [`VISAS`], then each
+/// recital as its own, `Considérant 18` in the [`RECITALS`] division, numbered
+/// from its `(18)` or else by its rank. A consolidated act carries an empty
+/// `<PREAMBLE>`, so only the act as adopted gives one.
+pub fn parse_formex_preamble(xml: &str) -> Vec<FormexArticle> {
+    let mut reader = Reader::from_reader(xml.as_bytes());
+    let config = reader.config_mut();
+    config.trim_text(false);
+    config.check_end_names = false;
+
+    let mut stack: Vec<String> = Vec::new();
+    let mut skip_below: Option<usize> = None;
+    let mut preamble: Option<usize> = None;
+    let mut visas_at: Option<usize> = None;
+    let mut visas = String::new();
+    let mut recital: Option<RecitalAcc> = None;
+    let mut recitals: Vec<FormexArticle> = Vec::new();
+    let mut buf = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let tag = local(e.name().as_ref());
+                stack.push(tag.clone());
+                if skip_below.is_some() {
+                    buf.clear();
+                    continue;
+                }
+                if SKIP.contains(&tag.as_str()) {
+                    skip_below = Some(stack.len());
+                } else if tag == "PREAMBLE" && preamble.is_none() {
+                    preamble = Some(stack.len());
+                } else if preamble.is_some() {
+                    match (tag.as_str(), &mut recital) {
+                        ("PREAMBLE.INIT" | "GR.VISA", None) => visas_at = Some(stack.len()),
+                        ("CONSID", None) => {
+                            recital = Some(RecitalAcc {
+                                depth: stack.len(),
+                                no: String::new(),
+                                reading_no: false,
+                                body: String::new(),
+                            })
+                        }
+                        ("NO.P", Some(acc)) if numbers_recital(acc, &stack) => {
+                            acc.reading_no = true
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let tag = local(e.name().as_ref());
+                if skip_below.is_none() && (tag == "QUOT.START" || tag == "QUOT.END") {
+                    if let (Some(c), Some(s)) = (
+                        attr(&e, "CODE").as_deref().and_then(quot_char),
+                        preamble_sink(&mut recital, &mut visas, visas_at),
+                    ) {
+                        s.push(c);
+                    }
+                }
+            }
+            Ok(Event::Text(e)) => {
+                if skip_below.is_none() {
+                    if let Some(s) = preamble_sink(&mut recital, &mut visas, visas_at) {
+                        s.push_str(&event_text(&e).replace(['\n', '\r', '\t'], " "));
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if skip_below.is_none() {
+                    if let Some(s) = preamble_sink(&mut recital, &mut visas, visas_at) {
+                        let txt = match e.decode() {
+                            Ok(content) => quick_xml::escape::unescape(&format!("&{content};"))
+                                .map(|u| u.into_owned())
+                                .unwrap_or_else(|_| format!("&{content};")),
+                            Err(_) => String::from_utf8_lossy(e.as_ref()).into_owned(),
+                        };
+                        s.push_str(&txt);
+                    }
+                }
+            }
+            Ok(Event::End(_)) => {
+                let tag = stack.pop().unwrap_or_default();
+                if let Some(depth) = skip_below {
+                    if stack.len() < depth {
+                        skip_below = None;
+                    }
+                    buf.clear();
+                    continue;
+                }
+                let depth = stack.len() + 1;
+                if preamble == Some(depth) {
+                    break;
+                }
+                if visas_at == Some(depth) {
+                    visas.push('\n');
+                    visas_at = None;
+                }
+                match (tag.as_str(), &mut recital) {
+                    ("CONSID", Some(acc)) if acc.depth == depth => {
+                        let no = collapse_ws(&acc.no);
+                        let no = no.trim_matches(|c: char| matches!(c, '(' | ')' | '.' | ' '));
+                        // 32025R0393 numbers a heading `3.1.2.6.10.` in a `<CONSID>`; 31975R0701 numbers its recital with a dash.
+                        let heading = no.contains('.');
+                        let no = if no.chars().any(|c| c.is_ascii_digit()) {
+                            no
+                        } else {
+                            ""
+                        };
+                        let texte = finish_body(&acc.body);
+                        // 32004L0052 opens its recitals with the formula as a `<CONSID>` of its own.
+                        let opening = no.is_empty()
+                            && texte.to_lowercase().trim_end_matches([':', ' ', '\u{a0}'])
+                                == "considérant ce qui suit";
+                        if !opening && !heading {
+                            let num = match no {
+                                "" => (recitals.len() + 1).to_string(),
+                                no => no.to_string(),
+                            };
+                            recitals.push(FormexArticle {
+                                num: format!("Considérant {num}"),
+                                subtitle: None,
+                                title_path: Some(RECITALS.to_string()),
+                                texte,
+                            });
+                        }
+                        recital = None;
+                    }
+                    ("NO.P", Some(acc)) if acc.reading_no => acc.reading_no = false,
+                    ("NO.P" | "NO.PARAG", Some(acc)) => acc.body.push(' '),
+                    ("VISA", None) if visas_at.is_some() => visas.push('\n'),
+                    (t, Some(acc)) if BLOCK_END.contains(&t) => acc.body.push('\n'),
+                    (t, None) if visas_at.is_some() && BLOCK_END.contains(&t) => visas.push('\n'),
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        buf.clear();
+    }
+    let visas = finish_body(&visas);
+    let mut out = Vec::with_capacity(recitals.len() + 1);
+    if !visas.is_empty() {
+        out.push(FormexArticle {
+            num: VISAS.to_string(),
+            subtitle: None,
+            title_path: None,
+            texte: visas,
+        });
+    }
+    out.extend(recitals.into_iter().filter(|r| !r.texte.is_empty()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +764,89 @@ mod tests {
         assert_eq!(clean_num("Article\u{a0}44 bis", None), "44 bis");
         assert_eq!(clean_num("Article unique", None), "unique");
         assert_eq!(clean_num("", Some("059")), "59");
+    }
+
+    /// Condensed from Directive (EU) 2019/790 and Regulation (EEC) No 812/89.
+    const PREAMBLE: &str = r#"<ACT><TITLE><TI><P>Directive (UE) 2019/790</P></TI></TITLE>
+<PREAMBLE><PREAMBLE.INIT>LE PARLEMENT EUROP&#201;EN ET LE CONSEIL DE L'UNION EUROP&#201;ENNE,</PREAMBLE.INIT>
+<GR.VISA><VISA>vu le trait&#233; sur le fonctionnement de l'Union europ&#233;enne, et notamment son article 53,</VISA>
+<VISA>vu l'avis du Comit&#233; &#233;conomique et social europ&#233;en<NOTE NOTE.ID="E0001"><P>JO C 125 du 21.4.2017, p. 27.</P></NOTE>,</VISA></GR.VISA>
+<GR.CONSID><GR.CONSID.INIT>consid&#233;rant ce qui suit:</GR.CONSID.INIT>
+<CONSID><NP><NO.P>(1)</NO.P><TXT>Le trait&#233; pr&#233;voit l'&#233;tablissement d'un march&#233; int&#233;rieur.</TXT></NP></CONSID>
+<CONSID><NP><NO.P>(18)</NO.P><TXT>Les &#233;tats membres peuvent:</TXT><P><NO.P>a)</NO.P><TXT>pr&#233;voir une <QUOT.START CODE="00AB"/>exception<QUOT.END CODE="00BB"/>;</TXT></P></NP></CONSID>
+</GR.CONSID><PREAMBLE.FINAL>ONT ADOPT&#201; LA PR&#201;SENTE DIRECTIVE:</PREAMBLE.FINAL></PREAMBLE>
+<ENACTING.TERMS><ARTICLE IDENTIFIER="001"><TI.ART>Article premier</TI.ART><ALINEA>Objet.</ALINEA></ARTICLE></ENACTING.TERMS></ACT>"#;
+
+    const OLD_PREAMBLE: &str = r#"<ACT><PREAMBLE><PREAMBLE.INIT><P>LA COMMISSION DES COMMUNAUT&#201;S EUROP&#201;ENNES,</P></PREAMBLE.INIT>
+<GR.VISA><VISA>vu le trait&#233; instituant la Communaut&#233; &#233;conomique europ&#233;enne,</VISA></GR.VISA>
+<GR.CONSID><CONSID><P>consid&#233;rant que, afin d'assurer l'application uniforme de la nomenclature;</P></CONSID>
+<CONSID><P>consid&#233;rant que les dispositions sont conformes &#224; l'avis du comit&#233;,</P></CONSID></GR.CONSID>
+<PREAMBLE.FINAL><P>A ARR&#202;T&#201; LE PR&#201;SENT R&#200;GLEMENT:</P></PREAMBLE.FINAL></PREAMBLE></ACT>"#;
+
+    /// Spec: the visas make one unit, each recital its own, numbered from its
+    /// `(n)` or else by rank; the formulas around them and the footnotes stay out,
+    /// and a point inside a recital keeps its letter.
+    #[test]
+    fn parse_formex_preamble_splits_visas_and_recitals() {
+        let units = parse_formex_preamble(PREAMBLE);
+        assert_eq!(
+            units.iter().map(|u| u.num.as_str()).collect::<Vec<_>>(),
+            ["Visas", "Considérant 1", "Considérant 18"]
+        );
+        assert_eq!(units[0].title_path, None);
+        assert_eq!(
+            units[0].texte,
+            "LE PARLEMENT EUROPÉEN ET LE CONSEIL DE L'UNION EUROPÉENNE,\n\
+             vu le traité sur le fonctionnement de l'Union européenne, et notamment son article 53,\n\
+             vu l'avis du Comité économique et social européen,"
+        );
+        assert_eq!(units[1].title_path.as_deref(), Some(RECITALS));
+        assert_eq!(
+            units[1].texte,
+            "Le traité prévoit l'établissement d'un marché intérieur."
+        );
+        assert_eq!(
+            units[2].texte,
+            "Les états membres peuvent:\na) prévoir une «exception»;"
+        );
+
+        let old = parse_formex_preamble(OLD_PREAMBLE);
+        assert_eq!(
+            old.iter().map(|u| u.num.as_str()).collect::<Vec<_>>(),
+            ["Visas", "Considérant 1", "Considérant 2"]
+        );
+        assert!(old[2].texte.starts_with("considérant que les dispositions"));
+
+        let consolidated = "<CONS.ACT><PREAMBLE><PREAMBLE.INIT/><PREAMBLE.FINAL/></PREAMBLE>\
+                            <ENACTING.TERMS/></CONS.ACT>";
+        assert!(parse_formex_preamble(consolidated).is_empty());
+
+        let formula_apart = "<ACT><PREAMBLE><GR.CONSID>\
+            <CONSID><NP><TXT>consid&#233;rant ce qui suit:</TXT></NP></CONSID>\
+            <CONSID><NP><NO.P>(1)</NO.P><TXT>Le premier.</TXT></NP></CONSID>\
+            </GR.CONSID></PREAMBLE></ACT>";
+        assert_eq!(
+            parse_formex_preamble(formula_apart)
+                .iter()
+                .map(|u| (u.num.as_str(), u.texte.as_str()))
+                .collect::<Vec<_>>(),
+            [("Considérant 1", "Le premier.")]
+        );
+
+        let odd_numbers = "<ACT><PREAMBLE><GR.CONSID>\
+            <CONSID><NP><NO.P>&#8212;</NO.P><TXT>consid&#233;rant que l'Agence doit savoir;</TXT></NP></CONSID>\
+            <CONSID><NP><NO.P>3.1.2.6.10.</NO.P><TXT>Calcul</TXT></NP></CONSID>\
+            <CONSID><NP><NO.P>(2)</NO.P><TXT>Le second.</TXT></NP></CONSID>\
+            </GR.CONSID></PREAMBLE></ACT>";
+        assert_eq!(
+            parse_formex_preamble(odd_numbers)
+                .iter()
+                .map(|u| u.num.as_str())
+                .collect::<Vec<_>>(),
+            ["Considérant 1", "Considérant 2"]
+        );
+        assert!(parse_formex_articles(PREAMBLE)
+            .iter()
+            .all(|a| a.num == "1er"));
     }
 }

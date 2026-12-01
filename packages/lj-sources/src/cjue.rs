@@ -30,7 +30,7 @@ pub const SPARQL_URL: &str = "https://publications.europa.eu/webapi/rdf/sparql";
 /// Base resource EUR-Lex (content-negotiation par CELEX).
 pub const RESOURCE_BASE_URL: &str = "https://publications.europa.eu/resource/celex";
 /// User-Agent de contact (endpoint public sans auth, courtoisie).
-pub const USER_AGENT: &str = "librejustice-cjue/0.1 (+https://github.com/)";
+pub const USER_AGENT: &str = "LibreJusticeBot/0.1 (+https://librejustice.fr)";
 /// Throttle de courtoisie entre fetchs.
 pub const THROTTLE: Duration = Duration::from_millis(300);
 /// Tentatives sur les 5xx/429 transitoires d'EUR-Lex avant d'abandonner. Backoff
@@ -437,11 +437,36 @@ impl CjueClient {
         Self::with_urls(SPARQL_URL, RESOURCE_BASE_URL)
     }
 
+    /// The production client, reading through the egress gateway `proxy`.
+    pub fn through(proxy: &str) -> Result<Self> {
+        if proxy.is_empty() {
+            return Err(SourceError::Invalid(
+                "CELLAR is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+            ));
+        }
+        Ok(Self::build(
+            SPARQL_URL,
+            RESOURCE_BASE_URL,
+            Some(reqwest::Proxy::all(proxy)?),
+        ))
+    }
+
     /// Client sur des bases données (trailing `/` retiré).
     pub fn with_urls(sparql_url: impl Into<String>, resource_base: impl Into<String>) -> Self {
+        Self::build(sparql_url, resource_base, None)
+    }
+
+    fn build(
+        sparql_url: impl Into<String>,
+        resource_base: impl Into<String>,
+        proxy: Option<reqwest::Proxy>,
+    ) -> Self {
+        let mut http = reqwest::Client::builder();
+        if let Some(proxy) = proxy {
+            http = http.proxy(proxy);
+        }
         let client = ClientBuilder::new(
-            reqwest::Client::builder()
-                .user_agent(USER_AGENT)
+            http.user_agent(USER_AGENT)
                 .connect_timeout(Duration::from_secs(15))
                 // Timeout par requête BORNÉ : une connexion morte ou half-open laisserait
                 // `send().await` attendre indéfiniment. Au-delà, la requête erreur et
@@ -771,13 +796,13 @@ impl CjueClient {
         Ok(out)
     }
 
-    /// Base CELEX of every act a probe can find a Formex for: its base act has
-    /// a FR Formex 4 manifestation, or it has a consolidated series. One SPARQL
-    /// listing per year, where probing an act without costs a notice and a
-    /// manifestation request each.
+    /// Base CELEX of the acts a probe can find a Formex for: an act dated in
+    /// `years` whose base act has a FR Formex 4 manifestation, or any act with
+    /// a consolidated series. One SPARQL listing per year, where probing an act
+    /// without costs a notice and a manifestation request each.
     pub async fn acts_with_formex(
         &self,
-        years: std::ops::RangeInclusive<i32>,
+        years: impl IntoIterator<Item = i32>,
     ) -> Result<std::collections::HashSet<String>> {
         let mut out = std::collections::HashSet::new();
         for year in years {

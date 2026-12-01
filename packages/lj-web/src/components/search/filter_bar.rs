@@ -167,6 +167,7 @@ pub fn DecisionsFilterBar(#[prop(into)] facets: Signal<Option<SearchFacets>>) ->
                 <DateRangePicker
                     from=date_from
                     to=date_to
+                    span=(lj_dtos::SEARCH_DATE_MIN, lj_dtos::SEARCH_DATE_MAX)
                     on_change=Callback::new(on_dates)
                 />
             </FilterDropdown>

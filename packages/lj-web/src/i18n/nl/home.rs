@@ -4,7 +4,7 @@ pub const HOME: HomeUi = HomeUi {
     eyebrow: "Vrij en gratis toegankelijk",
     headline,
     headline_accent: "voor iedereen.",
-    tagline: "Zoek in rechterlijke beslissingen, wetten, wetboeken, collectieve arbeidsovereenkomsten en overheidsopdrachten, of in de gids van partijen en advocaten.",
+    tagline,
     query_label: "Zoektermen of vraag",
     query_placeholder: "Zoektermen, vraag of exacte woordgroep…",
     scope_label: "Zoeken in",
@@ -21,7 +21,7 @@ pub const HOME: HomeUi = HomeUi {
             "inreisverbod gezinsleven artikel 8 EVRM",
         ],
     },
-    examples_texts: "Wetten, decreten, besluiten",
+    examples_texts: |_| "Wetten, decreten, besluiten",
     examples_texts_queries: |juris| match juris {
         "nl" => &[
             "onrechtmatige daad schadevergoeding",
@@ -49,5 +49,13 @@ fn headline(adjective: Option<&str>) -> String {
     match adjective {
         Some(adjective) => format!("{adjective} recht, "),
         None => "Het recht, ".to_string(),
+    }
+}
+
+fn tagline(juris: &str) -> &'static str {
+    match juris {
+        "fr" => "Zoek in rechterlijke beslissingen, wetten, wetboeken, collectieve arbeidsovereenkomsten en overheidsopdrachten, of in de gids van partijen en advocaten.",
+        "be" => "Zoek in rechterlijke beslissingen, wetten, wetboeken en het Belgisch Staatsblad.",
+        _ => "Zoek in rechterlijke beslissingen, wetten en wetboeken.",
     }
 }

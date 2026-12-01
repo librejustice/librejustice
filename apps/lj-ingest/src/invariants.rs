@@ -38,6 +38,14 @@ const SOURCES_SUIVIES: &[(&str, i64)] = &[
     ("comeu", 30),
     // Decision dates 105 days apart at most over 2023-2026, the summer and the year's end idle.
     ("amf", 150),
+    // The site's séances 63 days apart at most over 2023-2026, across the summer.
+    ("cada", 95),
+    // The Cour des comptes' rulings published 49 days apart at most from August to November 2026.
+    ("ccomptes", 100),
+    // Decision dates 103 days apart at most over 2023-2026.
+    ("hudoc-esc", 150),
+    // The library's issue dates 43 days apart at most over 2023-2026.
+    ("undl", 90),
 ];
 
 /// Channels of the Annonces pot, and the days without a new row past which the

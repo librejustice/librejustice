@@ -581,22 +581,23 @@ impl DecisionRepository<'_> {
     /// Replaces the aliases of one text, inside the caller's transaction.
     #[tracing::instrument(name = "db.replace_text_aliases", skip(self, aliases), fields(db.system = "postgresql"))]
     pub async fn replace_text_aliases(&self, text_uid: &str, aliases: &[TextAlias]) -> Result<()> {
-        self.conn
-            .execute(
-                "DELETE FROM legal_text_alias WHERE text_uid = $1",
-                &[&text_uid],
-            )
-            .await?;
-        if aliases.is_empty() {
-            return Ok(());
-        }
         let kinds: Vec<&str> = aliases.iter().map(|a| a.kind.as_str()).collect();
         let langs: Vec<&str> = aliases.iter().map(|a| a.lang.as_str()).collect();
         let values: Vec<&str> = aliases.iter().map(|a| a.value.as_str()).collect();
+        // An unchanged alias is not rewritten: a row written lands in the BM25 index's mutable
+        // segment, which every search re-reads.
         self.conn
             .execute(
-                "INSERT INTO legal_text_alias (text_uid, kind, lang, value)
-                 SELECT $1, k, l, v FROM unnest($2::text[], $3::text[], $4::text[]) AS u(k, l, v)
+                "WITH named AS (
+                     SELECT k, l, v FROM unnest($2::text[], $3::text[], $4::text[]) AS u(k, l, v)
+                 ), gone AS (
+                     DELETE FROM legal_text_alias a
+                     WHERE a.text_uid = $1
+                       AND NOT EXISTS (SELECT 1 FROM named n
+                                       WHERE (n.k, n.l, n.v) = (a.kind, a.lang, a.value))
+                 )
+                 INSERT INTO legal_text_alias (text_uid, kind, lang, value)
+                 SELECT $1, k, l, v FROM named
                  ON CONFLICT DO NOTHING",
                 &[&text_uid, &kinds, &langs, &values],
             )
@@ -633,6 +634,49 @@ impl DecisionRepository<'_> {
                  SELECT t, k, l, v FROM named
                  ON CONFLICT DO NOTHING",
                 &[&uids, &kinds, &langs, &values, &replaced],
+            )
+            .await?)
+    }
+
+    /// Sets the title in `lang` of each text named to the one given, its other titles in that
+    /// language dropped, in one statement. Returns the rows added.
+    #[tracing::instrument(name = "db.put_language_titles", skip(self, titles), fields(db.system = "postgresql", titles = titles.len()))]
+    pub async fn put_language_titles(&self, lang: &str, titles: &[(&str, &str)]) -> Result<u64> {
+        let uids: Vec<&str> = titles.iter().map(|(uid, _)| *uid).collect();
+        let values: Vec<&str> = titles.iter().map(|(_, value)| *value).collect();
+        Ok(self
+            .conn
+            .execute(
+                "WITH named AS (
+                     SELECT t, v FROM unnest($2::text[], $3::text[]) AS u(t, v)
+                 ), gone AS (
+                     DELETE FROM legal_text_alias a USING named n
+                     WHERE a.text_uid = n.t AND a.kind = 'title' AND a.lang = $1 AND a.value <> n.v
+                 )
+                 INSERT INTO legal_text_alias (text_uid, kind, lang, value)
+                 SELECT t, 'title', $1, v FROM named
+                 ON CONFLICT DO NOTHING",
+                &[&lang, &uids, &values],
+            )
+            .await?)
+    }
+
+    /// Drops each `(text_uid, lang, value)` title alias named. Returns the rows dropped.
+    #[tracing::instrument(name = "db.drop_text_titles", skip(self, titles), fields(db.system = "postgresql", titles = titles.len()))]
+    pub async fn drop_text_titles(&self, titles: &[(&str, &str, &str)]) -> Result<u64> {
+        if titles.is_empty() {
+            return Ok(0);
+        }
+        let uids: Vec<&str> = titles.iter().map(|(uid, _, _)| *uid).collect();
+        let langs: Vec<&str> = titles.iter().map(|(_, lang, _)| *lang).collect();
+        let values: Vec<&str> = titles.iter().map(|(_, _, value)| *value).collect();
+        Ok(self
+            .conn
+            .execute(
+                "DELETE FROM legal_text_alias a
+                 USING unnest($1::text[], $2::text[], $3::text[]) AS u(t, l, v)
+                 WHERE a.text_uid = u.t AND a.kind = 'title' AND a.lang = u.l AND a.value = u.v",
+                &[&uids, &langs, &values],
             )
             .await?)
     }

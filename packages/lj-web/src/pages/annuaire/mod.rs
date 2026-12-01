@@ -35,7 +35,6 @@ use crate::pages::annuaire::common::{
     status_note, AnnuaireRail, Kind, SEARCH_MIN_QUERY,
 };
 use crate::pages::decision_page::data::sendable;
-use crate::seo::CANONICAL_BASE;
 
 /// Terme de recherche courant depuis `?q=` (vide si absent).
 fn query_term() -> Signal<String> {
@@ -52,7 +51,7 @@ pub fn AnnuairePage() -> impl IntoView {
     let term = query_term();
     let stats = stats_resource();
     let ui = &crate::i18n::use_ui().directory;
-    let url = format!("{CANONICAL_BASE}/entity-search");
+    let url = crate::site::web_url("/entity-search");
 
     view! {
         <Title text=ui.title />

@@ -60,8 +60,12 @@ pub struct Settings {
     pub container_name: Option<String>,
     pub db_application_name: Option<String>,
     pub slow_request_ms: u64,
+    /// Origin of the pages.
     pub web_base_url: String,
+    /// Origin of the protocol surface: `/mcp`, `/api/`, the OAuth issuer.
     pub public_base_url: String,
+    /// Origin the pages left, whose pages answer a redirect to `web_base_url`.
+    pub web_former_base_url: Option<String>,
     /// Clé d'envoi Resend (envoi seul, restreinte au domaine) et expéditeur des
     /// mails d'auth. Vides = émission désactivée, l'inscription refuse.
     pub resend_api_key: String,
@@ -95,6 +99,16 @@ pub struct Settings {
     /// `rerank_cache`. Le dépassement n'est jamais un refus : la recherche rend
     /// l'ordre RRF (`crate::search::reranked_order`).
     pub rerank_budget_per_min: u32,
+    /// The `llm_credential` pool the rerank reads.
+    pub rerank_pool: String,
+    /// The accounts of that pool the rerank spends, every one when empty.
+    pub rerank_accounts: Vec<String>,
+    /// What one account pays the rerank in a minute.
+    pub rerank_account_limits: crate::rerank_pool::Limits,
+    /// The proxy the rerank's calls go out through.
+    pub egress_proxy: String,
+    /// The header every rerank call carries.
+    pub mistral_call_tag: Option<lj_llm::mistral::CallTag>,
     /// The INPI account the RNE API logs in with. Empty: no company documents.
     pub inpi_username: String,
     pub inpi_password: String,
@@ -282,6 +296,7 @@ impl Settings {
             "LIBREJUSTICE_API_PUBLIC_BASE_URL",
             "https://librejustice.fr",
         );
+        let web_former_base_url = opt("LIBREJUSTICE_API_WEB_FORMER_BASE_URL");
 
         let resend_api_key = or_default("LIBREJUSTICE_API_RESEND_API_KEY", "");
         let mail_from = or_default(
@@ -312,6 +327,26 @@ impl Settings {
         let search_budget_enforce = parse_bool("LIBREJUSTICE_API_SEARCH_BUDGET_ENFORCE", true);
         let rerank_budget_per_min =
             parse_ranged("LIBREJUSTICE_API_RERANK_BUDGET_PER_MIN", 20, 1, 10_000)?;
+        let rerank_pool = or_default("LIBREJUSTICE_API_RERANK_POOL", "mistral-rerank");
+        let rerank_accounts = parse_csv("LIBREJUSTICE_API_RERANK_ACCOUNTS");
+        let rerank_account_limits = crate::rerank_pool::Limits {
+            tokens: parse_ranged(
+                "LIBREJUSTICE_API_RERANK_ACCOUNT_TOKENS_PER_MIN",
+                32_000,
+                1,
+                10_000_000,
+            )?,
+            requests: parse_ranged(
+                "LIBREJUSTICE_API_RERANK_ACCOUNT_REQUESTS_PER_MIN",
+                48,
+                1,
+                100_000,
+            )?,
+        };
+        let egress_proxy = or_default("LIBREJUSTICE_EGRESS_PROXY", "");
+        let mistral_call_tag = opt("LIBREJUSTICE_MISTRAL_CALL_TAG")
+            .map(|line| lj_llm::mistral::CallTag::parse(&line))
+            .transpose()?;
 
         let inpi_username = or_default("LIBREJUSTICE_INPI_USERNAME", "");
         let inpi_password = or_default("LIBREJUSTICE_INPI_PASSWORD", "");
@@ -353,6 +388,7 @@ impl Settings {
             slow_request_ms,
             web_base_url,
             public_base_url,
+            web_former_base_url,
             resend_api_key,
             mail_from,
             smtp_host,
@@ -368,6 +404,11 @@ impl Settings {
             search_budget_per_min,
             search_budget_enforce,
             rerank_budget_per_min,
+            rerank_pool,
+            rerank_accounts,
+            rerank_account_limits,
+            egress_proxy,
+            mistral_call_tag,
             inpi_username,
             inpi_password,
             bucket,

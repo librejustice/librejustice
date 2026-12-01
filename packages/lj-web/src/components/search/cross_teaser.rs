@@ -199,6 +199,8 @@ fn TextTeaserRow(mut hit: ArticleSearchHit) -> impl IntoView {
         format!("{text}/{}", hit.num_key)
     };
     let meta_line = article_meta_line(&hit);
+    let dir = crate::components::ui::text_direction(hit.lang.as_deref());
+    let lang = hit.lang.clone();
     view! {
         <A href=href attr:class="group flex min-w-0 flex-col gap-1 py-1 no-underline">
             <span class="line-clamp-2 text-[13px] font-semibold leading-snug text-[var(--color-ink)] transition-colors group-hover:text-[var(--color-accent)]">
@@ -219,7 +221,7 @@ fn TextTeaserRow(mut hit: ArticleSearchHit) -> impl IntoView {
                 .filter(|s| !s.trim().is_empty())
                 .map(|s| {
                     view! {
-                        <span class="line-clamp-3 text-[12px] leading-snug text-[var(--color-ink-muted)]">
+                        <span lang=lang dir=dir class="line-clamp-3 text-[12px] leading-snug text-[var(--color-ink-muted)]">
                             <Highlighted text=s />
                         </span>
                     }

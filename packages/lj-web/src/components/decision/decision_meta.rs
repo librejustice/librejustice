@@ -171,6 +171,7 @@ pub fn DecisionMeta(
             <SummaryFold
                 text=shown.text
                 node_ref=summary_ref
+                lang=detail.summary_lang.clone()
                 class="mt-3 whitespace-pre-line text-sm leading-relaxed text-[var(--color-ink-muted)]"
             />
         }

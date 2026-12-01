@@ -26,11 +26,15 @@ mod corpus_counts;
 mod court_summaries;
 mod decision_text;
 mod decisions;
+mod derive_country;
+mod derive_replay;
 mod disposable_domains;
 mod entities;
 mod expiry;
 mod gazette;
 mod identity;
+mod inpi;
+pub use inpi::{InpiDeedFilter, InpiDeedHit, InpiDeedRow};
 mod instrument_move;
 mod journal;
 mod journal_move;
@@ -40,6 +44,7 @@ mod legal_links;
 mod legal_toc;
 mod links;
 mod llm_keys;
+mod local_act;
 pub use llm_keys::{Credential, NewCredential};
 mod norm_hubs;
 mod norm_passages;
@@ -82,7 +87,7 @@ pub use bench::{
     Courts, DocTexts, EmbedInput, EmbedScope, EmbedText, ManualFields, ManualUpsert,
     NormBenchArticle, StoredSummary, SummaryContext,
 };
-pub use case_names::{DayHead, NamedCaseRow};
+pub use case_names::{DayHead, NamedCaseRow, SeatSample};
 pub use cases::{CaseCitationWriteItem, ChronoCoverageRow};
 pub use cedh_application::{
     CedhApplicationRow, CommunicatedStep, HeldCedhRuling, PendingCedhApplication,
@@ -91,6 +96,8 @@ pub use citations::CitationWriteItem;
 pub use conclusions::{ConclusionsPage, ConclusionsRow, ConclusionsWrite};
 pub use decision_text::{DecisionTextDrift, DecisionTextRead, RepairText, StoredText};
 pub use decisions::canonical_jurisdiction_code;
+pub use derive_country::{CountryArticle, CountryText, DerivedStateWrite};
+pub use derive_replay::{ReplayAct, ReplayArticle, ReplayEdge, ReplayStep, ReplayVersion};
 pub use entities::{
     AffiliationEdge, CnbEntityState, CnbEntityUpdate, EntityHistoryWriteItem, EntityWriteItem,
 };
@@ -100,19 +107,28 @@ pub use identity::{
 };
 pub use instrument_move::{TextRenameCounts, TextVersionMerge};
 pub use journal::{
-    Edition, IssuePlacement, IssueRef, JoActRow, JorfPiece, JournalIssueRow, NoticePublicationRow,
-    PieceSource, PublicationFacts, PublicationRow, TextPublicationRow, TreatyCutCandidate,
+    Edition, IssuePlacement, IssueRef, JoActRow, JoFilter, JorfPiece, JournalIssueRow,
+    NoticePublicationRow, PieceSource, PublicationFacts, PublicationRow, TextPublicationRow,
+    TreatyCutCandidate,
 };
 pub use journal_move::{JournalMoveCandidate, JournalMoveCounts};
 pub use language_texts::{ArticleLanguageText, ArticleLanguageWrite};
 pub use legal_toc::TocEdges;
 pub use links::{CedhCandidateRow, CedhVisit, DecisionLinkWriteItem, PendingCedhLink};
-pub use norm_passages::{NormPassageInput, NormPassageWrite};
+pub use local_act::{
+    LocalActFeed, LocalActFeedRow, LocalActListed, LocalActLock, LocalActQueued, LocalActRead,
+};
+pub use norm_passages::{NormPassageInput, NormPassageWrite, NormQueued};
 pub use norm_visit::{NormVisit, StoredArticleVersion};
-pub use parliament::ParliamentDocumentRow;
+pub use parliament::{
+    ParliamentDocumentRow, ParliamentDocumentView, ParliamentDossierRow, ParliamentPassageHit,
+    ParliamentPassageRow, ParliamentPassageView, ParliamentSlugSource,
+};
 pub use parties::DecisionActorWriteItem;
-pub use quantum::{QuantumObservationRow, QuantumWriteItem};
-pub use raa::{RaaHitRow, RaaListedRow, RaaNotice, RaaQueued, RaaRead, RaaScanned};
+pub use quantum::{QuantumObservationRow, QuantumPointRow, QuantumWriteItem};
+pub use raa::{
+    RaaFilter, RaaHitRow, RaaListedRow, RaaNotice, RaaQueued, RaaRead, RaaScanned, RaaStored,
+};
 pub use referential::{merge_article_facets, ArticleVersions, TransitRecueil};
 pub use rekey::StarConflict;
 pub use renvois::{
@@ -120,8 +136,8 @@ pub use renvois::{
 };
 pub use scopes::{ArticleScopeRow, CompteurArticleRow};
 pub use similar::{
-    assemble_principe, similar_espece_gated, similar_principe_gated, SimilarGraph, SimilarLegs,
-    SimilarPanels, SimilarSourceMeta,
+    assemble_principe, similar_espece_gated, similar_principe_gated, similar_principe_in_scope,
+    CcRejection, SimilarGraph, SimilarLegs, SimilarPanels, SimilarSourceMeta,
 };
 pub use submissions::PendingSubmission;
 pub use suggest::SUGGEST_FST_KEY;
@@ -144,8 +160,8 @@ pub use types::{
     PlaceFilter, PlaceReading, PlacedElsewhere, ReferentialRef, ResolvedLegalLink, SectionArticle,
     SectionArticles, SectionCitingTextRow, SeededJurisdiction, SitemapArticle, SitemapDecision,
     SitemapRow, SlugSourceRow, SummaryStamp, TextCaseCitationRow, TextLegalCitationRow,
-    TextListRow, TocArticleRow, TocEdgeRow, TocOwner, TocReadingRow, TocTreeRow, TreatyTitle,
-    UpsertResult, UpsertStatus,
+    TextListRow, TocArticleRow, TocEdgeRow, TocOwner, TocReadingRow, TocTreeRow, TreatyRecord,
+    TreatyTitle, UpsertResult, UpsertStatus,
 };
 
 pub use support::REEXTRACTABLE_FIELDS;

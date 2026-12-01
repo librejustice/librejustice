@@ -163,9 +163,9 @@ async fn a_curated_reading_closes_where_the_official_text_starts_and_outlives_it
         )
     };
     let merged = vec![
-        closed("1", "2006-02-28"),
-        closed("2", "2010-01-01"),
-        closed("3", "2006-02-28"),
+        closed("1", "2006-02-27"),
+        closed("2", "2009-12-31"),
+        closed("3", "2006-02-27"),
     ];
     assert_eq!(curated_versions(&conn).await, merged);
     let redirect: String = conn

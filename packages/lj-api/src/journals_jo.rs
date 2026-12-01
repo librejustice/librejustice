@@ -1,13 +1,18 @@
 //! The `jo` fond, the official journals' publications searched by their words, newest
-//! first: no axis of its own, and an act CRPA R. 221-15 or R. 221-16 protects never listed nor counted.
+//! first: its axis is the nature, and an act CRPA R. 221-15 or R. 221-16 protects is never
+//! listed nor counted.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use lj_dtos::{journal_acteur_role, journal_fond_label, JournalHit, JournalSearchRequest};
+use lj_dtos::{
+    journal_acteur_role, journal_fond_label, FacetChoice, FacetTag, JournalFacetAxis, JournalHit,
+    JournalSearchRequest,
+};
 use lj_norm::applicability::journal_place;
 use lj_norm::individual::{is_protected_act, PROTECTED_WORDS};
-use lj_store::repository::{DecisionRepository, JoActRow};
+use lj_norm::referential_labels::nature_label;
+use lj_store::repository::{DecisionRepository, JoActRow, JoFilter};
 use lj_vocab::JOURNAL_FOND_JO;
 
 use crate::error::{validation, ApiError, Result};
@@ -86,7 +91,6 @@ pub async fn page(
     avec_hits: bool,
 ) -> Result<(Vec<JournalHit>, i64)> {
     if !req.zone.is_empty()
-        || !req.famille.is_empty()
         || !req.cpv.is_empty()
         || !req.metier.is_empty()
         || req.echeance_jours.is_some()
@@ -95,23 +99,77 @@ pub async fn page(
         return Ok((Vec::new(), 0));
     }
     let hidden = hidden(state).await?;
-    let text = req.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    let f = filter(req, journals, &hidden);
     let conn = state.pool.get().await?;
     let repo = DecisionRepository::new(&conn);
-    let total = repo.jo_total(text, journals, &hidden).await?;
+    let total = repo.jo_total(&f).await?;
     if !avec_hits {
         return Ok((Vec::new(), total));
     }
     let rows = repo
-        .jo_acts(
-            text,
-            journals,
-            &hidden,
-            i64::from(req.limit.min(100)),
-            i64::from(req.offset),
-        )
+        .jo_acts(&f, i64::from(req.limit.min(100)), i64::from(req.offset))
         .await?;
     Ok((rows.iter().map(hit_from).collect(), total))
+}
+
+fn filter<'a>(
+    req: &'a JournalSearchRequest,
+    journals: Option<&'a [String]>,
+    hidden: &'a [String],
+) -> JoFilter<'a> {
+    JoFilter {
+        text: req.q.as_deref().map(str::trim).filter(|q| !q.is_empty()),
+        journals,
+        natures: (!req.famille.is_empty()).then_some(req.famille.as_slice()),
+        hidden,
+        date_from: crate::journals::dates(req).0,
+        date_to: crate::journals::dates(req).1,
+    }
+}
+
+/// The nature axis, counted without its own filter, a nature ticked and no longer
+/// counted kept at zero so that it can be unticked.
+pub async fn axes(
+    state: &AppState,
+    req: &JournalSearchRequest,
+    journals: Option<&[String]>,
+) -> Result<Vec<JournalFacetAxis>> {
+    if journals.is_some_and(<[String]>::is_empty) {
+        return Ok(Vec::new());
+    }
+    let hidden = hidden(state).await?;
+    let conn = state.pool.get().await?;
+    let counted = DecisionRepository::new(&conn)
+        .jo_natures(&filter(req, journals, &hidden))
+        .await?;
+    let mut choices: Vec<FacetChoice> = counted
+        .into_iter()
+        .map(|(nature, count)| choice(nature, count))
+        .collect();
+    for ticked in &req.famille {
+        if !choices.iter().any(|c| &c.value == ticked) {
+            choices.push(choice(ticked.clone(), 0));
+        }
+    }
+    Ok(vec![JournalFacetAxis {
+        key: "famille".to_string(),
+        label: "Nature".to_string(),
+        choices: crate::journals_gazette::by_count(choices),
+    }])
+}
+
+fn choice(nature: String, count: i64) -> FacetChoice {
+    FacetChoice {
+        label: label(&nature),
+        value: nature,
+        count,
+        parent: None,
+        hint: None,
+    }
+}
+
+fn label(nature: &str) -> String {
+    nature_label(nature).unwrap_or(nature).to_string()
 }
 
 /// Reloads the hidden acts for as long as the server runs, the first time at start.
@@ -176,7 +234,10 @@ fn hit_from(r: &JoActRow) -> JournalHit {
                 .unwrap_or_else(|| r.journal_code.clone()),
         ),
         zones: Vec::new(),
-        famille: None,
+        famille: r.nature.as_ref().map(|n| FacetTag {
+            key: n.clone(),
+            label: label(n),
+        }),
         cpv: None,
         cpv_deduit: false,
         metiers: Vec::new(),

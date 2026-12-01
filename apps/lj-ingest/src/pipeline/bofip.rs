@@ -13,9 +13,16 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
-use lj_store::repository::DecisionRepository;
+use lj_sources::bofip::{BofipItem, BofipNews};
+use lj_store::repository::{DecisionRepository, Edition, PublicationRow};
 
 use crate::config::Settings;
+
+const BULLETIN: Edition = Edition {
+    language: "fr",
+    status: "authentic",
+};
+const PUBLICATIONS_PER_WRITE: usize = 200;
 
 /// Sync BOFiP : télécharge l'export `bofip-vigueur` puis l'ingère.
 pub async fn sync_bofip() -> Result<()> {
@@ -46,7 +53,7 @@ pub async fn ingest_bofip(path: &Path) -> Result<()> {
         .map_err(|e| anyhow!("migrations: {e}"))?;
     let repo = DecisionRepository::new(&conn);
 
-    let (docs, upserted, skipped, errors) = ingest_bofip_file(&repo, path).await?;
+    let (docs, upserted, skipped, publications, errors) = ingest_bofip_file(&repo, path).await?;
 
     // Ordre de lecture des textes touchés : l'écriture n'a fait qu'invalider les
     // rangs, ce finisseur les recalcule.
@@ -62,6 +69,7 @@ pub async fn ingest_bofip(path: &Path) -> Result<()> {
         docs,
         upserted,
         skipped,
+        publications,
         errors,
         slugged,
         "ingest_bofip"
@@ -69,30 +77,37 @@ pub async fn ingest_bofip(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Boucle documents → upsert. Renvoie `(docs, §_upsertés, §_skippés, erreurs)`.
+/// Boucle documents → upsert. Renvoie `(docs, §_upsertés, §_skippés, publications écrites,
+/// erreurs)`.
 ///
 /// La lecture/parse (fichier ~centaines de Mo) tourne en thread bloquant,
 /// bornée par un canal ; le DB reste côté async (même mécanique que KALI).
 async fn ingest_bofip_file(
     repo: &DecisionRepository<'_>,
     path: &Path,
-) -> Result<(usize, usize, usize, usize)> {
-    let (tx, mut rx) =
-        tokio::sync::mpsc::channel::<std::result::Result<lj_sources::bofip::BofipDoc, ()>>(64);
+) -> Result<(usize, usize, usize, usize, usize)> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<std::result::Result<BofipItem, ()>>(64);
     let jsonl = path.to_path_buf();
     let reader = tokio::task::spawn_blocking(move || -> Result<()> {
         use std::io::BufRead;
+        let current = lj_sources::bofip::current_lines(&jsonl)
+            .map_err(|e| anyhow!("lecture {}: {e}", jsonl.display()))?;
+        let shadowed = current.iter().filter(|kept| !**kept).count();
+        if shadowed > 0 {
+            tracing::warn!(
+                shadowed,
+                "bofip: identifiers repeated, the latest record read"
+            );
+        }
         let file = std::fs::File::open(&jsonl)
             .map_err(|e| anyhow!("ouverture {}: {e}", jsonl.display()))?;
-        for line in std::io::BufReader::new(file).lines() {
+        for (line, kept) in std::io::BufReader::new(file).lines().zip(current) {
             let line = line.map_err(|e| anyhow!("lecture {}: {e}", jsonl.display()))?;
-            if line.trim().is_empty() {
+            if !kept || line.trim().is_empty() {
                 continue;
             }
             let msg = match lj_sources::bofip::parse_bofip_record(&line) {
-                // Hors périmètre (Actualité) → rien à envoyer.
-                Ok(None) => continue,
-                Ok(Some(doc)) => Ok(doc),
+                Ok(item) => Ok(item),
                 Err(e) => {
                     tracing::error!(error = %e, "bofip: record invalide");
                     Err(())
@@ -105,24 +120,86 @@ async fn ingest_bofip_file(
     });
 
     let (mut docs, mut upserted, mut skipped, mut errors) = (0usize, 0usize, 0usize, 0usize);
+    let mut publications = 0usize;
+    let mut pending: Vec<PublicationRow> = Vec::with_capacity(PUBLICATIONS_PER_WRITE);
     let today = chrono::Utc::now().date_naive();
     while let Some(msg) = rx.recv().await {
-        let doc = match msg {
+        let item = match msg {
             Ok(v) => v,
             Err(()) => {
                 errors += 1;
                 continue;
             }
         };
-        docs += 1;
-        let (u, s) = ingest_bofip_doc(repo, doc, today).await?;
-        upserted += u;
-        skipped += s;
+        match item {
+            BofipItem::Doc(doc) => {
+                docs += 1;
+                pending.push(doc_publication(&doc)?);
+                let (u, s) = ingest_bofip_doc(repo, doc, today).await?;
+                upserted += u;
+                skipped += s;
+            }
+            BofipItem::News(news) => pending.push(news_publication(news)?),
+        }
+        if pending.len() >= PUBLICATIONS_PER_WRITE {
+            publications += write_publications(repo, &mut pending).await?;
+        }
     }
+    publications += write_publications(repo, &mut pending).await?;
     reader
         .await
         .map_err(|e| anyhow!("tâche lecture BOFiP {}: {e}", path.display()))??;
-    Ok((docs, upserted, skipped, errors))
+    Ok((docs, upserted, skipped, publications, errors))
+}
+
+async fn write_publications(
+    repo: &DecisionRepository<'_>,
+    pending: &mut Vec<PublicationRow>,
+) -> Result<usize> {
+    let written = repo
+        .upsert_publications(BULLETIN, pending)
+        .await
+        .map_err(|e| anyhow!("upsert_publications bofip: {e}"))?;
+    pending.clear();
+    Ok(written as usize)
+}
+
+pub(super) fn date(value: &str) -> Result<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|e| anyhow!("date BOFiP invalide {value:?}: {e}"))
+}
+
+fn doc_publication(doc: &lj_sources::bofip::BofipDoc) -> Result<PublicationRow> {
+    Ok(PublicationRow {
+        text_uid: doc.identifiant.clone(),
+        journal_code: "BOFIP".to_string(),
+        nature: Some("BOFIP".to_string()),
+        nor: None,
+        title: doc.titre.clone(),
+        date_texte: None,
+        date_publi: Some(date(&doc.debut_de_validite)?),
+        url: doc
+            .permalien
+            .clone()
+            .ok_or_else(|| anyhow!("bofip {}: permalien absent", doc.identifiant))?,
+        body: (!doc.body.is_empty()).then(|| doc.body.clone()),
+    })
+}
+
+fn news_publication(news: BofipNews) -> Result<PublicationRow> {
+    Ok(PublicationRow {
+        date_publi: Some(date(&news.date)?),
+        url: news
+            .permalien
+            .ok_or_else(|| anyhow!("bofip {}: permalien absent", news.identifiant))?,
+        text_uid: news.identifiant,
+        journal_code: "BOFIP".to_string(),
+        nature: Some("ACTUALITE".to_string()),
+        nor: None,
+        title: news.titre,
+        date_texte: None,
+        body: (!news.body.is_empty()).then_some(news.body),
+    })
 }
 
 /// Upsert d'un document BOFiP : `legal_text` + ses § en `legal_article` +
@@ -133,8 +210,7 @@ async fn ingest_bofip_doc(
     doc: lj_sources::bofip::BofipDoc,
     today: chrono::NaiveDate,
 ) -> Result<(usize, usize)> {
-    let debut = chrono::NaiveDate::parse_from_str(&doc.debut_de_validite, "%Y-%m-%d")
-        .map_err(|e| anyhow!("date BOFiP invalide {:?}: {e}", doc.debut_de_validite))?;
+    let debut = date(&doc.debut_de_validite)?;
     let title_key = lj_extract::extract::normalize_instrument(&doc.titre);
     repo.upsert_legal_text(&lj_store::repository::LegalTextRow {
         text_uid: doc.identifiant.clone(),
@@ -149,8 +225,15 @@ async fn ingest_bofip_doc(
         eli: None,
         nor: None,
         instrument_key: None,
-        // Le snapshot `bofip-vigueur` ne contient que des publications en vigueur.
-        status: Some("VIGUEUR".to_string()),
+        // A document whose comments are all withdrawn stays in the export as the notice of it.
+        status: Some(
+            if lj_sources::bofip::withdrawn(&doc.body) {
+                "ABROGE"
+            } else {
+                "VIGUEUR"
+            }
+            .to_string(),
+        ),
     })
     .await
     .map_err(|e| anyhow!("upsert_legal_text {}: {e}", doc.identifiant))?;

@@ -96,6 +96,37 @@ fn tokenize_with(query: &str, norm: impl Fn(&str) -> String) -> Vec<String> {
         .collect()
 }
 
+/// The forms a court writes an amount typed whole in, `60000` as `60 000` (two tokens) or
+/// `60.000` (one): five digits or more, or four before a currency, so that a year or an
+/// article number keeps its single form.
+pub fn grouped_amounts(query: &str) -> Vec<[String; 2]> {
+    TOKEN_RE
+        .find_iter(query)
+        .filter(|m| {
+            let digits = m.as_str();
+            let currency = || {
+                let rest = query[m.end()..].trim_start();
+                let word: String = rest.chars().take_while(|c| c.is_alphabetic()).collect();
+                rest.starts_with('€')
+                    || matches!(word.to_lowercase().as_str(), "eur" | "euro" | "euros")
+            };
+            digits.bytes().all(|b| b.is_ascii_digit())
+                && !digits.starts_with('0')
+                && (digits.len() >= 5 || (digits.len() == 4 && currency()))
+        })
+        .map(|m| {
+            let digits = m.as_str();
+            let head = digits.len() % 3;
+            let mut groups: Vec<&str> = Vec::new();
+            if head > 0 {
+                groups.push(&digits[..head]);
+            }
+            groups.extend((head..digits.len()).step_by(3).map(|i| &digits[i..i + 3]));
+            [groups.join(" "), groups.join(".")]
+        })
+        .collect()
+}
+
 /// Split au stopword FR, garde les runs ≥ `min_len`.
 pub fn content_chunks(tokens: &[String], min_len: usize) -> Vec<Vec<String>> {
     let mut chunks: Vec<Vec<String>> = Vec::new();
@@ -132,6 +163,25 @@ mod tests {
             chunks,
             vec![vec!["commerce".to_string(), "paris".to_string()]]
         );
+    }
+
+    #[test]
+    fn an_amount_typed_whole_is_also_sought_grouped_but_a_year_or_an_article_is_not() {
+        let forms = |q: &str| grouped_amounts(q);
+        assert_eq!(
+            forms("mel 60000 euros"),
+            [["60 000".to_string(), "60.000".to_string()]]
+        );
+        assert_eq!(
+            forms("capital de 1500000"),
+            [["1 500 000".to_string(), "1.500.000".to_string()]]
+        );
+        assert_eq!(
+            forms("indemnité de 6000 €"),
+            [["6 000".to_string(), "6.000".to_string()]]
+        );
+        assert!(forms("article 1240 code civil loi 1965").is_empty());
+        assert!(forms("pourvoi 19-20.312 et 2008/115").is_empty());
     }
 
     #[test]

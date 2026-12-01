@@ -449,6 +449,21 @@ fn settle(o: &mut Observation, q: &Quantum, v: &Victime, p: &Poste) {
             _ => None,
         })
         .or_else(|| {
+            let price = o.valeur_unitaire.filter(|_| {
+                code == "DFT" && o.axe.as_deref() == Some("unite")
+            })?;
+            let days = match o.unite.as_deref() {
+                Some("jour") => 1.0,
+                Some("semaine") => 7.0,
+                Some("mois") => 365.25 / 12.0,
+                _ => return None,
+            };
+            (!FULL_DFT_DAY.contains(&(price / days))).then(|| {
+                "tarif de DFT hors de 9,50 à 100 euros le jour : pas le prix d'un jour de déficit total"
+                    .to_string()
+            })
+        })
+        .or_else(|| {
             (o.unite.as_deref() == Some("heure") && o.nature_aide.is_none())
                 .then(|| "tarif horaire sans la nature de l'aide".to_string())
         })
@@ -459,6 +474,10 @@ fn settle(o: &mut Observation, q: &Quantum, v: &Victime, p: &Poste) {
             })
         });
 }
+
+/// A full day of total deficit, in euros: of 17,633 rows read in 2026 the lowest is 300 a month,
+/// the highest 46 a day, and every price outside was a partial period's, a total or a misread unit.
+const FULL_DFT_DAY: std::ops::RangeInclusive<f64> = 9.5..=100.0;
 
 /// A foundation that opens on a foreign law: the court values under it. A decision
 /// citing one further on values under French law, the foreign one ruling the fault or a

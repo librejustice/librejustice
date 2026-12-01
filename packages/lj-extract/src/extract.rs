@@ -83,7 +83,7 @@ pub fn routed(decision: &Decision) -> Result<()> {
         Some(
             "TA" | "CAA" | "CE" | "CC" | "CA" | "TJ" | "TCOM" | "CPH" | "ASSISES" | "CCD"
             | "CONSTIT" | "TC" | "CEDH" | "CJUE" | "CNDA" | "CNIL" | "DDD" | "ADLC" | "AMF"
-            | "COMEU",
+            | "CADA" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF" | "COMEU" | "CEDS" | "ONU" | "CIJ",
         ) => Ok(()),
         _ => Err(lj_core::error::CoreError::UnknownJuridiction(
             decision.jurisdiction_type.clone(),
@@ -300,7 +300,7 @@ pub fn jurisdiction_name_scanned(
     }
     if matches!(
         d.jurisdiction_type.as_deref(),
-        Some("DDD" | "ADLC" | "AMF" | "COMEU")
+        Some("DDD" | "ADLC" | "AMF" | "COMEU" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF")
     ) {
         return d.jurisdiction_name.clone();
     }
@@ -530,7 +530,10 @@ pub fn solution_scanned(d: &Decision, scan: Option<&crate::scan::DocScan>) -> Op
         return Some(solution_uid(constit_solution(&raw)));
     }
     // The generic scan reads Strasbourg's operative part as a French one: HUDOC's label alone decides.
-    if d.jurisdiction_type.as_deref() == Some("CEDH") {
+    if matches!(
+        d.jurisdiction_type.as_deref(),
+        Some("CEDH" | "CEDS" | "ONU" | "CIJ")
+    ) {
         return (!raw.is_empty()).then(|| solution_uid(cedh_solution(&raw)));
     }
     let text = scan.and_then(|s| s.outcome());
