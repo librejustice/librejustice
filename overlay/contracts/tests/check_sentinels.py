@@ -11,6 +11,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SENTINELS_PATH = REPO_ROOT / "overlay" / "fixtures" / "sentinels.yaml"
+DATED_LOOKUPS_PATH = REPO_ROOT / "overlay" / "fixtures" / "dated_lookups.yaml"
 INTERFACES_PATH = REPO_ROOT / "overlay" / "contracts" / "interfaces.md"
 RAW_DIR = REPO_ROOT / "overlay" / "fixtures" / "raw"
 
@@ -36,6 +37,48 @@ REQUIRED_RAW_SOURCES = [
     "sp_municipal",
     "cvm",
 ]
+
+REQUIRED_DATED_LOOKUP_IDS = [f"DL-{i}" for i in range(1, 8)]
+
+
+def validate_dated_lookups_data(data: object, repo_root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(data, dict) or not isinstance(data.get("cases"), list):
+        return ["dated_lookups.yaml must contain a 'cases' list"]
+
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(data["cases"]):
+        if not isinstance(entry, dict):
+            errors.append(f"dated_lookups case #{idx} is not a mapping")
+            continue
+        case_id = entry.get("id")
+        if not isinstance(case_id, str) or not case_id.strip():
+            errors.append(f"dated_lookups case #{idx} missing 'id'")
+            continue
+        if case_id in seen_ids:
+            errors.append(f"duplicate dated_lookups case id: {case_id}")
+        seen_ids.add(case_id)
+
+        if entry.get("reviewed") is not True:
+            errors.append(f"{case_id}: reviewed must be true (got {entry.get('reviewed')!r})")
+
+        jurisdiction = entry.get("expected_jurisdiction")
+        if jurisdiction not in EXPECTED_TAGS:
+            errors.append(f"{case_id}: invalid expected_jurisdiction {jurisdiction!r}")
+
+        capture_file = entry.get("capture_file")
+        if not isinstance(capture_file, str) or not capture_file.strip():
+            errors.append(f"{case_id}: missing non-empty 'capture_file'")
+        else:
+            capture_path = repo_root / capture_file
+            if not capture_path.is_file():
+                errors.append(f"{case_id}: capture_file does not exist: {capture_path}")
+
+    for req_id in REQUIRED_DATED_LOOKUP_IDS:
+        if req_id not in seen_ids:
+            errors.append(f"missing required dated lookup case {req_id}")
+
+    return errors
 
 
 def load_id_grammar() -> tuple[re.Pattern[str], re.Pattern[str]]:
@@ -110,7 +153,19 @@ def main() -> int:
             return 1
         print(f"OK: {sample_path} has url={url} fetched_at={fetched_at}")
 
-    print("PASS: all sentinels and raw samples verified.")
+    if not DATED_LOOKUPS_PATH.exists():
+        print(f"FAIL: missing {DATED_LOOKUPS_PATH}", file=sys.stderr)
+        return 1
+    with DATED_LOOKUPS_PATH.open("r", encoding="utf-8") as fh:
+        dl_data = yaml.safe_load(fh)
+    dl_errors = validate_dated_lookups_data(dl_data, REPO_ROOT)
+    if dl_errors:
+        for err in dl_errors:
+            print(f"FAIL: dated_lookups.yaml: {err}", file=sys.stderr)
+        return 1
+    print(f"OK: dated_lookups.yaml verified ({len(dl_data['cases'])} reviewed cases)")
+
+    print("PASS: all sentinels, dated lookups, and raw samples verified.")
     return 0
 
 

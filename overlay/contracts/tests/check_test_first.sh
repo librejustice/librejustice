@@ -9,6 +9,7 @@ SCHEMAS=(
   "overlay/contracts/source-manifest.schema.json"
   "overlay/contracts/normalized-document.schema.json"
   "overlay/contracts/sentinels.schema.json"
+  "overlay/contracts/dated-lookups.schema.json"
 )
 
 first_test_commit="$(git log --reverse --format=%H -- "$TEST_FILE" | head -n 1)"

@@ -15,8 +15,10 @@ FIXTURES_DIR = REPO_ROOT / "overlay" / "fixtures"
 MANIFEST_SCHEMA_PATH = CONTRACTS_DIR / "source-manifest.schema.json"
 DOCUMENT_SCHEMA_PATH = CONTRACTS_DIR / "normalized-document.schema.json"
 SENTINELS_SCHEMA_PATH = CONTRACTS_DIR / "sentinels.schema.json"
+DATED_LOOKUPS_SCHEMA_PATH = CONTRACTS_DIR / "dated-lookups.schema.json"
 INTERFACES_PATH = CONTRACTS_DIR / "interfaces.md"
 SENTINELS_PATH = FIXTURES_DIR / "sentinels.yaml"
+DATED_LOOKUPS_PATH = FIXTURES_DIR / "dated_lookups.yaml"
 
 VALID_JURISDICTIONS = [
     "br.federal",
@@ -232,3 +234,218 @@ def test_id_grammar() -> None:
         assert not (lexml_re.match(bad) or synthetic_re.match(bad)), (
             f"Expected invalid ID to fail id-grammar: {bad}"
         )
+
+
+# --- Amendment 1 (schema_version 1.1.0) tests (AC-1.8, AC-1.9) ---
+
+
+def test_document_v1_0_still_valid() -> None:
+    schema = _load_json(DOCUMENT_SCHEMA_PATH)
+    doc_v1_0 = _sample_valid_document()
+    assert doc_v1_0["schema_version"] == "1.0.0"
+    jsonschema.validate(instance=doc_v1_0, schema=schema)
+
+    # String-form articles in 1.0.0 must also remain valid
+    doc_str_articles = dict(doc_v1_0, articles=["Art. 1º Texto simples."])
+    jsonschema.validate(instance=doc_str_articles, schema=schema)
+
+
+def test_article_versions_valid() -> None:
+    schema = _load_json(DOCUMENT_SCHEMA_PATH)
+    doc = dict(
+        _sample_valid_document(),
+        id="urn:lex:br;sao.paulo:estadual:lei.complementar:1999-12-29;863",
+        source_id="sp_estadual",
+        jurisdiction="br.sp.estadual",
+        doc_type="lei.complementar",
+        number="863",
+        date="1999-12-29",
+        publication_date="1999-12-30",
+        schema_version="1.1.0",
+        articles=[
+            {
+                "number": "6",
+                "text": "Artigo 6º - A cláusula de revogação deverá enumerar, expressamente, as leis ou disposições legais revogadas. (NR)",
+                "history": "verified",
+                "editorial_notes": [
+                    '"Caput" com redação dada pela Lei Complementar nº 944, de 26/06/2003'
+                ],
+                "versions": [
+                    {
+                        "text": "Artigo 6º - A cláusula de revogação, quando necessária, deverá indicar expressamente as leis ou disposições legais revogadas.",
+                        "effective_from": "1999-12-30",
+                        "effective_to": "2003-07-26",
+                        "status": "superseded",
+                        "amended_by": None,
+                        "evidence": "publication",
+                    },
+                    {
+                        "text": "Artigo 6º - A cláusula de revogação deverá enumerar, expressamente, as leis ou disposições legais revogadas. (NR)\nParágrafo único - ...",
+                        "effective_from": "2003-07-27",
+                        "effective_to": None,
+                        "status": "in_force",
+                        "amended_by": "urn:lex:br;sao.paulo:estadual:lei.complementar:2003-06-26;944",
+                        "evidence": "commencement_clause",
+                    },
+                ],
+            }
+        ],
+    )
+    jsonschema.validate(instance=doc, schema=schema)
+
+    # Invalid evidence enum must be rejected
+    bad_evidence = dict(doc)
+    bad_evidence["articles"] = [
+        {
+            "number": "6",
+            "text": "Artigo 6º",
+            "history": "verified",
+            "versions": [
+                {
+                    "text": "Artigo 6º",
+                    "effective_from": "2003-07-27",
+                    "effective_to": None,
+                    "status": "in_force",
+                    "amended_by": None,
+                    "evidence": "inferred_guess",
+                }
+            ],
+        }
+    ]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_evidence, schema=schema)
+
+    # Invalid history enum must be rejected
+    bad_history = dict(doc)
+    bad_history["articles"] = [{"number": "6", "text": "Artigo 6º", "history": "partial"}]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_history, schema=schema)
+
+
+def test_status_not_yet_in_force() -> None:
+    schema = _load_json(DOCUMENT_SCHEMA_PATH)
+    doc = dict(
+        _sample_valid_document(),
+        id="urn:lex:br:federal:lei:2018-08-14;13709",
+        doc_type="lei",
+        number="13709",
+        date="2018-08-14",
+        publication_date="2018-08-15",
+        status="not_yet_in_force",
+        schema_version="1.1.0",
+    )
+    jsonschema.validate(instance=doc, schema=schema)
+
+    bad_pub_date = dict(doc, publication_date="15/08/2018")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_pub_date, schema=schema)
+
+
+def test_capture_block_valid() -> None:
+    schema = _load_json(DOCUMENT_SCHEMA_PATH)
+    roles = ["inventory", "act_record", "original_text", "consolidated_text", "amending_act"]
+    for role in roles:
+        doc = dict(
+            _sample_valid_document(),
+            schema_version="1.1.0",
+            capture={
+                "sha256": "a" * 64,
+                "media_type": "text/html",
+                "role": role,
+                "retrieved_at": "2026-12-02T23:00:00Z",
+            },
+        )
+        jsonschema.validate(instance=doc, schema=schema)
+
+    bad_role = dict(
+        _sample_valid_document(),
+        schema_version="1.1.0",
+        capture={
+            "sha256": "a" * 64,
+            "media_type": "text/html",
+            "role": "unofficial_mirror",
+            "retrieved_at": "2026-12-02T23:00:00Z",
+        },
+    )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_role, schema=schema)
+
+    bad_sha = dict(
+        _sample_valid_document(),
+        schema_version="1.1.0",
+        capture={
+            "sha256": "not-a-sha256",
+            "media_type": "text/html",
+            "role": "consolidated_text",
+            "retrieved_at": "2026-12-02T23:00:00Z",
+        },
+    )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_sha, schema=schema)
+
+
+def test_manifest_text_source_valid() -> None:
+    schema = _load_json(MANIFEST_SCHEMA_PATH)
+    manifest = dict(
+        _sample_valid_manifest(),
+        schema_version="1.1.0",
+        text_source="https://www2.camara.leg.br/legin/",
+        discovery_sources=["https://www.lexml.gov.br/"],
+        inventory_scope="All enacted federal norms in legalize-br excluding legislative bills.",
+    )
+    jsonschema.validate(instance=manifest, schema=schema)
+
+    bad_text_source = dict(manifest, text_source="not-a-uri")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_text_source, schema=schema)
+
+    bad_schema_version = dict(manifest, schema_version="2.0.0")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_schema_version, schema=schema)
+
+
+def test_availability_enum() -> None:
+    schema = _load_json(DOCUMENT_SCHEMA_PATH)
+    for availability in ("full_text", "metadata_only"):
+        doc = dict(
+            _sample_valid_document(),
+            schema_version="1.1.0",
+            availability=availability,
+        )
+        jsonschema.validate(instance=doc, schema=schema)
+
+    bad_availability = dict(
+        _sample_valid_document(),
+        schema_version="1.1.0",
+        availability="partial",
+    )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=bad_availability, schema=schema)
+
+
+def test_dated_lookups_schema() -> None:
+    schema = _load_json(DATED_LOOKUPS_SCHEMA_PATH)
+    assert DATED_LOOKUPS_PATH.exists(), f"Missing dated lookups fixture: {DATED_LOOKUPS_PATH}"
+    with DATED_LOOKUPS_PATH.open("r", encoding="utf-8") as fh:
+        data = yaml.safe_load(fh)
+    jsonschema.validate(instance=data, schema=schema)
+
+    cases = data["cases"]
+    ids = [case["id"] for case in cases]
+    assert [f"DL-{i}" for i in range(1, 8)] == ids or {
+        f"DL-{i}" for i in range(1, 8)
+    }.issubset(set(ids))
+
+    for case in cases:
+        capture_path = REPO_ROOT / case["capture_file"]
+        assert capture_path.is_file(), f"Missing capture_file for {case['id']}: {capture_path}"
+        assert case["reviewed"] is True
+
+    # A case with reviewed: false must be rejected by dated-lookups.schema.json
+    unreviewed = {
+        "schema_version": data["schema_version"],
+        "cases": [dict(cases[0], reviewed=False)] + list(cases[1:]),
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(instance=unreviewed, schema=schema)
+
