@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librejustice.org/overlay/contracts/normalized-document.schema.json",
+  "title": "Justica Livre Normalized Document",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "id",
+    "source_id",
+    "jurisdiction",
+    "doc_type",
+    "number",
+    "date",
+    "title",
+    "text",
+    "articles",
+    "consolidated",
+    "status",
+    "licence",
+    "source_url",
+    "fetched_at",
+    "schema_version"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "anyOf": [
+        {
+          "pattern": "^urn:lex:br([;:][a-z0-9._-]+)+:[0-9]{4}(-[0-9]{2}-[0-9]{2})?;[a-z0-9._-]+$"
+        },
+        {
+          "pattern": "^urn:jl:[a-z0-9_]+:[a-z0-9._-]+:[0-9]{4}-[0-9]{2}-[0-9]{2};[a-zA-Z0-9._-]+$"
+        }
+      ]
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "jurisdiction": {
+      "type": "string",
+      "enum": [
+        "br.federal",
+        "br.sp.estadual",
+        "br.sp.municipal.sao_paulo",
+        "br.federal.cvm"
+      ]
+    },
+    "doc_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "number": {
+      "type": "string",
+      "minLength": 1
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "text": {
+      "type": "string"
+    },
+    "articles": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "required": ["number", "text"],
+            "properties": {
+              "number": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title_path": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "consolidated": {
+      "type": "boolean"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["in_force", "revoked", "unknown"]
+    },
+    "licence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_url": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fetched_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schema_version": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

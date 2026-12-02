@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librejustice.org/overlay/contracts/source-manifest.schema.json",
+  "title": "Justica Livre Source Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_id",
+    "url",
+    "format",
+    "parser",
+    "jurisdiction",
+    "update_cadence",
+    "licence_note",
+    "licence_status",
+    "invalid_ratio_threshold",
+    "core_set",
+    "index_count_query",
+    "schema_version"
+  ],
+  "properties": {
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(https?://|file://|fixture://).+"
+    },
+    "format": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parser": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "jurisdiction": {
+      "type": "string",
+      "enum": [
+        "br.federal",
+        "br.sp.estadual",
+        "br.sp.municipal.sao_paulo",
+        "br.federal.cvm"
+      ]
+    },
+    "update_cadence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "licence_note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "licence_status": {
+      "type": "string",
+      "enum": ["verified", "unverified", "restricted"]
+    },
+    "invalid_ratio_threshold": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "core_set": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "anyOf": [
+          {
+            "pattern": "^urn:lex:br([;:][a-z0-9._-]+)+:[0-9]{4}(-[0-9]{2}-[0-9]{2})?;[a-z0-9._-]+$"
+          },
+          {
+            "pattern": "^urn:jl:[a-z0-9_]+:[a-z0-9._-]+:[0-9]{4}-[0-9]{2}-[0-9]{2};[a-zA-Z0-9._-]+$"
+          }
+        ]
+      }
+    },
+    "index_count_query": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1
+        }
+      ]
+    },
+    "schema_version": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
