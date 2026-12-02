@@ -1,0 +1,15 @@
+source_id: fixture_stub
+url: file://overlay/fixtures/raw/fixture_stub/sample.json
+format: json
+parser: fixture_stub
+jurisdiction: br.federal
+update_cadence: manual
+licence_note: Public Domain (Test Fixture)
+licence_status: verified
+invalid_ratio_threshold: 0.0
+core_set:
+  - urn:jl:fixture_stub:lei:2024-01-15;100
+  - urn:jl:fixture_stub:lei:2024-02-20;101
+index_count_query:
+  expected_count: 2
+schema_version: "1.0.0"
