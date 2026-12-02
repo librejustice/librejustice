@@ -1,0 +1,35 @@
+source_id: federal
+url: https://codeload.github.com/danalec/legalize-br/tar.gz/refs/heads/main
+format: markdown+xml+html
+parser: federal
+jurisdiction: br.federal
+update_cadence: daily
+licence_note: "BSD-3-Clause (danalec/legalize-br metadata) / Public Domain (Brazilian federal legislation, Lei 9.610/1998 Art. 8o IV)"
+licence_status: verified
+invalid_ratio_threshold: 0.05
+core_set:
+  - urn:lex:br:federal:constituicao:1988-10-05;1988
+  - urn:lex:br:federal:lei:1990-09-11;8078
+  - urn:lex:br:federal:decreto.lei:1943-05-01;5452
+  - urn:lex:br:federal:decreto.lei:1940-12-07;2848
+  - urn:lex:br:federal:lei:2002-01-10;10406
+  - urn:lex:br:federal:lei:2015-03-16;13105
+  - urn:lex:br:federal:decreto.lei:1941-10-03;3689
+  - urn:lex:br:federal:lei:1966-10-25;5172
+  - urn:lex:br:federal:lei:1990-07-13;8069
+  - urn:lex:br:federal:lei:1991-10-18;8245
+  - urn:lex:br:federal:lei:2014-04-23;12965
+  - urn:lex:br:federal:lei:2018-08-14;13709
+index_count_query:
+  autoridade: Federal
+  exclude_rango:
+    - PL
+    - PLP
+    - PEC
+    - MPV
+    - PDC
+    - PLC
+    - PDS
+    - REQ
+  official_gap_fill: true
+schema_version: "1.0.0"
