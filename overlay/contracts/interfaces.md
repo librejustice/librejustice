@@ -48,6 +48,7 @@ Contract rules:
 2. Parsers MUST filter out legislative bills (`PL`, `PLP`, `PEC`, etc.) when ingesting enacted law corpora; bills MUST NOT be emitted as normalized enacted norms.
 3. Parsers MUST NOT fabricate consolidated text: when only original text is available, set `consolidated: false`; when revocation status cannot be determined, set `status: "unknown"`.
 4. `schema_version` on emitted documents MUST be `"1.0.0"` (matching the active contract version).
+5. Because `overlay/contracts/source-manifest.schema.json` enforces `additionalProperties: false`, source-specific manifest parameters (e.g., LexML SRU/gap-fill queries or index filters) MUST live inside `index_count_query` (when provided as a non-empty object) or parser defaults, unless amended additively during the §5 amendment window.
 
 ## 4. Store & Answer Interface (`store-and-answer-interface`)
 
@@ -63,9 +64,11 @@ Based on the S1 upstream audit (`docs/overlay/upstream-audit.md`):
   - `text_uid`: normalized document `id`
   - `source`: `source_id`
   - `jurisdiction`: `"BR"` (mapped to `lj_norm::jurisdictions`)
+  - `title`: normalized document `title` (required by `CorpusDoc`)
   - `nature`: `doc_type`
   - `language`: `"pt"`
   - `articles`: mapped to `CorpusArticle` (`num`, `texte`, `title_path`)
+  - Optional `CorpusDoc` metadata when available: `date_texte` (normalized `date`), `source_url` (normalized `source_url`), and `source_asof` (`YYYY-MM-DD` derived from `fetched_at`).
 - Followed by `lj-ingest load-legal-corpus` and `lj-ingest embed-norms` when PostgreSQL is active.
 
 ### 4.3 `answer(question)` & HTTP Endpoint (`E2E-6`)
@@ -83,6 +86,10 @@ Based on the S1 upstream audit (`docs/overlay/upstream-audit.md`):
   - `lang` (str): `"pt-BR"` (or `"pt"`).
 - **Rust HTTP Endpoint** (`packages/lj-api/src/overlay_qa.rs`, wired in `packages/lj-api/src/routes.rs`):
   - `POST /api/overlay/answer` (and/or `POST /internal/answer`) accepting `{"question": "...", "jurisdiction": "..."}` and returning HTTP 200 JSON `{text, citations, quotes, lang, disclaimer_included, refusal}`.
+
+### 4.4 Makefile Runner Environment
+- `overlay/Makefile` defines `UV_PY := uv run --python 3.12 --with pytest --with pyyaml --with jsonschema` and executes all targets with `cwd=overlay/`.
+- Wave 2 Python modules (`ingest`, `loader`, `ci`, `eval`) executed via `make -C overlay <target>` run inside that isolated `uv` environment (`pytest`, `pyyaml`, `jsonschema`, and Python 3.12 stdlib such as `urllib.request`, `html.parser`, `xml.etree.ElementTree`, `zipfile`) unless `overlay/Makefile` is explicitly extended in a later PR; shell scripts (e.g., `ci/merge_dry_run.sh`) must resolve the git repository root since `make -C overlay` runs in `overlay/`.
 
 ## 5. Amendment-Window Policy
 
