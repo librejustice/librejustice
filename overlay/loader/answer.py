@@ -6,7 +6,7 @@ import unicodedata
 from datetime import date
 
 from overlay.ingest.core.store import now_iso_utc
-from .corpus import CONFIG, OVERLAY, SCHEMA, articles, documents
+from .corpus import CONFIG, OVERLAY, SCHEMA, articles, documents, observed_topic
 
 MESSAGES = json.loads((OVERLAY / "locales/pt-BR/jl.json").read_text())["jl"]
 STOP = set(
@@ -114,26 +114,6 @@ def retrieve(question, jurisdiction, store_dir):
             if score > best_score:
                 best, best_score = (doc, article), score
     return best
-
-
-def observed_topic(article):
-    # Capture a descriptive noun phrase from the source's enumeration or
-    # statement of scope, never the list of obligations that follows it.
-    phrase = re.search(
-        r"\b(?:seguintes|sujeit[oa]s? (?:aos?|às?|a)(?: seguintes)?|dispõe sobre|trata d[aeo]|estabelece regras para)\s+([^:;.\n]+)",
-        article["text"],
-        re.IGNORECASE,
-    )
-    if phrase:
-        subject = re.split(
-            r"[,()]|\b(?:aplicáveis|previst[oa]s?|disciplinad[oa]s?|que|deverá|será)\b",
-            phrase[1],
-            maxsplit=1,
-            flags=re.IGNORECASE,
-        )[0].strip()
-        if 1 <= len(subject.split()) <= 8:
-            return subject
-    return None
 
 
 def evidence(doc, article, when, historical):

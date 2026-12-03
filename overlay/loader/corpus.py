@@ -85,6 +85,26 @@ def articles(doc):
             yield article
 
 
+def observed_topic(article):
+    # Capture a descriptive noun phrase from the source's enumeration or
+    # statement of scope, never the list of obligations that follows it.
+    phrase = re.search(
+        r"\b(?:seguintes|sujeit[oa]s? (?:aos?|às?|a)(?: seguintes)?|dispõe sobre|trata d[aeo]|estabelece regras para)\s+([^:;.\n]+)",
+        article["text"],
+        re.IGNORECASE,
+    )
+    if phrase:
+        subject = re.split(
+            r"[,()]|\b(?:aplicáveis|previst[oa]s?|disciplinad[oa]s?|que|deverá|será)\b",
+            phrase[1],
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip()
+        if 1 <= len(subject.split()) <= 8:
+            return subject
+    return None
+
+
 def corpus_document(doc):
     output = []
     for article in articles(doc):
@@ -111,6 +131,8 @@ def corpus_document(doc):
                 f"Redação observada na fonte em {doc['fetched_at'][:10]}. "
                 "O início do intervalo marca a observação. O histórico anterior é desconhecido."
             )
+            if topic := observed_topic(article):
+                entry["nota"] += f" A cópia consultada menciona {topic}."
         output.append(entry)
     return dict(
         text_uid=doc["id"],

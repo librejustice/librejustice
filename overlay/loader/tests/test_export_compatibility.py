@@ -66,6 +66,10 @@ def test_unavailable_wording_names_recorded_topic_without_supplying_operative_qu
     reply = answer(
         "Qual era o art. 4 da Lei 100?", store_dir=tmp_path, as_of="2001-02-03"
     )
+    [path] = export_corpus(tmp_path, tmp_path / "state")
+    note = json.loads(path.read_text())["articles"][0]["nota"]
+    assert "A cópia consultada menciona medidas de proteção." in note
+    assert "I - registro" not in note
     assert "medidas de proteção" in reply["text"]
     assert reply["quotes"] == []
     assert "I - registro" not in reply["text"]
