@@ -1,4 +1,4 @@
-//! Joined STJ Diário da Justiça deliveries, produced by overlay/verification/stj/replay.py.
+//! Joined STJ Diário da Justiça deliveries, produced by overlay/ingest/judiciary/replay.py.
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
