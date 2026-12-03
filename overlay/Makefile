@@ -1,5 +1,10 @@
 UV_PY := uv run --python 3.12 --with pytest --with pyyaml --with jsonschema
 
+test: UV_PY += --with pypdf
+ifeq ($(SOURCE),cvm)
+ingest: UV_PY += --with pypdf
+endif
+
 .PHONY: test ingest lint-i18n merge-dry-run citations eval
 
 test:

@@ -778,3 +778,29 @@ def test_html_attachment_preserves_wrapper_identity_and_status(monkeypatch):
     assert doc["date"] == "2026-11-30"
     assert doc["status"] == "revoked"
     assert doc["capture"]["sha256"] == hashlib.sha256(body).hexdigest()
+
+
+def test_pdf_hexadecimal_text_is_searchable():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    # A single-page PDF using a hexadecimal text operand rather than a literal string.
+    stream = b"BT /F1 12 Tf 20 100 Td <4172742e203120546578746f206c6567616c> Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, obj in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf.extend(b"%d 0 obj\n" % number + obj + b"\nendobj\n")
+    startxref = len(pdf)
+    pdf.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    for offset in offsets:
+        pdf.extend(b"%010d 00000 n \n" % offset)
+    pdf.extend(b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % startxref)
+    assert sources.extract_text_from_pdf_bytes(bytes(pdf)).strip() == "Art. 1 Texto legal"

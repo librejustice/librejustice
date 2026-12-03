@@ -14,7 +14,6 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-import zlib
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
@@ -643,73 +642,17 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
     return "\n".join(paragraphs)
 
 
-def _decode_pdf_literal(raw: bytes) -> str:
-    out = bytearray()
-    i = 0
-    n = len(raw)
-    while i < n:
-        ch = raw[i]
-        if ch == 92 and i + 1 < n:  # backslash
-            nxt = raw[i + 1]
-            if nxt in (40, 41, 92):
-                out.append(nxt)
-                i += 2
-                continue
-            if nxt == ord("n"):
-                out.append(10)
-                i += 2
-                continue
-            if nxt == ord("r"):
-                out.append(13)
-                i += 2
-                continue
-            if nxt == ord("t"):
-                out.append(9)
-                i += 2
-                continue
-        out.append(ch)
-        i += 1
-    return out.decode("latin-1", errors="ignore")
-
-
 def extract_text_from_pdf_bytes(data: bytes) -> str:
-    """Best-effort stdlib-only PDF text extractor for uncompressed/FlateDecode text streams."""
-    if not data.lstrip().startswith(b"%PDF-"):
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        return "\n".join(page.extract_text() for page in reader.pages)
+    except (PyPdfError, ValueError, OSError, KeyError):
+        # Some official attachments are unreadable. Their wrapper still
+        # supplies the metadata and alternative formats may supply articles.
         return ""
-
-    extracted_chunks: list[str] = []
-    for match in re.finditer(rb"stream\r?\n(.*?)\r?\n?endstream", data, re.DOTALL):
-        stream_data = match.group(1)
-        decoded_stream = stream_data
-        try:
-            decoded_stream = zlib.decompress(stream_data)
-        except zlib.error:
-            pass
-
-        if b"BT" not in decoded_stream and b"Tj" not in decoded_stream and b"TJ" not in decoded_stream:
-            continue
-
-        for tj in re.finditer(rb"\(((?:[^()\\]|\\.)*)\)\s*Tj", decoded_stream):
-            piece = _decode_pdf_literal(tj.group(1)).strip()
-            if piece:
-                extracted_chunks.append(piece)
-        for tj_arr in re.finditer(rb"\[(.*?)\]\s*TJ", decoded_stream, re.DOTALL):
-            parts = [
-                _decode_pdf_literal(m.group(1))
-                for m in re.finditer(rb"\(((?:[^()\\]|\\.)*)\)", tj_arr.group(1))
-            ]
-            joined = "".join(parts).strip()
-            if joined:
-                extracted_chunks.append(joined)
-
-    if not extracted_chunks:
-        return ""
-    text = "\n".join(extracted_chunks)
-    # Reject binary noise without printable statutory letters
-    printable_letters = sum(1 for c in text if c.isalpha())
-    if printable_letters < 10:
-        return ""
-    return text
 
 
 def _normalize_number(num_str: str) -> str:
