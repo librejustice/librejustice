@@ -505,7 +505,9 @@ mod tests {
         let ui = Lang::Pt.ui();
         assert_eq!((ui.list)(&["A", "B", "C"]), "A, B e C");
         assert_eq!((ui.dates.long_date)(2024, 2, 29), "29 de fevereiro de 2024");
-        assert_eq!(lj_dtos::DEFAULT_READER_PLACE, "BR");
+        assert_eq!(lj_dtos::OVERLAY_READER_PLACE, Some("BR"));
+        assert_eq!(crate::jurisdiction::home_place("br"), "BR");
+        assert_eq!(crate::jurisdiction::home_place("fr"), "FR-M");
     }
 
     /// The default follows the jurisdiction the address names, wherever it names one, and
