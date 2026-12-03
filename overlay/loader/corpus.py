@@ -85,6 +85,9 @@ def corpus_document(doc):
         language=CONFIG["locale"].split("-")[0],
         articles=output,
         date_texte=doc["date"],
+        # lj-ingest uses this only for mono-version articles. The snapshot
+        # is evidence of the wording on its fetch date, not on enactment.
+        effect_date=doc["fetched_at"][:10],
         source_url=doc["source_url"],
         source_asof=doc["fetched_at"][:10],
     )
