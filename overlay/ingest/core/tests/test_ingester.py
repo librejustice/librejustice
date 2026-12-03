@@ -787,3 +787,27 @@ def test_offline_fixed_clock_identical_reports(
     assert rep1["full_text"] == 2
     assert rep1["metadata_only"] == 0
     assert rep1["failed"] == 0
+
+
+def test_checkpoint_bytes_scale_with_records(tmp_path, monkeypatch):
+    from overlay.ingest.core.runner import run_ingest
+    from overlay.ingest.core.store import JsonlStore
+
+    written = 0
+    atomic_write = JsonlStore._atomic_write
+
+    def measure(target, content):
+        nonlocal written
+        atomic_write(target, content)
+        if ".checkpoints" in target.parts:
+            written += target.stat().st_size
+
+    monkeypatch.setattr(JsonlStore, "_atomic_write", staticmethod(measure))
+    fixture = _load_fixture_records()[0]
+    docs = [dict(fixture, id=f"urn:jl:fixture_stub:lei:2024-01-15;{i}") for i in range(10000)]
+    code, report = run_ingest(manifest_path=FIXTURE_STUB_MANIFEST, raw_input=docs,
+                              store_dir=tmp_path, batch_size=500)
+    assert code == 0 and report["new"] == len(docs)
+    snapshot_bytes = (tmp_path / "fixture_stub.jsonl").stat().st_size
+    print(f"checkpoint={written} bytes snapshot={snapshot_bytes} bytes")
+    assert written < 2 * snapshot_bytes
