@@ -35,3 +35,30 @@ def test_office_annex_must_be_archived_and_extracted_before_full_text():
     assert asset_urls(page.encode(), SOURCE) == [SOURCE.replace("test.html", "anexo.xlsx")]
     with pytest.raises(ValueError, match="linked_content"):
         run(page)
+
+
+def test_transient_asset_failure_is_retryable_but_a_review_result_is_not(tmp_path):
+    import sqlite3
+    from overlay.ingest.parsers.sp_estadual.assets import retry_after, schema
+    db = sqlite3.connect(tmp_path / "db")
+    schema(db)
+    retry_after(db, "archive", ("url", None, None, None, "HTTP Error 503"))
+    row = db.execute("SELECT attempts, retry_at > unixepoch() FROM asset_retries").fetchone()
+    assert row == (1, 1)
+    retry_after(db, "archive", ("url", "sha", "image/png", "2026-12-03", None))
+    retry_after(db, "transcribe", ("url", "sha", None, None, "ocr_requires_review"))
+    assert db.execute("SELECT COUNT(*) FROM asset_retries").fetchone()[0] == 0
+
+
+def test_csv_and_spreadsheet_values_keep_their_coordinates():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from overlay.ingest.parsers.sp_estadual.office import office_text
+
+    assert office_text(b"Local;Valor\nSantos;22", "tabela.csv")[0] == "Local\tValor\nSantos\t22"
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("xl/workbook.xml", '<workbook xmlns:r="urn:rel"><sheets><sheet name="Receita" r:id="r1"/></sheets></workbook>')
+        archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>')
+        archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c r="C2"><v>220</v></c></row></sheetData></worksheet>')
+    assert office_text(buf.getvalue(), "anexo.xlsx") == ("Receita\nC2: 220", "xlsx")

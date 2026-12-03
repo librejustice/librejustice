@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+import re
 from datetime import datetime, timezone
 import http.client
 from pathlib import Path
@@ -13,6 +14,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .acquire import atomic_gzip, database_path, fetch_bytes
 from .normalize import ActBody
+from .office import office_text
 from .transcribe import extract
 
 
@@ -29,7 +31,17 @@ def asset_path(url):
     return Path("assets") / key[:2] / (key + ".gz")
 
 
-def media_type(raw):
+def media_type(raw, url=""):
+    path = urlsplit(url).path.lower()
+    if raw.startswith(b"PK"):
+        for suffix, mime in {".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                             ".ods": "application/vnd.oasis.opendocument.spreadsheet", ".odt": "application/vnd.oasis.opendocument.text"}.items():
+            if path.endswith(suffix):
+                return mime
+        return "application/zip"
+    if path.endswith(".csv") and b"\x00" not in raw[:1024]:
+        return "text/csv"
     for prefix, media in [(b"%PDF-", "application/pdf"), (b"\x89PNG", "image/png"),
                           (b"\xff\xd8", "image/jpeg"), (b"GIF8", "image/gif"),
                           (b"II*", "image/tiff"), (b"MM\x00*", "image/tiff"), (b"BM", "image/bmp")]:
@@ -53,7 +65,7 @@ def capture(root, url, fetch=fetch_bytes):
             atomic_gzip(cache, raw)
         digest = hashlib.sha256(raw).hexdigest()
         stamp = datetime.fromtimestamp(cache.stat().st_mtime, timezone.utc).isoformat()
-        return url, digest, media_type(raw), stamp, None
+        return url, digest, media_type(raw, url), stamp, None
     except (OSError, ValueError, http.client.HTTPException) as exc:
         return url, None, None, None, str(exc)
 
@@ -64,9 +76,16 @@ def asset(root, url, fetch=fetch_bytes, transcribe=extract):
         return url, None, None, None, error
     try:
         with gzip.open(root / asset_path(url)) as raw:
-            text, method = transcribe(raw.read())
+            payload = raw.read()
+            name = urlsplit(url).path
+            if re.search(r"\.(?:docx?|xlsx?|xlsm|csv|ods|odt|zip)$", name, re.I):
+                text, method = office_text(payload, name)
+            else:
+                text, method = transcribe(payload)
+            if not text.strip():
+                raise ValueError("empty_attachment_text")
         return url, digest, method, text, None
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
         return url, digest, None, None, str(exc)
 
 
@@ -78,12 +97,17 @@ def schema(db):
         CREATE INDEX IF NOT EXISTS source_asset_url ON source_assets(url);
         CREATE TABLE IF NOT EXISTS archives(url TEXT PRIMARY KEY, sha TEXT, mime TEXT, fetched TEXT, error TEXT);
         CREATE TABLE IF NOT EXISTS assets(url TEXT PRIMARY KEY, sha TEXT, method TEXT, text TEXT, error TEXT);
+        CREATE TABLE IF NOT EXISTS asset_retries(url TEXT, stage TEXT, attempts INTEGER, retry_at INTEGER,
+            PRIMARY KEY(url, stage));
+        CREATE TABLE IF NOT EXISTS asset_scan_revision(id TEXT PRIMARY KEY, revision INTEGER);
     """)
 
 
 def discover_assets(db, root):
     rows = db.execute("""SELECT a.id,a.sha,a.url FROM acts a LEFT JOIN ordered_asset_scan s ON s.id=a.id
-        WHERE a.state='captured' AND (s.sha IS NULL OR s.sha!=a.sha) ORDER BY a.rowid LIMIT 128""").fetchall()
+        LEFT JOIN asset_scan_revision v ON v.id=a.id
+        WHERE a.state='captured' AND (s.sha IS NULL OR s.sha!=a.sha OR v.revision IS NULL OR v.revision!=2)
+        ORDER BY a.rowid LIMIT 128""").fetchall()
     for id_, sha, source in rows:
         with gzip.open(root / "blobs" / sha[:2] / (sha + ".gz")) as f:
             urls = asset_urls(f.read(), source)
@@ -92,7 +116,21 @@ def discover_assets(db, root):
             db.executemany("INSERT INTO source_assets VALUES(?,?,?)",
                            [(id_, i, url) for i, url in enumerate(urls)])
             db.execute("INSERT OR REPLACE INTO ordered_asset_scan VALUES(?,?)", (id_, sha))
+            db.execute("INSERT OR REPLACE INTO asset_scan_revision VALUES(?,2)", (id_,))
     return len(rows)
+
+
+def retry_after(db, stage, result):
+    url, _, _, _, error = result
+    if not error:
+        db.execute("DELETE FROM asset_retries WHERE stage=? AND url=?", (stage, url))
+        return
+    if not re.search(r"timed out|temporar|connection|remote end|HTTP Error (?:429|5\d\d)|reset|incomplete", error, re.I):
+        return
+    previous = db.execute("SELECT attempts FROM asset_retries WHERE stage=? AND url=?", (stage, url)).fetchone()
+    attempts = 1 + (previous[0] if previous else 0)
+    delay = min(86400, 30 * 2 ** min(attempts - 1, 12))
+    db.execute("INSERT OR REPLACE INTO asset_retries VALUES(?,?,?,?)", (url, stage, attempts, int(time.time()) + delay))
 
 
 def process(root, workers=2, follow=False, stage="all"):
@@ -104,18 +142,23 @@ def process(root, workers=2, follow=False, stage="all"):
             if stage in ("all", "archive"):
                 active += discover_assets(db, root)
                 urls = [row[0] for row in db.execute("""SELECT DISTINCT r.url FROM source_assets r
-                    LEFT JOIN archives a ON a.url=r.url WHERE a.url IS NULL LIMIT ?""", (workers * 4,))]
+                    LEFT JOIN archives a ON a.url=r.url LEFT JOIN asset_retries t ON t.url=r.url AND t.stage='archive'
+                    WHERE a.url IS NULL OR (a.sha IS NULL AND t.retry_at<=unixepoch()) LIMIT ?""", (workers * 4,))]
                 for result in pool.map(lambda url: capture(root, url), urls):
                     with db:
                         db.execute("INSERT OR REPLACE INTO archives VALUES(?,?,?,?,?)", result)
+                        retry_after(db, "archive", result)
                 active += len(urls)
             if stage in ("all", "transcribe"):
                 urls = [row[0] for row in db.execute("""SELECT r.url FROM archives r
-                    LEFT JOIN assets a ON a.url=r.url WHERE r.sha IS NOT NULL AND a.url IS NULL LIMIT ?""",
+                    LEFT JOIN assets a ON a.url=r.url LEFT JOIN asset_retries t ON t.url=r.url AND t.stage='transcribe'
+                    WHERE r.sha IS NOT NULL AND (a.url IS NULL OR a.sha!=r.sha OR
+                    (a.error IS NOT NULL AND t.retry_at<=unixepoch())) LIMIT ?""",
                     (workers * 2,))]
                 for result in pool.map(lambda url: asset(root, url), urls):
                     with db:
                         db.execute("INSERT OR REPLACE INTO assets VALUES(?,?,?,?,?)", result)
+                        retry_after(db, "transcribe", result)
                 active += len(urls)
             if not active:
                 if not follow:
@@ -125,7 +168,7 @@ def process(root, workers=2, follow=False, stage="all"):
 
 def attachments(db, id_):
     rows = db.execute("""SELECT r.position,r.url,c.sha,c.mime,c.fetched,c.error,a.method,a.text,a.error
-        FROM source_assets r LEFT JOIN archives c ON c.url=r.url LEFT JOIN assets a ON a.url=r.url
+        FROM source_assets r LEFT JOIN archives c ON c.url=r.url LEFT JOIN assets a ON a.url=r.url AND a.sha=c.sha
         WHERE r.id=? ORDER BY r.position""", (id_,)).fetchall()
     evidence = []
     for position, url, sha, mime, fetched, fetch_error, method, text, error in rows:
