@@ -608,14 +608,24 @@ def test_live_manifest_pilot_and_measured_index(monkeypatch):
     from overlay.ingest.parsers.sp_estadual import alesp, count_index, parse_inventory
 
     manifest = _load_manifest()
-    captures = {manifest["url"]: ALESP_EXCERPT_XML}
+    captures = {manifest["url"]: ALESP_EXCERPT_XML.read_bytes()}
+    constitution = manifest["index_count_query"]["full_text_acts"]["155101"]
+    captures[constitution] = (
+        "<html><body><h1>CONSTITUIÇÃO ESTADUAL, DE 05 DE OUTUBRO DE 1989</h1>"
+        "<p>Artigo 1º - O Estado de São Paulo, integrante da República Federativa "
+        "do Brasil, exerce as competências que não lhe são vedadas pela Constituição "
+        "Federal.</p></body></html>"
+    ).encode()
     for path in (LC863_VERSIONED_HTML, LC944_HTML):
         capture = _load_capture(str(path.relative_to(REPO_ROOT)))
-        captures[capture["url"]] = path
+        captures[capture["url"]] = path.read_bytes()
     monkeypatch.setattr(alesp, "_fetch_cached_or_remote",
-                        lambda url, **kwargs: captures[url].read_bytes())
+                        lambda url, **kwargs: captures[url])
     result = parse_inventory(None, manifest)
     docs = {doc["id_norma"]: doc for doc in result.documents}
+    assert not result.failures
+    assert docs["155101"]["availability"] == "full_text"
+    assert docs["155101"]["publication_date"] == "1989-10-06"
     assert docs["8716"]["availability"] == docs["2035"]["availability"] == "full_text"
     for day, status in [("2003-07-26", "superseded"), ("2003-07-27", "in_force")]:
         assert alesp.resolve_article_at(docs["8716"], "6", day)["status"] == status
@@ -637,3 +647,47 @@ def test_distinct_alesp_decrees_with_same_number_and_signature_date():
     expected = {(key, f"urn:jl:sp_estadual:decreto:1980-12-04;{key}", "decreto")
                 for key in ("71177", "71178")}
     assert identities(rows) == identities(reversed(rows)) == expected
+
+
+def test_default_manifest_selects_core_and_temporal_acts():
+    selected = _load_manifest()["index_count_query"]["full_text_acts"]
+    sentinels = yaml.safe_load(SENTINELS_PATH.read_text())["sentinels"]
+    urls = {row["number"]: row["source_url"] for row in sentinels
+            if row["source_id"] == "sp_estadual"}
+    for key, number in {"10": "11030", "7505": "10177", "25030": "6374", "155101": "1989"}.items():
+        assert selected[key] == urls[number]
+    assert set(selected) == {"10", "7505", "25030", "155101", "2035", "8716"}
+
+
+def test_lei_11030_inline_articles():
+    from overlay.ingest.parsers.sp_estadual.alesp import parse_act_html
+
+    # Verbatim official paragraph, including the CR before each strong tag.
+    paragraph = b"<html><body>" + LEI_11030_PARAGRAPH + b"</body></html>"
+    doc = parse_act_html(paragraph, _load_manifest(), number_override="11030")
+    assert doc["availability"] == "full_text"
+    first, second = doc["articles"]
+    assert (first["number"], second["number"]) == ("1", "2")
+    assert "Joaquim Quintino" in first["text"]
+    assert second["text"].endswith("na data de sua publicação.")
+    assert "Palácio dos Bandeirantes" not in doc["text"]
+
+
+LEI_11030_PARAGRAPH = (
+    b'<p>\r\n'
+    b'O GOVERNADOR DO ESTADO DE S&Atilde;O PAULO:<br />\r\n'
+    b'Fa&ccedil;o saber que a Assembl&eacute;ia Legislativa decreta e eu promulgo a seguinte lei:<br />\r'
+    b'<strong>\n'
+    b'Artigo 1.&ordm; - </strong>Passa a denominar-se &ldquo;Joaquim Quintino&rdquo; a ponte sobre o Rio Taquari, localizada no km 309 da SP-255, que divide os Munic&iacute;pios de Taquarituba e Ita&iacute;.<br />\r'
+    b'<strong>\n'
+    b'Artigo 2.&ordm; - </strong>Esta lei entra em vigor na data de sua publica&ccedil;&atilde;o.<br />\r\n'
+    b'Pal&aacute;cio dos Bandeirantes, 4 de janeiro de 2002.<br />\r\n'
+    b'GERALDO ALCKMIN<br />\r\n'
+    b'Michael Paul Zeitlin<br />\r\n'
+    b'Secret&aacute;rio dos Transportes<br />\r\n'
+    b'Jo&atilde;o Caramez<br />\r\n'
+    b'Secret&aacute;rio-Chefe da Casa Civil<br />\r\n'
+    b'Antonio Angarita<br />\r\n'
+    b'Secret&aacute;rio do Governo e Gest&atilde;o Estrat&eacute;gica<br />\r\n'
+    b'Publicada na Assessoria T&eacute;cnico-Legislativa, aos 4 de janeiro de 2002.</p>'
+)

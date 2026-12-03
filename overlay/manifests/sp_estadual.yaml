@@ -7,7 +7,7 @@ discovery_sources:
 inventory_scope: >-
   All norma records in ALESP Dados Abertos normas.xml, including legislative
   and administrative acts. The live pilot uses official ALESP and Fazenda SP
-  full text for LC 863/1999 and LC 944/2003. LexML is used for URN discovery.
+  full text for the four core acts and LC 863/1999 and LC 944/2003. LexML is used for URN discovery.
 format: xml+html
 parser: sp_estadual
 jurisdiction: br.sp.estadual
@@ -26,5 +26,9 @@ index_count_query:
   full_text_acts:
     "2035": https://legislacao.fazenda.sp.gov.br/Paginas/lcom944.aspx
     "8716": https://www.al.sp.gov.br/repositorio/legislacao/lei.complementar/1999/lei.complementar-863-29.12.1999.html
+    "155101": https://www.al.sp.gov.br/repositorio/legislacao/constituicao/1989/constituicao-0-05.10.1989.html
+    "10": https://www.al.sp.gov.br/repositorio/legislacao/lei/2002/lei-11030-04.01.2002.html
+    "7505": https://www.al.sp.gov.br/repositorio/legislacao/lei/1998/lei-10177-30.12.1998.html
+    "25030": https://www.al.sp.gov.br/repositorio/legislacao/lei/1989/lei-6374-01.03.1989.html
   fetch_acts: false
 schema_version: "1.1.0"
