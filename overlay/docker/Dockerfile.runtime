@@ -5,6 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && install -d /data/store \
     && install -d -o 1000 -g 1000 /var/lib/jl-snapshot/ingest
+# The upstream OCR assets already include the tessdata_fast license.
+ADD --checksum=sha256:c4932b937207a9514b7514d518b931a99938c02a28a5a5a553f8599ed58b7deb \
+    https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/por.traineddata \
+    /app/site/ocr/por.traineddata
+RUN chmod 0644 /app/site/ocr/por.traineddata
 ENV PYTHONDONTWRITEBYTECODE=1 JL_OVERLAY_STORE_DIR=/data/store
 COPY overlay /app/overlay
 COPY overlay/docker/check-runtime /usr/local/bin/check-runtime

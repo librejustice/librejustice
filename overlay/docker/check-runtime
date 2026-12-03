@@ -25,7 +25,7 @@ redactor/lj_redact_bg.wasm redactor/htr/lj_htr.js redactor/htr/lj_htr_bg.wasm
 redactor/htr/models/det.onnx redactor/htr/models/rec.onnx redactor/htr/models/laia.onnx
 redactor/htr/models/dict.txt redactor/htr/models/syms.txt redactor/htr/models/lexicon-pt.txt
 ocr/tesseract.esm.min.js ocr/worker.min.js ocr/tesseract-core-simd-lstm.js
-ocr/tesseract-core-simd-lstm.wasm ocr/fra.traineddata redactor/NOTICE.txt
+ocr/tesseract-core-simd-lstm.wasm ocr/fra.traineddata ocr/por.traineddata redactor/NOTICE.txt
 skills/legal-research.zip""".split()
 for glob in ("redactor/fonts/*.ttf", "redactor/cmaps/*.cmap", "licenses/crates/*.txt"):
     if not any(site.glob(glob)):

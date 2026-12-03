@@ -70,7 +70,7 @@ for line in Path("/usr/local/bin/hash.txt").read_text().splitlines():
                          "wasm:": {"application/wasm"}}[kind], (path, media)
         prefix = response.read(4)
         assert prefix == b"\x00asm" if kind == "wasm:" else bool(prefix)
-for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "redactor/htr/models/laia.onnx"):
+for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "ocr/por.traineddata", "redactor/htr/models/laia.onnx"):
     with urlopen(base + "/" + asset) as response:
         assert response.read(1)
 request = Request(base + "/api/overlay/answer", data=json.dumps({"question":"Lei 99999?"}).encode(),
