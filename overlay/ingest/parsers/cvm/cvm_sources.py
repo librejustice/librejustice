@@ -1206,6 +1206,8 @@ def collect_category_act_urls(index_url: str) -> list[str]:
             return list(dict.fromkeys(urls))
 
         acts, next_pages = extract_index_links(html_text, page_url)
+        if not acts and (page_url != index_url or not next_pages):
+            raise IncompleteInventoryError(f"CVM index page {page_url} yielded 0 act links")
         for act in acts:
             if act not in seen_acts:
                 seen_acts.add(act)
@@ -1214,8 +1216,6 @@ def collect_category_act_urls(index_url: str) -> list[str]:
             if nxt not in visited_pages:
                 queue.append(nxt)
 
-    if not all_acts:
-        raise IncompleteInventoryError(f"CVM index page {index_url} yielded 0 act links")
     return all_acts
 
 
