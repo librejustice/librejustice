@@ -33,17 +33,32 @@ def refresh(since, root, limit):
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".refresh.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        psql = ["psql", "-d", connection.geturl(), "-Xq", "-v", "ON_ERROR_STOP=1"]
+        subprocess.run(
+            psql + ["-c", "CREATE TABLE IF NOT EXISTS jl_stj_delivery (published date PRIMARY KEY)"],
+            env=pg_env, check=True,
+        )
+        receipt = subprocess.run(
+            psql + ["-Atc", "SELECT published FROM jl_stj_delivery"],
+            env=pg_env, check=True, text=True, capture_output=True,
+        )
+        loaded = {date.fromisoformat(line) for line in receipt.stdout.splitlines()}
         resources = catalogue()
-        pending = (d for d in available(resources, since) if not (root / str(d) / ".loaded").exists())
+        pending = (d for d in available(resources, since) if d not in loaded)
         for _, day in zip(range(limit), pending):
             bundle = root / str(day)
             if not bundle.exists():
                 capture(day, bundle, resources)
-            subprocess.run(["psql", "-d", connection.geturl(), "-X", "-v", "ON_ERROR_STOP=1", "-f",
+            subprocess.run(psql + ["-f",
                             str(Path(__file__).with_name("load.sql").resolve())], cwd=bundle,
                            env=pg_env, check=True)
             subprocess.run(["lj-ingest", "load-stj", str(bundle / "stj.jsonl")], check=True)
-            (bundle / ".loaded").touch()
+            # The native loader is idempotent if interrupted before this receipt.
+            subprocess.run(
+                psql + ["-v", f"day={day.isoformat()}"],
+                input="INSERT INTO jl_stj_delivery VALUES (:'day'::date) ON CONFLICT DO NOTHING;\n",
+                env=pg_env, check=True, text=True,
+            )
 
 
 if __name__ == "__main__":
