@@ -82,9 +82,12 @@ def audit_source(source, store, baseline, gaps):
             or report.get("store_count") != len(seen)
             or not isinstance(count, int) or count < len(seen)
             or count < prior["inventory_count"]
-            or count - len(seen) > report.get("duplicate", 0) + report.get("updated", 0)
+            or (count > len(seen) and (
+                count - len(seen) != prior["inventory_count"] - len(expected)
+                or count - len(seen) > prior.get("duplicate", 0) + prior.get("updated", 0)
+                or count - len(seen) > report.get("duplicate", 0) + report.get("updated", 0)))
             or report.get("failed") != 0 or report.get("invalid") != 0
-            or report.get("missing_core_set") != [] or report.get("full_text") != count
+            or report.get("missing_core_set") != [] or report.get("full_text") != len(seen)
             or report.get("metadata_only") != 0):
         gap("inventory_report_incomplete")
     return dict(source=source, inventory=count, baseline_ids=len(expected), distinct=len(seen),

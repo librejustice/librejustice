@@ -56,3 +56,18 @@ def test_corroborated_senate_date_correction_resolves_original_inventory_id(tmp_
     corrected = dict(law(), id=new, discovery={"id": old, "identity_lookup": lookup})
     result, gaps = check(tmp_path, [corrected], original_id=old)
     assert result["complete"] and not gaps
+
+
+def test_distinct_full_text_coverage_with_duplicate_raw_observations(tmp_path):
+    check(tmp_path, [law()])
+    for root in (tmp_path, tmp_path / "baseline"):
+        path = root / "reports/federal.json"
+        report = json.loads(path.read_text())
+        report.update(inventory_count=2, duplicate=1)
+        path.write_text(json.dumps(report))
+    result = audit_source("federal", tmp_path, tmp_path / "baseline", io.StringIO())
+    assert result["complete"] and result["inventory"] == 2 and result["distinct"] == 1
+    path = tmp_path / "reports/federal.json"
+    report.update(inventory_count=3, duplicate=2)
+    path.write_text(json.dumps(report))
+    assert not audit_source("federal", tmp_path, tmp_path / "baseline", io.StringIO())["complete"]
