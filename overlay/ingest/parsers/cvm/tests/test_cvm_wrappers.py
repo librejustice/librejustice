@@ -6,9 +6,9 @@ from overlay.ingest.parsers.cvm import cvm_sources as cvm
 
 
 ACT = "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol160.html"
-PDF = ACT.rsplit("/", 1)[0] + "/consolidado.pdf"
+PDF = ACT.rsplit("/", 1)[0] + "/anexos/resol160consolid.pdf"
 QUOTE = "<p>Dispositivo citado:</p><p>“Art. 9º Texto de outra norma.”</p>"
-LINK = '<a href="consolidado.pdf">Texto integral</a>'
+LINK = '<a href="anexos/resol160consolid.pdf">Texto integral</a>'
 
 
 def act_page(body):
@@ -42,3 +42,11 @@ def test_inline_amendment_keeps_quote_inside_own_article(monkeypatch):
     assert doc["availability"] == "full_text"
     assert [art["number"] for art in doc["articles"]] == ["1"]
     assert "Texto de outra norma" in doc["articles"][0]["text"]
+
+
+def test_unidentified_attachment_cannot_supply_another_acts_text(monkeypatch):
+    link = '<a href="consolidado.pdf">Texto integral</a>'
+    monkeypatch.setattr(cvm, "fetch_binary_cached", {ACT: act_page(QUOTE + link)}.__getitem__)
+    doc = cvm.fetch_and_parse_act_url(ACT, {})
+    assert doc["availability"] == "metadata_only"
+    assert doc["articles"] == []
