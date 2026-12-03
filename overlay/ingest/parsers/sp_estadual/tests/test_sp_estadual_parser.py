@@ -574,9 +574,11 @@ def test_alesp_single_digit_day_lookup_and_situacao_1_revogacao_ementa(tmp_path:
     main_html = tmp_path / "lei_main.html"
     main_html.write_text(
         "<!DOCTYPE html><html><head><title>Lei nº 50, de 1 de janeiro de 2000</title></head>"
-        "<body><p><s>Artigo 1º - Texto antigo.</s></p>"
+        "<body><span id='txtDataPublicacao'>02/01/2000</span>"
+        "<p><s>Artigo 1º - Texto antigo.</s></p>"
         "<p>Artigo 1º - Texto novo.</p>"
-        "<p><em>- Redação dada pela Lei nº 123, de 6/03/2003.</em></p></body></html>",
+        "<p><em>- Redação dada pela Lei nº 123, de 6/03/2003.</em></p>"
+        "<p>Artigo 2º - Esta lei entra em vigor na data de sua publicação.</p></body></html>",
         encoding="utf-8",
     )
     doc = list(parse(main_html, manifest))[0]
