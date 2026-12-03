@@ -40,4 +40,4 @@ Export a read credential as `JL_HTTP_READ_KEY`. If the two databases use differe
 overlay/eval/check_http_dated.sh full-api-container partial-api-container
 ```
 
-The verifier joins each API container’s network namespace and uses its loopback interface. It queries the answer route and authenticated native article route for all seven frozen cases. For DL-7 it checks that the historical native row is absent, then checks the source URL and dated observation returned for the capture day. Any discrepancy exits nonzero.
+The verifier joins each API container’s network namespace and uses its loopback interface. It queries the answer route and authenticated native article route for all seven frozen cases. For DL-7 the native route must return HTTP 200 with unknown status, unavailable history, the requested date, the observation date and publisher URL. The note must identify the observed subject while the historical text and validity bounds are null and the version list is empty. The verifier also retrieves the observation on its capture day. Any discrepancy exits nonzero.

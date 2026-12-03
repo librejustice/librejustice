@@ -55,6 +55,20 @@ def validate_native(row, case, source_url, status, start, end):
         raise ValueError("Native dated wording disagrees with the frozen case")
 
 
+def validate_unavailable(row, case, source_url, observed):
+    fields = {
+        "status": "unknown", "history": "unavailable", "as_of": case["as_of"],
+        "observed_on": observed, "source_url": source_url, "number": case["article"],
+        "text": None, "valid_from": None, "valid_to": None, "versions": [],
+    }
+    for field, expected in fields.items():
+        if field not in row or row[field] != expected:
+            raise ValueError(f"Native unavailable history: {field} must be {expected!r}")
+    note = (row.get("note") or "").casefold()
+    if case["expected_text_contains"].casefold() not in note:
+        raise ValueError("Native unavailable-history note omits the subject of the observed provision")
+
+
 def verify_case(base, key, case, question, doc):
     day = case["as_of"]
     reply = request(base, "/api/overlay/answer", payload={
@@ -71,9 +85,9 @@ def verify_case(base, key, case, question, doc):
     path = "/api/norm/br/" + ARTICLE_PATHS[doc["id"]] + "?"
     dated_path = path + urlencode({"as_of": day})
     if case["expected_history"] == "unavailable":
-        request(base, dated_path, key, expected=404)
-        # Distinguish a genuine uncovered date from a missing route or corpus.
         observed = doc["fetched_at"][:10]
+        validate_unavailable(request(base, dated_path, key), case, doc["source_url"], observed)
+        # The later source observation remains retrievable through its own dated route.
         row = request(base, path + urlencode({"as_of": observed}), key)
         validate_native(row, case, doc["source_url"], "VIGUEUR", observed, None)
         note = row.get("note") or ""
