@@ -515,3 +515,122 @@ def test_run_ingest_tmp_path_idempotency_and_store_preservation(
     assert rep4["full_text"] == 0
     assert rep4["metadata_only"] == 1
     assert rep4["failed"] == 0
+
+
+def test_sp_municipal_cwd_independence_and_relative_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from overlay.ingest.parsers.sp_municipal import count_inventory, parse
+
+    manifest = _load_manifest()
+    validator = _load_doc_validator()
+
+    monkeypatch.chdir(tmp_path)
+
+    docs_rel = list(parse("overlay/fixtures/raw/sp_municipal/sample.json", manifest))
+    assert len(docs_rel) == 1
+    assert docs_rel[0]["id"] == "urn:jl:sp_municipal:lei_organica:1990-04-04;0"
+    assert count_inventory("fixture://overlay/fixtures/raw/sp_municipal/sample.json", manifest) == 1
+
+    local_html = Path("local_lei.html")
+    local_html.write_text(
+        "<!DOCTYPE html><html><head><title>LEI Nº 15.001 DE 10 DE MARÇO DE 2010</title></head>"
+        "<body><div class='col s12 customStyle'>"
+        "<p>LEI Nº 15.001, DE 10 DE MARÇO DE 2010</p>"
+        "<p>Art. 1º Texto de teste relativo.</p>"
+        "</div></body></html>",
+        encoding="utf-8",
+    )
+    for inp in (local_html, "local_lei.html"):
+        local_docs = list(parse(inp, manifest))
+        assert len(local_docs) == 1
+        validator.validate(local_docs[0])
+        assert local_docs[0]["id"] == "urn:jl:sp_municipal:lei:2010-03-10;15001"
+        assert local_docs[0]["source_url"].startswith("file:///")
+
+
+def test_resolve_article_at_pre_commencement_returns_earliest_version_text() -> None:
+    from overlay.ingest.parsers.sp_municipal import parse, resolve_article_at
+
+    manifest = _load_manifest()
+    doc = list(parse(LEI_13392_CONSOLIDATED, manifest))[0]
+
+    res = resolve_article_at(doc, "2, I", "2002-01-01")
+    assert res["status"] == "not_yet_in_force"
+    assert res["history"] == "verified"
+    assert "QPA7-A" in res["text"]
+    assert "R$ 1.000,00" not in res["text"]
+
+
+def test_inline_del_inside_active_inciso_attaches_to_inciso_not_caput(tmp_path: Path) -> None:
+    from overlay.ingest.parsers.sp_municipal import parse
+
+    manifest = _load_manifest()
+    html = (
+        "<!DOCTYPE html><html><head><title>LEI Nº 13.392 DE 17 DE JULHO DE 2002</title></head>"
+        "<body><div class='col s12 customStyle'>"
+        "<p>LEI Nº 13.392, DE 17 DE JULHO DE 2002</p>"
+        "<p>Art. 2º A cada bolsa-treinamento corresponderá uma bolsa-auxílio:</p>"
+        "<p>I - <del>R$ 897,50</del> R$ 1.000,00 (Redação dada pela "
+        '<a href="/leis/lei-17854-de-2-de-dezembro-de-2022">Lei nº 17.854/2022</a>)'
+        "(Entra em vigor em 1º de janeiro de 2023)</p>"
+        "</div></body></html>"
+    )
+    p = tmp_path / "inline_del_inciso.html"
+    p.write_text(html, encoding="utf-8")
+
+    doc = list(parse(p, manifest))[0]
+    by_num = {art["number"]: art for art in doc["articles"]}
+    assert "versions" not in by_num["2"]
+    assert by_num["2, I"]["history"] == "verified"
+    assert len(by_num["2, I"]["versions"]) == 2
+    assert "R$ 897,50" in by_num["2, I"]["versions"][0]["text"]
+    assert "R$ 1.000,00" in by_num["2, I"]["versions"][1]["text"]
+
+
+def test_nested_parentheses_in_editorial_note_leaves_no_dangling_paren(tmp_path: Path) -> None:
+    from overlay.ingest.parsers.sp_municipal import parse
+
+    manifest = _load_manifest()
+    html = (
+        "<!DOCTYPE html><html><head><title>LEI Nº 16.001 DE 05 DE MAIO DE 2015</title></head>"
+        "<body><div class='col s12 customStyle'>"
+        "<p>LEI Nº 16.001, DE 05 DE MAIO DE 2015</p>"
+        "<p>Art. 1º Texto da norma.(Redação dada pela Lei nº 16.000/2015 (art. 2º))</p>"
+        "</div></body></html>"
+    )
+    p = tmp_path / "nested_parens.html"
+    p.write_text(html, encoding="utf-8")
+
+    doc = list(parse(p, manifest))[0]
+    art1 = doc["articles"][0]
+    assert art1["text"] == "Art. 1º Texto da norma."
+    assert art1["editorial_notes"] == ["Redação dada pela Lei nº 16.000/2015 (art. 2º)"]
+
+
+def test_empty_search_results_and_comment_html_and_h4_headings() -> None:
+    from overlay.ingest.core.runner import IncompleteInventoryError
+    from overlay.ingest.parsers.sp_municipal import parse, parse_inventory
+
+    manifest = _load_manifest()
+
+    empty_cat = "<!DOCTYPE html><html><body><div class='search-results'></div></body></html>"
+    with pytest.raises(IncompleteInventoryError):
+        parse_inventory(empty_cat, manifest)
+
+    comment_truncated = "<!-- header comment --><html><body><div class='col s12 customStyle'><p>Art. 1º"
+    with pytest.raises(IncompleteInventoryError):
+        parse_inventory(comment_truncated, manifest)
+
+    h4_html = (
+        "<!DOCTYPE html><html><head><title>LEI Nº 16.002 DE 06 DE MAIO DE 2015</title></head>"
+        "<body><div class='col s12 customStyle'>"
+        "<p>LEI Nº 16.002, DE 06 DE MAIO DE 2015</p>"
+        "<h4>CAPÍTULO I</h4>"
+        "<p>Art. 1º Texto sob título h4.</p>"
+        "</div></body></html>"
+    )
+    docs = list(parse(h4_html, manifest))
+    assert len(docs) == 1
+    assert docs[0]["articles"][0].get("title_path") == "CAPÍTULO I"
+
