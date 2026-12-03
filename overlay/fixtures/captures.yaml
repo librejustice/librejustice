@@ -188,3 +188,17 @@ captures:
     role: "consolidated_text"
     url: "https://conteudo.cvm.gov.br/legislacao/resolucoes/anexos/001/resol030consolid.docx"
     fetched_at: "2026-12-03T20:36:58Z"
+
+  - path: "overlay/fixtures/raw/pncp/20261001-SP-6-1.json"
+    sha256: "831ecd7c08cdb8632935fdf9083a3535ac5adcafa2ef57fefe783e89813bc69c"
+    media_type: "application/json"
+    role: "inventory"
+    url: "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?dataInicial=20261001&dataFinal=20261001&codigoModalidadeContratacao=6&uf=SP&pagina=1&tamanhoPagina=10"
+    fetched_at: "2026-12-03T23:23:39Z"
+
+  - path: "overlay/fixtures/raw/pncp/20261203-SP-6-1.json"
+    sha256: "705159a9fe7b16a40a696f3c442663b53feb4be62221e89a25db49452f0a1c7d"
+    media_type: "application/json"
+    role: "inventory"
+    url: "https://pncp.gov.br/api/consulta/v1/contratacoes/publicacao?dataInicial=20261203&dataFinal=20261203&codigoModalidadeContratacao=6&uf=SP&pagina=1&tamanhoPagina=10"
+    fetched_at: "2026-12-03T23:25:35Z"
