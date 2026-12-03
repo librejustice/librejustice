@@ -96,3 +96,20 @@ def test_distance_purchase_search_distinguishes_withdrawal_from_defects(monkeypa
         )[1]
         == withdrawal
     )
+
+
+def test_publisher_header_does_not_hide_named_instrument_acronym():
+    doc = {"text": "CÂMARA DOS DEPUTADOS\nCentro de Documentação e Informação\nDECRETO-LEI Nº 88\nAprova o Estatuto das Áreas Verdes.\nO PRESIDENTE DA REPÚBLICA decreta:"}
+    assert {"eav", "estatuto", "verde"} <= qa.subject_words(doc)
+
+
+def test_requested_act_type_filter_distinguishes_primary_law_from_decree(monkeypatch):
+    seen = {}
+    def documents(_, **filters):
+        seen.update(filters)
+        return []
+    monkeypatch.setattr(qa, "documents", documents)
+    qa.retrieve("Qual é a lei paulista sobre concessões?", "br.sp.estadual", None)
+    assert seen["kind"] == "lei"
+    qa.retrieve("Onde encontro o decreto-lei de navegação?", "br.federal", None)
+    assert seen["kind"] == "decreto.lei"

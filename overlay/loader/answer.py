@@ -38,13 +38,36 @@ def concepts(words):
 
 
 def subject_words(doc):
-    # The ementa (or first article on older records) names the subject of the
-    # instrument. Citations in subordinate clauses usually name another law.
-    opening = doc.get("text", "").lstrip().partition("\n")[0][:1200]
-    opening = re.split(
-        r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", fold(opening), maxsplit=1
-    )[0]
-    return concepts(tokens(opening))
+    # Official HTML/PDF often opens with institutional and instrument headings.
+    # The ementa follows these headings and identifies the regulated subject.
+    lines = [part.strip() for part in doc.get("text", "")[:4500].splitlines() if part.strip()]
+    opening = ""
+    for line in lines[:10]:
+        plain = fold(line)
+        if re.match(r"^(?:camara dos deputados|centro de documentacao|senado federal|presidencia da republica"
+                    r"|subchefia para assuntos|casa civil|ministerio da fazenda)\b", plain):
+            continue
+        if re.match(r"^(?:decreto(?:-lei)?|lei(?: complementar)?|resolucao(?: cvm)?|instrucao(?: cvm)?|deliberacao(?: cvm)?)\s+(?:n[ºo°.]*\s*)?[0-9]", plain):
+            continue
+        opening = line
+        break
+    opening = re.split(r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", opening, maxsplit=1, flags=re.I)[0]
+    words = concepts(tokens(opening))
+    # Names such as "Código de Navegação e Portos" can also be requested by initials.
+    named = r"\b[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:(?:d[aeo]s?|e)\s+)?[A-ZÀ-Ý][a-zà-ÿ]+){1,7}"
+    for phrase in re.findall(named, opening):
+        initials = "".join(word[0] for word in phrase.split() if word[0].isupper())
+        if len(initials) >= 3:
+            words.add(fold(initials))
+    return words
+
+
+def requested_kind(text):
+    match = re.search(r"\b(emenda constitucional|lei organica|lei complementar|decreto[- ]lei|"
+                      r"decreto legislativo|constituicao|resolucao|instrucao|deliberacao|decreto|lei)\b", text)
+    if not match:
+        return None
+    return {"lei organica": "lei_organica"}.get(match[0], re.sub("[- ]", ".", match[0]))
 
 
 def retrieve(question, jurisdiction, store_dir):
@@ -82,9 +105,10 @@ def retrieve(question, jurisdiction, store_dir):
     query = concepts(words)
     best = None
     best_score = 0
+    kind = requested_kind(text)
     wanted_number = law_reference[1].replace(".", "") if law_reference else None
     for doc in documents(
-        store_dir, words=words, number=wanted_number, jurisdiction=jurisdiction
+        store_dir, words=words, number=wanted_number, jurisdiction=jurisdiction, kind=kind
     ):
         if jurisdiction and doc["jurisdiction"] != jurisdiction:
             continue

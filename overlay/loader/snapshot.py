@@ -97,7 +97,7 @@ def snapshot(store_dir, state_dir, validate):
     raise RuntimeError("overlay store changed repeatedly during snapshot creation")
 
 
-def query(path, words=None, number=None, jurisdiction=None):
+def query(path, words=None, number=None, jurisdiction=None, kind=None):
     params = []
     if words is None or number:
         sql = "SELECT payload FROM docs WHERE 1"
@@ -114,6 +114,9 @@ def query(path, words=None, number=None, jurisdiction=None):
                 for word in sorted(words, key=lambda word: (-len(word), word))[:128]
             )
         )
+    if kind is not None:
+        sql += " AND json_extract(payload, '$.doc_type')=?"
+        params.append(kind)
     if jurisdiction is not None:
         sql += " AND jurisdiction=?"
         params.append(jurisdiction)

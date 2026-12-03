@@ -21,10 +21,10 @@ VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 
 
 def documents(
-    store_dir=None, state_dir=None, *, words=None, number=None, jurisdiction=None
+    store_dir=None, state_dir=None, *, words=None, number=None, jurisdiction=None, kind=None
 ):
     path = snapshot(store_dir, state_dir, VALIDATOR.validate)
-    yield from query(path, words, number, jurisdiction)
+    yield from query(path, words, number, jurisdiction, kind)
 
 
 def export_versions(versions):
