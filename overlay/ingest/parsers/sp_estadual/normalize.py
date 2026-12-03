@@ -16,6 +16,7 @@ from urllib.parse import urlsplit, parse_qs
 
 from .acquire import database_path, linked_ficha
 from .alesp import parse_act_html
+from . import result_cache
 
 
 def fold(text):
@@ -185,6 +186,17 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
     if has_assets:
         from .assets import attachments
         supplement, sources = attachments(db, doc["id_norma"])
+    if hashlib.sha256(raw).hexdigest() != digest:
+        return doc, "source_digest_mismatch"
+    if sources:
+        from .assets import asset_urls
+        if [source["url"] for source in sources] != asset_urls(raw, url):
+            # A stale scan cannot cover newly discovered or reordered annexes.
+            supplement = None
+    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement)
+    previous = result_cache.read(cached)
+    if previous is not None:
+        return previous
     try:
         result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement)
     except (ValueError, subprocess.TimeoutExpired) as exc:
@@ -193,12 +205,12 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
                                                    "media_type": "application/pdf" if raw.startswith(b"%PDF-") else "text/html"}}
         if sources:
             doc["attachment_captures"] = sources
-        return doc, str(exc)
+        return result_cache.store(cached, doc, str(exc))
     if sources:
         result["attachment_captures"] = sources
         if result["articles"]:
             result["articles"].append({"number": "anexos", "text": supplement, "history": "unavailable"})
-    return result, "verified"
+    return result_cache.store(cached, result, "verified")
 
 
 def enriched(root, documents):

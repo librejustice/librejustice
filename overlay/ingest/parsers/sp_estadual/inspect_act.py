@@ -61,7 +61,11 @@ def inspect(root, act_id, destination):
             if hashlib.sha256(payload).hexdigest() != row["sha256"]:
                 raise ValueError(f"Source integrity check failed: {archive}")
             suffix = {"text/html": "html", "application/pdf": "pdf", "image/jpeg": "jpg",
-                      "image/png": "png", "image/tiff": "tiff", "image/gif": "gif"}.get(row["media_type"], "bin")
+                      "image/png": "png", "image/tiff": "tiff", "image/gif": "gif", "text/csv": "csv",
+                      "application/zip": "zip",
+                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+                      "application/vnd.oasis.opendocument.spreadsheet": "ods"}.get(row["media_type"], "bin")
             name = f"{row['sequence']:04d}.{suffix}"
             (stage / name).write_bytes(payload)
             row["file"] = name

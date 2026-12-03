@@ -83,3 +83,9 @@ to read live counters. To export an act for offline inspection, run
 `python -m overlay.ingest.parsers.sp_estadual.inspect_act /data ID_NORMA /data/exports/ID_NORMA`
 in that container. Open the generated `index.html`. Its manifest lists every
 source file in document order, including files whose transcription is pending.
+
+Set `JL_ALESP_NORMALIZATION_CACHE` to an explicitly writable persistent directory
+to reuse verified PDF and annex processing across exports. Cache keys include
+the inventory record, original capture, ordered annex evidence and transcripts,
+parser source, PDF extraction tools, and Portuguese OCR version. Snapshot
+publication retains the previous complete JSONL until the new file is ready.
