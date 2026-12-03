@@ -12,7 +12,7 @@ SCHEMAS=(
   "overlay/contracts/dated-lookups.schema.json"
 )
 
-first_test_commit="$(git log --reverse --format=%H -- "$TEST_FILE" | head -n 1)"
+first_test_commit="$(git log --reverse --format=%H -- "$TEST_FILE" | sed -n '1p')"
 if [[ -z "$first_test_commit" ]]; then
   echo "FAIL: $TEST_FILE has not been committed in git history." >&2
   exit 1
@@ -21,7 +21,7 @@ fi
 test_ts="$(git show -s --format=%ct "$first_test_commit")"
 
 for schema in "${SCHEMAS[@]}"; do
-  first_schema_commit="$(git log --reverse --format=%H -- "$schema" | head -n 1)"
+  first_schema_commit="$(git log --reverse --format=%H -- "$schema" | sed -n '1p')"
   if [[ -z "$first_schema_commit" ]]; then
     echo "FAIL: schema $schema has not been committed yet." >&2
     exit 1
