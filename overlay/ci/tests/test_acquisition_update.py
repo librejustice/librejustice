@@ -39,13 +39,21 @@ def test_municipal_checkpoint_rejects_wrong_completed_identity(tmp_path):
 def test_facsimile_needs_matching_publisher_bytes(tmp_path):
     import gzip
     raw = b"%PDF-original"
-    compressed = tmp_path / "original.gz"
-    compressed.write_bytes(gzip.compress(raw))
+    url = "https://www.saopaulo.sp.leg.br/file.pdf"
+    catalogue = "https://www.saopaulo.sp.leg.br/catalogue"
+    def cache(url, data):
+        key = hashlib.sha256(url.encode()).hexdigest()
+        path = tmp_path / "captures" / key[:2] / (key + ".gz")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(gzip.compress(data))
+        return path
+    compressed = cache(url, raw)
+    cache(catalogue, b"catalogue")
     receipt = {"id": "law", "media_type": "application/pdf", "pages": 1,
-               "source_url": "https://www.saopaulo.sp.leg.br/file.pdf",
-               "catalogue_url": "https://www.saopaulo.sp.leg.br/catalogue",
-               "catalogue_sha256": "1" * 64, "sha256": hashlib.sha256(raw).hexdigest(),
-               "capture_path": "original.gz"}
+               "source_url": url, "catalogue_url": catalogue,
+               "catalogue_sha256": hashlib.sha256(b"catalogue").hexdigest(),
+               "sha256": hashlib.sha256(raw).hexdigest(),
+               "capture_path": str(compressed.relative_to(tmp_path))}
     update.verify_facsimile(tmp_path, receipt, "law")
     compressed.write_bytes(gzip.compress(b"different"))
     with pytest.raises(ValueError, match="digest"):

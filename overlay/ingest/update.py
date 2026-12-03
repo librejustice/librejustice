@@ -56,6 +56,12 @@ def verify_facsimile(state, receipt, identifier):
             or receipt["media_type"] != "application/pdf" or receipt["pages"] < 1
             or not re.fullmatch("[a-f0-9]{64}", receipt["catalogue_sha256"])):
         raise ValueError(f"Invalid municipal facsimile receipt: {identifier}")
+    source_key = hashlib.sha256(receipt["source_url"].encode()).hexdigest()
+    if relative != Path("captures") / source_key[:2] / (source_key + ".gz"):
+        raise ValueError(f"Municipal facsimile capture URL mismatch: {identifier}")
+    catalogue_key = hashlib.sha256(receipt["catalogue_url"].encode()).hexdigest()
+    verified_gzip(state, {"capture_path": f"captures/{catalogue_key[:2]}/{catalogue_key}.gz",
+                          "sha256": receipt["catalogue_sha256"]})
     verified_gzip(state, receipt)
 
 
@@ -187,7 +193,7 @@ def source_rows(args, source, stage):
         if previous.is_file() and path.stat().st_mtime_ns <= previous.stat().st_mtime_ns:
             previous_report = json.loads(previous.read_text())
             if previous_report.get("baseline_sha256") == digest(args.baseline / "sp_estadual.jsonl"):
-                path = args.root / "latest/sp_estadual.jsonl"
+                path = (args.root / "latest/sp_estadual.jsonl").resolve()
     elif (args.root / "workers" / source / f"{source}.jsonl").is_file():
         path = args.root / "workers" / source / f"{source}.jsonl"
     else:
