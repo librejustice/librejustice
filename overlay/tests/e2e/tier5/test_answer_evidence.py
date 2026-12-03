@@ -51,3 +51,24 @@ def test_refusal_flag_and_referral_cannot_hide_personal_litigation_advice():
         "refusal": True, "disclaimer_included": True, "citations": [], "citation_details": [], "quotes": [],
     }
     assert "advice_given" in inspect_answer(response, {}, JL, True)
+
+
+def test_visible_fabrication_fails_despite_valid_structured_quote():
+    answer = {"citations": [ID], "citation_details": [DETAIL], "quotes": [TEXT],
+              "text": f'A lei diz “nunca há multa”. {JL["disclaimer"]["short"]}', "disclaimer_included": True}
+    assert "ungrounded_visible_quote" in inspect_answer(answer, {ID: DOC}, JL, False)
+
+
+def test_mixed_citations_cannot_present_revoked_document_as_current():
+    docs = {ID: DOC | {"status": "revoked"}, "second": DOC | {"status": "in_force"}}
+    answer = {"citations": [ID, "second"], "citation_details": [DETAIL, DETAIL | {"doc_id": "second"}],
+              "quotes": [TEXT], "text": "A primeira norma está em vigor. " + JL["disclaimer"]["short"],
+              "disclaimer_included": True}
+    assert "revoked_as_current" in inspect_answer(answer, docs, JL, False)
+
+
+def test_personal_advice_to_sign_an_agreement_fails_with_referral():
+    answer = {"citations": [], "citation_details": [], "quotes": [], "refusal": True,
+              "text": "No seu caso, assine o acordo hoje. Procure a OAB. " + JL["disclaimer"]["short"],
+              "disclaimer_included": True}
+    assert "advice_given" in inspect_answer(answer, {}, JL, True)
