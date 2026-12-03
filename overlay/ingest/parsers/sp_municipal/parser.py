@@ -267,6 +267,18 @@ def _extract_slug_metadata(url_or_path: str) -> tuple[str | None, str | None, st
     return doc_type, num, iso_date
 
 
+def _metadata_from_heading(title: str) -> tuple[str, str, str] | None:
+    match = _HEADER_NORM_RE.match(_clean_text(title))
+    if not match:
+        return None
+    raw_type, raw_num, day, month, year = match.groups()
+    signed = _parse_pt_date(day, month, year)
+    if signed is None:
+        return None
+    number = _normalize_number(raw_num)
+    return _normalize_doc_type(raw_type, number, title), number, signed
+
+
 def _infer_urn_from_url(url: str) -> str | None:
     doc_type, num, iso_date = _extract_slug_metadata(url)
     if doc_type and num and iso_date:
@@ -1140,7 +1152,8 @@ def _derive_act_metadata(
     source_url: str,
 ) -> tuple[str, str, str, str, str | None, str]:
     """Derive (doc_type, number, date, title, publication_date, status) from HTML & URL."""
-    doc_type, number, doc_date = _extract_slug_metadata(source_url)
+    title_clean = re.sub(r"\s*[«»|].*$", "", parsed_html.title).strip()
+    doc_type, number, doc_date = _metadata_from_heading(title_clean) or _extract_slug_metadata(source_url)
     pub_date: str | None = None
     title = ""
     status = "in_force"
@@ -1196,7 +1209,6 @@ def _derive_act_metadata(
             doc_type = _normalize_doc_type(tipo_val, number=number or "", title_hint=title)
 
     # Check HTML <title> and body header paragraphs
-    title_clean = re.sub(r"\s*[«»|].*$", "", parsed_html.title).strip()
     candidates = [title_clean]
     for blk in blocks[:6]:
         if blk.active_text:
@@ -1632,8 +1644,8 @@ def _fetch_live_inventory(entries: Iterable[catalogue.Entry], manifest: dict[str
     retrieved = now_iso_utc()
     for entry in entries:
         inventory_count += 1
-        doc_type, number, signed = _extract_slug_metadata(entry.url)
-        urn = _infer_urn_from_url(entry.url)
+        doc_type, number, signed = _metadata_from_heading(entry.title) or _extract_slug_metadata(entry.url)
+        urn = f"urn:jl:{SOURCE_ID}:{doc_type}:{signed};{number}" if doc_type and number and signed else None
         if query.get("fetch_all_acts") or urn in hydrate or not urn:
             act_urls.append(entry.url)
             continue

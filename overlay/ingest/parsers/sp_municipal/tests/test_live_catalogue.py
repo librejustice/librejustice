@@ -118,3 +118,18 @@ def test_inventory_denominator_survives_unemitted_act(monkeypatch):
     result = parser.parse_inventory(manifest["url"], manifest)
     assert result.inventory_count == 1
     assert list(result.documents) == []
+
+
+def test_publisher_heading_precedes_stale_permalink_date(monkeypatch):
+    manifest = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+    href = "/leis/decreto-58835-de-3-de-junho-de-2019"
+    title = "DECRETO Nº 58.835 de 3 de Julho de 2019"
+    search = page("1", [href]).replace(b">Lei</a>", f"><h4>{title}</h4></a>".encode())
+    monkeypatch.setattr(parser, "_fetch_bytes", lambda _: search)
+    row, = parser.parse_inventory(manifest["url"], manifest).documents
+    expected = "urn:jl:sp_municipal:decreto:2019-07-03;58835"
+    assert row["id"] == expected
+
+    html = f'<html><head><title>{title}</title></head><body><div class="col s12 customStyle"><p>Artigo 1º - Fica aberto o crédito.</p></div></body></html>'.encode()
+    full = parser._parse_html_document(html, manifest, source_url=manifest["text_source"] + href)
+    assert full["id"] == expected
