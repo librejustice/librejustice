@@ -49,7 +49,7 @@ _MONTHS_PT: dict[str, int] = {
 }
 
 _ART_START_RE = re.compile(
-    r"^(?:Art|ART)\.?\s*"
+    r"^(?i:art(?:igo)?)\.?\s*"
     r"(?P<num>(?:[lL](?=\d)|\d)(?:\d{0,2}(?:\.\d{3})+|\d*))"
     r"(?P<ord>[ºo°])?"
     r"(?P<suffix>(?:-[A-Za-z]+)*)"
@@ -61,7 +61,7 @@ _HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 _BLOCK_TAGS = frozenset({"p", "div", "dir", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr"})
-_SKIP_TAGS = frozenset({"script", "style", "noscript", "strike", "del", "s", "nav", "header", "footer"})
+_SKIP_TAGS = frozenset({"head", "script", "style", "noscript", "strike", "del", "s", "nav", "header", "footer"})
 
 _SENADO_TIPO_TO_DOC_TYPE = {
     "LEI-n": "lei",
@@ -260,6 +260,12 @@ def _extract_articles_from_paragraphs(
 
 def extract_articles_from_html(html_text: str) -> tuple[str, list[dict[str, Any]]]:
     """Parse statutory HTML into (full_text, articles[]) with number, text, and title_path."""
+    # Senado embeds the official document inside a second HTML root, surrounded
+    # by site navigation. Keep the preamble and annexes inside that document.
+    roots = list(re.finditer(r"<html\b", html_text, re.I))
+    embedded = len(roots) == 2
+    if embedded:
+        html_text = re.split(r"</html\s*>", html_text[roots[1].start():], maxsplit=1, flags=re.I)[0]
     parser = _ParagraphHTMLParser()
     parser.feed(html_text)
     parser.close()
@@ -269,7 +275,9 @@ def extract_articles_from_html(html_text: str) -> tuple[str, list[dict[str, Any]
     if not articles:
         q_full_text, q_articles = _extract_articles_from_paragraphs(paragraphs, allow_quoted=True)
         if q_articles:
-            return q_full_text, q_articles
+            full_text, articles = q_full_text, q_articles
+    if embedded and articles:
+        full_text = "\n\n".join(paragraphs)
     return full_text, articles
 
 
@@ -419,7 +427,8 @@ def select_senado_publication(xml_bytes: bytes) -> tuple[str | None, str | None,
                 if id_bin:
                     return doc_id, id_bin, True
 
-    for tipo_pref in ("REP", "PUB"):
+    # Republications can consist of a correction notice alone.
+    for tipo_pref in ("PUB", "REP"):
         for pub in pubs:
             if (pub.findtext("tipo") or "").strip() == tipo_pref:
                 id_bin = (pub.findtext("idBinario") or "").strip()
@@ -892,6 +901,10 @@ def fetch_and_parse_urn(
 ) -> dict[str, Any]:
     """Fetch Senado XML + best full-text publication HTML for a LexML URN and normalize it."""
     xml_bytes = fetch_senado_urn_xml(urn, cache_dir=cache_dir)
+    record_url = ET.fromstring(xml_bytes).findtext(".//identificacao/urlDocumento", "")
+    resolved = urllib.parse.parse_qs(urllib.parse.urlsplit(record_url).query).get("urn", [])
+    if resolved and resolved != [urn]:
+        raise ValueError(f"Senado identity disagrees with requested URN {urn}: {resolved}")
     doc_id, id_binario, is_consolidated = select_senado_publication(xml_bytes)
     html_text: str | None = None
     pub_url = SENADO_URN_URL.format(urn=urn)
