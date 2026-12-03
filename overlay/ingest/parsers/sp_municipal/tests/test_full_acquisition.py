@@ -196,3 +196,23 @@ def test_single_unnumbered_article_preserves_published_designation():
     doc = pdf_document(ROW, MANIFEST, [text], SOURCE, b"%PDF-")
     assert [article["number"] for article in doc["articles"]] == ["único"]
     assert "Art. unico" in doc["text"]
+
+
+def test_slow_scans_leave_a_worker_available_for_newer_texts(tmp_path, monkeypatch):
+    from threading import Event
+    from overlay.ingest.parsers.sp_municipal import acquire, full_text
+    inventory = tmp_path / "inventory.jsonl"
+    rows = [{**ROW, "number": str(i), "id": f"urn:jl:sp_municipal:lei:2002-07-17;{i}"} for i in range(1, 8)]
+    inventory.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    newer_drained = Event()
+    def resolve(row, manifest, captures):
+        if int(row["number"]) < 4:
+            assert newer_drained.wait(timeout=20)
+        if row["number"] == "4":
+            newer_drained.set()
+        document = parser._parse_html_document(captures.read(SOURCE), manifest, source_url=SOURCE)
+        return {**document, "id": row["id"], "number": row["number"]}
+    monkeypatch.setattr(full_text, "resolve", resolve)
+    report = acquire.acquire(inventory=inventory, state=tmp_path / "state", output=tmp_path / "full",
+                             workers=2, fetch=lambda _: ACT.read_bytes(), manifest=MANIFEST)
+    assert report == {"full_text": 7, "pending": 0, "failed": 0}

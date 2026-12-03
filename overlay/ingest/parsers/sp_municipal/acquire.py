@@ -85,6 +85,7 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
         high = db.execute("SELECT MAX(rowid) FROM acts").fetchone()[0] + 1
         submitted = 0
         jobs = {}
+        available = [bool(i % 2) for i in reversed(range(workers))]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             while True:
                 size = workers - len(jobs)
@@ -93,26 +94,28 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
                 for _ in range(size):
                     # Historical scans can occupy CPU for minutes. Taking alternate
                     # ends also advances newer HTML originals in the same snapshot.
-                    descending = submitted % 2 == 1
+                    descending = available.pop()
                     order = "DESC" if descending else "ASC"
                     row = db.execute(
                         "SELECT rowid,id,item FROM acts WHERE rowid>? AND rowid<? AND status='pending' "
                         f"ORDER BY rowid {order} LIMIT 1", (low, high)
                     ).fetchone()
                     if not row:
+                        available.append(descending)
                         break
                     position, key, item = row
                     if descending:
                         high = position
                     else:
                         low = position
-                    jobs[pool.submit(download, item)] = key
+                    jobs[pool.submit(download, item)] = (key, descending)
                     submitted += 1
                 if not jobs:
                     break
                 completed, _ = wait(jobs, return_when=FIRST_COMPLETED)
                 for job in completed:
-                    key = jobs.pop(job)
+                    key, descending = jobs.pop(job)
+                    available.append(descending)
                     try:
                         body = job.result()
                     except Exception as exc:
