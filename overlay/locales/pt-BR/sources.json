@@ -1,0 +1,1953 @@
+{
+  "title": "Dados e fontes - Justiça Livre",
+  "heading": "Dados e fontes",
+  "intro": "O Justiça Livre reúne dados jurídicos públicos: decisões judiciais, normas (códigos, leis, tratados, direito da União Europeia), avisos de licitações públicas e registros oficiais. Cada fonte é apresentada abaixo com sua origem e suas condições de reutilização. Salvo indicação em contrário, cada fonte é atualizada diariamente. O Justiça Livre não altera seu conteúdo e não garante a integralidade nem a atualidade do acervo.",
+  "reuse": "Condições de reutilização: ",
+  "case_law": "Jurisprudência",
+  "norms": "Normas",
+  "commentaries": "Comentários de decisões",
+  "procurement": "Licitações públicas",
+  "registers": "Empresas, associações e advogados",
+  "judilibre": {
+    "title": "Judilibre, Cour de cassation",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Decisões da jurisdição judicial francesa (Cour de cassation, tribunais de apelação, tribunais judiciais, tribunais de comércio e tribunais trabalhistas), divulgadas em dados abertos pela Cour de cassation por meio da API Judilibre, pseudonimizadas antes da publicação. O Justiça Livre incorpora todas elas. A abertura de dados judiciais avança gradualmente: a matéria penal de primeira instância é esperada para 2027 ("
+        },
+        {
+          "type": "Link",
+          "label": "cronograma de abertura",
+          "href": "https://www.justice.gouv.fr/documentation/open-data-decisions-justice"
+        },
+        {
+          "type": "Text",
+          "text": ")."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": ", complementada pelas "
+      },
+      {
+        "type": "Link",
+        "label": "condições gerais de uso",
+        "href": "https://www.courdecassation.fr/conditions-generales-dutilisation-pour-la-reutilisation-des-donnees-issues-des-decisions-de-justice"
+      },
+      {
+        "type": "Text",
+        "text": " da Cour de cassation."
+      }
+    ]
+  },
+  "administrative_open_data": {
+    "title": "Dados abertos da justiça administrativa, Conseil d'État",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Decisões da jurisdição administrativa francesa (Conseil d'État, tribunais administrativos de apelação e tribunais administrativos), divulgadas em dados abertos pelo Conseil d'État e pseudonimizadas antes da publicação. Os dados abertos fornecem o texto integral das decisões, mas não as análises nem as conclusões dos relatores públicos, que não são publicadas em dados abertos. As análises vêm da base ArianeWeb, apresentada mais abaixo."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": ", complementada pelas "
+      },
+      {
+        "type": "Link",
+        "label": "condições gerais de uso",
+        "href": "https://opendata.justice-administrative.fr/cgu.html"
+      },
+      {
+        "type": "Text",
+        "text": " do Conseil d'État."
+      }
+    ]
+  },
+  "arianeweb": {
+    "title": "ArianeWeb, Conseil d'État",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "ArianeWeb é a base de jurisprudência do Conseil d'État. O Justiça Livre incorpora as análises redigidas para suas decisões (acervo AJCE), a indicação de existência das conclusões do relator público e algumas decisões ausentes dos outros canais. A lista de grandes decisões publicada pelo Conseil d'État também dá o nome consagrado às decisões que relaciona."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "informações públicas livremente reutilizáveis, desde que não sejam alteradas e que se indiquem a fonte e a data, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal do Conseil d'État",
+        "href": "https://www.conseil-etat.fr/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "consiliaweb": {
+    "title": "ConsiliaWeb, Conseil d'État",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "ConsiliaWeb é a base dos pareceres consultivos do Conseil d'État: os pareceres prestados ao Governo e ao Parlamento sobre projetos de lei, decretos e consultas submetidas ao órgão. O Justiça Livre incorpora os pareceres publicados nessa base."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "informações públicas livremente reutilizáveis, desde que não sejam alteradas, que se indique a data e que o site do Conseil d'État seja citado como fonte, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal do Conseil d'État",
+        "href": "https://www.conseil-etat.fr/bas-de-page/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "administrative_court_sites": {
+    "title": "Sites dos tribunais administrativos e tribunais administrativos de apelação",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Cada tribunal administrativo e cada tribunal administrativo de apelação publica em seu site, na seção «Dernières décisions», decisões que chegam aos dados abertos apenas mais tarde, ou nunca chegam. O Justiça Livre incorpora cada decisão exatamente como o tribunal a publicou."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "decisões judiciais disponibilizadas ao público pelo tribunal, nos termos do artigo L. 10 do Código de Justiça Administrativa francês."
+      }
+    ]
+  },
+  "constitutional_council_site": {
+    "title": "Site do Conseil constitutionnel",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Conseil constitutionnel publica suas decisões em seu site várias semanas antes de elas chegarem ao acervo CONSTIT da DILA. O Justiça Livre incorpora as decisões anunciadas no site que ainda não constam desse acervo."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "textos livremente reproduzíveis, desde que o site seja citado como fonte e que sua integridade seja respeitada, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal do Conseil constitutionnel",
+        "href": "https://www.conseil-constitutionnel.fr/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "cnda": {
+    "title": "CNDA, Cour nationale du droit d'asile",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "As decisões da CNDA não constam no Judilibre nem nos dados abertos da justiça administrativa. O Justiça Livre incorpora as decisões publicadas pela Corte em seu site, acompanhadas da análise que ela redige."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "as condições do site da CNDA, definidas em seu "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal",
+        "href": "https://www.cnda.fr/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "ddd": {
+    "title": "Défenseur des droits",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Défenseur des droits publica em sua base jurídica suas decisões e as das autoridades às quais sucedeu em 2011: a HALDE, a CNDS, o Défenseur des enfants e o Médiateur de la République. O Justiça Livre incorpora essas decisões com suas fichas."
+        }
+      ],
+      [
+        {
+          "type": "Text",
+          "text": "Também publica ali sentenças e acórdãos proferidos nos processos em que interveio, pseudonimizados pelo próprio órgão. O Justiça Livre incorpora os dos tribunais franceses de primeira instância e de apelação, exceto processos envolvendo menores."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "informações públicas livremente reutilizáveis nos termos do Código das Relações entre o Público e a Administração, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal do Défenseur des droits",
+        "href": "https://www.defenseurdesdroits.fr/mentions-legales-367"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "adlc": {
+    "title": "Autorité de la concurrence",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Autorité de la concurrence publica no portal data.gouv.fr o texto integral de suas decisões e das decisões do Conseil de la concurrence desde 1988. O Justiça Livre incorpora as decisões contenciosas, medidas cautelares e decisões de controle de concentrações. Os pareceres não são incorporados. A atualização é semanal."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "amf": {
+    "title": "Autorité des marchés financiers",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "As decisões da Comissão de Sanções da AMF não constam em nenhum outro canal. O Justiça Livre incorpora as decisões publicadas pela autoridade em seu site."
+        }
+      ],
+      [
+        {
+          "type": "Text",
+          "text": "Desde 2017, uma decisão pode fixar o prazo durante o qual permanece on-line sem anonimização. O Justiça Livre retira o documento antes dessa data e depois incorpora a versão anonimizada publicada pela autoridade."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "uso pessoal, educativo, associativo ou profissional, vedado qualquer uso comercial ou publicitário, sem alterar o teor nem o alcance das decisões, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal e editorial da AMF",
+        "href": "https://www.amf-france.org/fr/mentions-legales-et-editoriales"
+      },
+      {
+        "type": "Text",
+        "text": ". Fonte: Autorité des marchés financiers, amf-france.org, atualização diária. ©Autorité des marchés financiers – direitos reservados."
+      }
+    ]
+  },
+  "cada": {
+    "title": "Commission d'accès aux documents administratifs",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A CADA publica no portal data.gouv.fr todos os seus pareceres e orientações desde 2013, além de uma seleção dos anos anteriores, cerca de dois anos após a sessão. Também publica em seu site uma seleção de seus pareceres recentes. O Justiça Livre incorpora ambos."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": " para o arquivo do data.gouv.fr; informações públicas livremente reutilizáveis nos termos do Código das Relações entre o Público e a Administração para os pareceres do site."
+      }
+    ]
+  },
+  "ccomptes": {
+    "title": "Jurisdições financeiras",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Tribunal de Contas francês (Cour des comptes) publica em seu site, junto aos relatórios, as decisões das jurisdições financeiras: sentenças das câmaras regionais e territoriais de contas, acórdãos da Cour des comptes, da Cour d'appel financière desde 2023 e da Cour de discipline budgétaire et financière até 2022. O Justiça Livre incorpora essas decisões com data, tribunal e link para a página original."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "reprodução autorizada mediante citação de www.ccomptes.fr como fonte, com data, título e órgão julgador de cada documento, sem alterar seu teor nem alcance, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal da Cour des comptes",
+        "href": "https://www.ccomptes.fr/fr/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "dila_case_law": {
+    "title": "DILA, acervos de jurisprudência",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Direção da Informação Legal e Administrativa (DILA) também disponibiliza acervos de decisões. O Justiça Livre incorpora JADE (jurisprudência administrativa, incluindo o Conseil d'État com suas análises), CONSTIT (decisões do Conseil constitutionnel), CNIL (deliberações da CNIL, inclusive sanções) e os acervos judiciais CASS, INCA e CAPP."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "hudoc": {
+    "title": "HUDOC, Corte Europeia dos Direitos Humanos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Acórdãos e decisões da Corte Europeia dos Direitos Humanos, divulgados pela Corte em sua base HUDOC. O Justiça Livre incorpora as versões em francês e em inglês."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "a Corte autoriza a reprodução de seus textos, citada a fonte, gratuitamente e para fins de uso privado, informação e educação. Demais usos exigem autorização por escrito ("
+      },
+      {
+        "type": "Link",
+        "label": "condições da Corte",
+        "href": "https://www.echr.coe.int/fr/copyright-and-disclaimer"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "hudoc_esc": {
+    "title": "HUDOC, Comitê Europeu dos Direitos Sociais",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Decisões do Comitê Europeu dos Direitos Sociais sobre reclamações coletivas (admissibilidade, mérito e medidas imediatas), divulgadas pelo Conselho da Europa na base HUDOC. O Justiça Livre incorpora as versões em francês e em inglês, com os votos em separado."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "o Conselho da Europa autoriza a reprodução do conteúdo de seus sites, indicada a fonte, gratuitamente e para fins de uso privado, informação e educação. Demais usos exigem autorização por escrito ("
+      },
+      {
+        "type": "Link",
+        "label": "condições do Conselho da Europa",
+        "href": "https://www.coe.int/fr/web/portal/copyright-licensing-permissions"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "undl": {
+    "title": "Biblioteca Digital das Nações Unidas",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Deliberações e decisões dos oito comitês das Nações Unidas que analisam comunicações individuais, do Comitê de Direitos Humanos ao Comitê sobre Desaparecimentos Forçados, além dos pareceres do Grupo de Trabalho sobre Detenção Arbitrária, divulgados na Biblioteca Digital da ONU. O Justiça Livre incorpora as versões em francês e em inglês."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "os documentos que trazem código oficial das Nações Unidas pertencem ao domínio público ("
+      },
+      {
+        "type": "Link",
+        "label": "instrução administrativa ST/AI/189/Add.9/Rev.2",
+        "href": "https://undocs.org/ST/AI/189/Add.9/Rev.2"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "icj": {
+    "title": "Corte Internacional de Justiça",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Acórdãos, pareceres consultivos e despachos da Corte Internacional de Justiça desde 1948, com os votos e declarações de seus juízes, publicados no site da Corte. O Justiça Livre incorpora as versões em francês e em inglês, excluindo despachos meramente ordinatórios de fixação ou prorrogação de prazos."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "as informações do site da Corte não podem ser reproduzidas nem utilizadas para fins comerciais ("
+      },
+      {
+        "type": "Link",
+        "label": "termos de uso",
+        "href": "https://www.icj-cij.org/fr/clauses-utilisation"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "contribution": {
+    "title": "Decisões enviadas por usuários",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Decisões que nenhuma fonte aberta disponibiliza, enviadas pela página "
+        },
+        {
+          "type": "Local",
+          "label": "Enviar uma decisão",
+          "href": "/decision/contribute"
+        },
+        {
+          "type": "Text",
+          "text": ". Cada decisão é anonimizada e revisada antes da publicação."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "dila": {
+    "title": "DILA, bases jurídicas do Estado francês",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Direção da Informação Legal e Administrativa (DILA) disponibiliza em dados abertos as bases do direito francês. O Justiça Livre incorpora LEGI (códigos e leis consolidados, versionados artigo por artigo: cada artigo pode ser lido vigente hoje ou em data passada), o JORF (Diário Oficial, incluindo tratados publicados por decreto), KALI (convenções coletivas nacionais) e CIRCULAIRES (circulares e instruções ministeriais)."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "eur_lex": {
+    "title": "EUR-Lex, direito da União Europeia e TJUE",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Serviço das Publicações da União Europeia divulga o direito da União e a jurisprudência de seus tribunais. O Justiça Livre incorpora os regulamentos e diretivas e, para os atos consolidados, suas versões sucessivas: cada artigo pode ser lido na data solicitada. Também incorpora os acórdãos, despachos e conclusões dos advogados-gerais do Tribunal de Justiça da União Europeia, na língua do processo, em francês e em inglês."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "reutilização livre, inclusive comercial, conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso jurídico do EUR-Lex",
+        "href": "https://eur-lex.europa.eu/content/legal-notice/legal-notice.html"
+      },
+      {
+        "type": "Text",
+        "text": ". Os textos consolidados estão sob licença CC BY 4.0."
+      }
+    ]
+  },
+  "service_public": {
+    "title": "Service-Public, guias práticos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora os guias «vos droits» (seus direitos) do Service-Public, o portal oficial da administração francesa."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": ", com indicação da fonte e da data da última atualização."
+      }
+    ]
+  },
+  "fedlex": {
+    "title": "Fedlex, direito federal suíço",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Fedlex é a plataforma de publicação do direito federal suíço, mantida pela Chancelaria Federal. O Justiça Livre incorpora os atos vigentes da Coletânea Sistemática, em francês, com suas versões sucessivas, bem como os atos da Coletânea Oficial que os publicaram ou alteraram."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "As leis e demais atos oficiais não são protegidos pelo direito autoral suíço (art. 5 da LDA)."
+      }
+    ]
+  },
+  "swiss_cantons": {
+    "title": "Legislações cantonais suíças",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora os atos vigentes dos cantões suíços com suas versões: os de dezenove cantões a partir do LexWork, os de Vaud a partir do BLV e os de Genebra, Zurique, Ticino, Neuchâtel, Schwyz e Jura a partir das cópias do LexFind."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais não são protegidos pelo direito autoral suíço (art. 5 da LDA)."
+      }
+    ]
+  },
+  "justel": {
+    "title": "Justel e Moniteur belge, direito belga",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Justel, a base legislativa do SPF Justiça, e o Moniteur belge publicam o direito federal e o das Regiões e Comunidades da Bélgica. O Justiça Livre incorpora os atos federais, de Bruxelas e das Comunidades com suas versões e sua publicação no Moniteur."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais da autoridade pública não dão origem a direito autoral (art. XI.172, § 2º, do Código de Direito Econômico belga)."
+      }
+    ]
+  },
+  "vlaamse_codex": {
+    "title": "Vlaamse Codex, direito flamengo",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora os atos da Região e da Comunidade Flamengas publicados pela Vlaamse Codex."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Modellicentie Gratis Hergebruik v1.0 do governo flamengo, com menção à fonte."
+      }
+    ]
+  },
+  "gallilex_dglex": {
+    "title": "Gallilex e DGLex, Comunidades Francesa e Germanófona",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora os atos da Comunidade Francesa ausentes do Justel, a partir do "
+        },
+        {
+          "type": "Link",
+          "label": "Gallilex",
+          "href": "https://gallilex.cfwb.be/"
+        },
+        {
+          "type": "Text",
+          "text": ", e o texto em alemão dos atos da Comunidade Germanófona, a partir do "
+        },
+        {
+          "type": "Link",
+          "label": "DGLex",
+          "href": "https://ostbelgienlive.be/"
+        },
+        {
+          "type": "Text",
+          "text": "."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais da autoridade pública não dão origem a direito autoral (art. XI.172, § 2º, do Código de Direito Econômico belga)."
+      }
+    ]
+  },
+  "legilux": {
+    "title": "Legilux, direito luxemburguês",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Legilux é o portal oficial do direito de Luxemburgo. O Justiça Livre incorpora os atos vigentes, os atos publicados apenas no Mémorial e os acórdãos do Tribunal Constitucional."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC BY 4.0",
+        "href": "https://creativecommons.org/licenses/by/4.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "wetten_overheid": {
+    "title": "wetten.overheid.nl, direito neerlandês",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "wetten.overheid.nl publica o direito neerlandês consolidado, o Basiswettenbestand. O Justiça Livre incorpora essas normas."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC0 1.0",
+        "href": "https://creativecommons.org/publicdomain/zero/1.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "justice_laws": {
+    "title": "Site Web de la législation (Justice), direito federal canadense",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O portal legislativo do Ministério da Justiça do Canadá publica as leis e regulamentos federais codificados. O Justiça Livre incorpora cada lei e regulamento, em francês e em inglês, com suas versões anteriores."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Licença do Governo Aberto (Canadá). O Decreto sobre a reprodução da legislação federal e das decisões dos tribunais de constituição federal (TR/97-5) permite reproduzir as leis e regulamentos federais sem custo nem autorização, desde que se garanta a exatidão e não se apresente a reprodução como versão oficial."
+      }
+    ]
+  },
+  "canada_treaties": {
+    "title": "Tratados do Canadá",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Ministério das Relações Exteriores do Canadá (Affaires mondiales Canada) publica os tratados bilaterais e multilaterais do país. O Justiça Livre incorpora o texto em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "canadian_provinces": {
+    "title": "Leis das províncias e territórios do Canadá",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora as leis e regulamentos de "
+        },
+        {
+          "type": "Link",
+          "label": "Ontário",
+          "href": "https://www.ontario.ca/lois"
+        },
+        {
+          "type": "Text",
+          "text": ", da "
+        },
+        {
+          "type": "Link",
+          "label": "Colúmbia Britânica",
+          "href": "https://www.bclaws.gov.bc.ca/"
+        },
+        {
+          "type": "Text",
+          "text": ", de "
+        },
+        {
+          "type": "Link",
+          "label": "Alberta",
+          "href": "https://kings-printer.alberta.ca/"
+        },
+        {
+          "type": "Text",
+          "text": ", de "
+        },
+        {
+          "type": "Link",
+          "label": "New Brunswick",
+          "href": "https://lois.gnb.ca/"
+        },
+        {
+          "type": "Text",
+          "text": " e de "
+        },
+        {
+          "type": "Link",
+          "label": "Yukon",
+          "href": "https://laws.yukon.ca/"
+        },
+        {
+          "type": "Text",
+          "text": ", em francês quando houver versão disponível."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Reprodução livre conforme as condições de cada província; King's Printer Licence para a Colúmbia Britânica."
+      }
+    ]
+  },
+  "algeria_journal": {
+    "title": "Diário Oficial da República da Argélia",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Secretaria-Geral do Governo publica o Diário Oficial em francês e em árabe, edição que faz fé. O Justiça Livre incorpora os exemplares publicados desde 1962 em ambas as edições, segmentados por ato."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "benin_laws": {
+    "title": "Assembleia Nacional e Secretaria-Geral do Governo, direito beninense",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre incorpora as leis do Benin publicadas pelo "
+        },
+        {
+          "type": "Link",
+          "label": "centro de documentação da Assembleia Nacional",
+          "href": "https://documentation-anbenin.org/"
+        },
+        {
+          "type": "Text",
+          "text": " e as leis e ordenanças publicadas pela "
+        },
+        {
+          "type": "Link",
+          "label": "Secretaria-Geral do Governo",
+          "href": "https://sgg.gouv.bj/"
+        },
+        {
+          "type": "Text",
+          "text": "."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "cnlegis": {
+    "title": "CNLEGIS, direito malgaxe",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O CNLEGIS publica os textos legislativos e regulamentares de Madagascar. O Justiça Livre incorpora as leis, ordenanças, decretos e portarias, em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "adala": {
+    "title": "Adala, direito marroquino",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Adala, o portal jurídico do Ministério da Justiça do Marrocos, publica os textos legislativos e regulamentares. O Justiça Livre incorpora os textos em francês, com a versão em árabe quando disponível."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "morocco_bulletin": {
+    "title": "Boletim Oficial do Reino do Marrocos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Secretaria-Geral do Governo publica o Boletim Oficial em árabe e em sua edição de tradução oficial em francês. O Justiça Livre incorpora a edição francesa desde 1949, segmentada por ato."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "senegallii": {
+    "title": "SenegalLII, direito senegalês",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "SenegalLII publica a legislação do Senegal. O Justiça Livre incorpora esses textos."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "togo_journal": {
+    "title": "Diário Oficial da República do Togo",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O site do Diário Oficial do Togo publica seus exemplares com o texto integral e o sumário. O Justiça Livre incorpora os exemplares, segmentados por ato."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "tunisia_codes": {
+    "title": "Ministério da Justiça, códigos tunisianos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Ministério da Justiça da Tunísia publica os códigos vigentes. O Justiça Livre incorpora oito códigos, em francês e em árabe."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "tunisia_journal": {
+    "title": "Diário Oficial da República da Tunísia",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "jort.tn publica o Diário Oficial da República da Tunísia desde 1957, em tradução francesa e em árabe, edição que faz fé. O Justiça Livre incorpora a edição francesa e a edição árabe dos números não publicados em francês no jort.tn, segmentados por ato."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "curia": {
+    "title": "Curia, site do Tribunal de Justiça da União Europeia",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Tribunal de Justiça da União Europeia publica em seu site o texto integral de suas decisões. O Justiça Livre incorpora as que o EUR-Lex não divulga e aquelas das quais apresenta apenas o resumo, nos mesmos idiomas."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "reprodução autorizada com menção à fonte, conforme a "
+      },
+      {
+        "type": "Link",
+        "label": "página de direitos autorais do Tribunal",
+        "href": "https://curia.europa.eu/site/jcms/d2_5167/fr/copyright"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "comeu": {
+    "title": "Comissão Europeia, casos de concorrência",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Comissão Europeia publica suas decisões em matéria de cartéis e abuso de posição dominante, concentrações, auxílios estatais, mercados digitais e subsídios estrangeiros. O Justiça Livre incorpora cada decisão publicada com seu documento, no idioma original, em francês e em inglês."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC BY 4.0",
+        "href": "https://creativecommons.org/licenses/by/4.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso jurídico da Comissão",
+        "href": "https://commission.europa.eu/legal-notice_fr"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "juricaf": {
+    "title": "JuriCAF, Associação das Altas Jurisdições de Cassação Francófonas",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "JuriCAF é a base de jurisprudência da AHJUCAF, alimentada pelas supremas cortes associadas. O Justiça Livre incorpora as decisões que nenhuma fonte oficial divulga on-line: cortes supremas de cerca de trinta países e tribunais regionais africanos (OHADA, UEMOA, CEMAC, CEDEAO, Corte Africana dos Direitos Humanos e dos Povos)."
+        }
+      ],
+      [
+        {
+          "type": "Text",
+          "text": "Os acórdãos da Suprema Corte de Madagascar e as decisões marroquinas, em árabe, publicadas por jurisprudence.ma, provêm das cópias preservadas pelo Internet Archive."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "ODbL 1.0",
+        "href": "https://opendatacommons.org/licenses/odbl/1-0/"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal da JuriCAF",
+        "href": "https://juricaf.org/static/donneespersonnelles"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "entscheidsuche": {
+    "title": "entscheidsuche.ch, jurisprudência suíça",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "entscheidsuche.ch é uma associação suíça sem fins lucrativos que reúne diariamente as decisões publicadas pelos tribunais federais e cantonais. O Justiça Livre incorpora as decisões de tribunais e autoridades administrativas em francês, alemão e italiano: Tribunal Federal, Tribunal Administrativo Federal, Tribunal Penal Federal, tribunais cantonais e autoridades federais e cantonais."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "As decisões judiciais não são protegidas pelo direito autoral suíço (art. 5 da LDA); entscheidsuche.ch as divulga sem licença."
+      }
+    ]
+  },
+  "opencaselaw": {
+    "title": "OpenCaseLaw, jurisprudência de Obwalden (Suíça)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "OpenCaseLaw publica em dados abertos, no Hugging Face, decisões de tribunais e autoridades suíças. O Justiça Livre incorpora as decisões do cantão de Obwalden, em alemão, extraídas de suas coletâneas oficiais: Tribunal Superior, Tribunal Administrativo, Conselho de Estado, departamentos e comissões cantonais. A atualização é semanal."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC0 1.0",
+        "href": "https://creativecommons.org/publicdomain/zero/1.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme a "
+      },
+      {
+        "type": "Link",
+        "label": "ficha do conjunto de dados",
+        "href": "https://huggingface.co/datasets/voilaj/swiss-caselaw"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "legimonaco": {
+    "title": "Légimonaco, jurisprudência monegasca",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Légimonaco é o site oficial da legislação e da jurisprudência de Mônaco. O Justiça Livre incorpora as decisões judiciais publicadas de forma anonimizada: Tribunal Supremo, Corte de Revisão, Tribunal de Apelação, Tribunal de Primeira Instância, Tribunal do Trabalho e demais órgãos do Principado."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "juportal": {
+    "title": "Juportal, jurisprudência belga",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Juportal é a base de dados pública da jurisprudência belga, mantida pelo SPF Justiça. O Justiça Livre incorpora as decisões proferidas em francês e em neerlandês: Tribunal de Cassação, Tribunal Constitucional, Conselho de Estado, tribunais de apelação, tribunais do trabalho e demais tribunais."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais da autoridade pública não dão origem a direito autoral (art. XI.172, § 2º, do Código de Direito Econômico belga)."
+      }
+    ]
+  },
+  "rechtspraak": {
+    "title": "Rechtspraak.nl, jurisprudência neerlandesa",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Rechtspraak.nl é o portal do Poder Judiciário dos Países Baixos, que publica em dados abertos as decisões pseudonimizadas dos tribunais. O Justiça Livre incorpora as decisões do Hoge Raad, do Raad van State, do Centrale Raad van Beroep, do College van Beroep voor het bedrijfsleven, dos tribunais de apelação e dos tribunais de primeira instância."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "As decisões judiciais não são protegidas por direito autoral (art. 11 da Lei Neerlandesa de Direito Autoral, Auteurswet). O conjunto de dados é publicado sob Public Domain Mark 1.0."
+      }
+    ]
+  },
+  "cce": {
+    "title": "CCE, Conselho do Contencioso de Estrangeiros (Bélgica)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Conselho do Contencioso de Estrangeiros é a jurisdição administrativa belga competente em matéria de permanência de estrangeiros e asilo. Seus acórdãos são publicados de forma despersonalizada em seu site. O Justiça Livre incorpora os acórdãos proferidos em francês, neerlandês e alemão, com texto extraído do PDF publicado."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais da autoridade pública não dão origem a direito autoral (art. XI.172, § 2º, do Código de Direito Econômico belga)."
+      }
+    ]
+  },
+  "raadvst_consetat": {
+    "title": "Conselho de Estado (Bélgica)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Conselho de Estado é a suprema corte administrativa da Bélgica. Seus acórdãos são publicados em seu site em francês, neerlandês e alemão, com as respectivas traduções. O Justiça Livre incorpora esses acórdãos, com texto extraído do PDF publicado."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "Os atos oficiais da autoridade pública não dão origem a direito autoral (art. XI.172, § 2º, do Código de Direito Econômico belga)."
+      }
+    ]
+  },
+  "justice_lu": {
+    "title": "data.public.lu, jurisprudência luxemburguesa",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Administração Judiciária do Grão-Ducado de Luxemburgo publica semanalmente no data.public.lu, portal luxemburguês de dados abertos, as decisões pseudonimizadas dos tribunais da ordem judicial. O Justiça Livre incorpora as decisões da Corte de Cassação, do Tribunal de Apelação, dos tribunais distritais de Luxemburgo e Diekirch, dos juizados de paz e do Conselho Superior da Seguridade Social."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC BY-ND 4.0",
+        "href": "https://creativecommons.org/licenses/by-nd/4.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme a descrição de cada conjunto de dados, como o da "
+      },
+      {
+        "type": "Link",
+        "label": "Corte de Cassação",
+        "href": "https://data.public.lu/fr/datasets/cour-de-cassation-1/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "canadian_court_sites": {
+    "title": "Sites dos tribunais canadenses",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A "
+        },
+        {
+          "type": "Link",
+          "label": "Suprema Corte do Canadá",
+          "href": "https://decisions.scc-csc.ca/scc-csc/scc-csc/fr/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": ", o "
+        },
+        {
+          "type": "Link",
+          "label": "Tribunal de Apelação Federal",
+          "href": "https://decisions.fca-caf.gc.ca/fca-caf/decisions/fr/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": ", o "
+        },
+        {
+          "type": "Link",
+          "label": "Tribunal Federal",
+          "href": "https://decisions.fct-cf.gc.ca/fc-cf/decisions/fr/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": ", o "
+        },
+        {
+          "type": "Link",
+          "label": "Tribunal Tributário do Canadá",
+          "href": "https://decision.tcc-cci.gc.ca/tcc-cci/decisions/fr/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": " e o "
+        },
+        {
+          "type": "Link",
+          "label": "Tribunal de Apelação da Corte Marcial do Canadá",
+          "href": "https://decisions.cmac-cacm.ca/cmac-cacm/cmac-cacm/fr/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": " publicam suas decisões em seus sites em francês e em inglês; o "
+        },
+        {
+          "type": "Link",
+          "label": "Tribunal de Apelação de Ontário",
+          "href": "https://coadecisions.ontariocourts.ca/coa/coa/en/nav_date.do"
+        },
+        {
+          "type": "Text",
+          "text": " publica em inglês. O Justiça Livre incorpora as decisões recentes."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "O Decreto sobre a reprodução da legislação federal e das decisões dos tribunais de constituição federal (TR/97-5) permite reproduzir as decisões dos tribunais federais sem custo nem autorização, desde que se garanta a exatidão e não se apresente a reprodução como versão oficial."
+      }
+    ]
+  },
+  "a2aj": {
+    "title": "A2AJ, jurisprudência canadense",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O projeto A2AJ (Access to Algorithmic Justice) da Universidade York e da Universidade Metropolitana de Toronto publica em dados abertos, no Hugging Face, decisões de tribunais canadenses coletadas em seus sites. O Justiça Livre incorpora, em francês e em inglês, as decisões da Suprema Corte do Canadá, do Tribunal de Apelação Federal, do Tribunal Federal, do Tribunal Tributário do Canadá, do Tribunal de Apelação da Corte Marcial e de tribunais administrativos federais, como o Tribunal da Seguridade Social, a Comissão de Imigração e Refúgio e o Tribunal Canadense de Comércio Exterior. Somam-se, em inglês, as decisões do Tribunal de Apelação de Ontário e de dezoito tribunais administrativos de Ontário, dos tribunais superiores da Colúmbia Britânica, do Tribunal de Apelação de Yukon, das cinco cortes da Nova Escócia e do Tribunal de Apelação de Terra Nova e Labrador, além das decisões da Seção de Proteção de Refugiados publicadas pelo Refugee Law Lab. A atualização é semanal."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "O Decreto sobre a reprodução da legislação federal e das decisões dos tribunais de constituição federal (TR/97-5) permite reproduzi-las sem custo nem autorização, desde que se garanta a exatidão e não se apresente a reprodução como versão oficial. Os tribunais da Nova Escócia indicam que o direito autoral não se aplica às suas decisões publicadas, e os de Terra Nova e Labrador autorizam a reprodução livre. O trabalho do A2AJ está sob licença MIT, conforme a "
+      },
+      {
+        "type": "Link",
+        "label": "ficha do conjunto de dados",
+        "href": "https://huggingface.co/datasets/a2aj/canadian-case-law"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "algeria_courts": {
+    "title": "Tribunal Constitucional da Argélia",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Tribunal Constitucional da Argélia publica em seu site suas decisões e pareceres desde 2021, bem como os do Conselho Constitucional que o precedeu, desde 1989. O Justiça Livre incorpora as decisões e pareceres publicados em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "benin_courts": {
+    "title": "Tribunal Constitucional do Benin",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Tribunal Constitucional do Benin publica suas decisões em seu site. O Justiça Livre as incorpora em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "cote_divoire_courts": {
+    "title": "Tribunais da Costa do Marfim",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O "
+        },
+        {
+          "type": "Link",
+          "label": "Conselho Constitucional",
+          "href": "https://www.conseil-constitutionnel.ci/decisions"
+        },
+        {
+          "type": "Text",
+          "text": " e a "
+        },
+        {
+          "type": "Link",
+          "label": "Corte de Cassação",
+          "href": "https://eservices.courdecassation.ci/search/stoppages?matter=civ_com"
+        },
+        {
+          "type": "Text",
+          "text": " da Costa do Marfim publicam suas decisões em seus sites. O "
+        },
+        {
+          "type": "Link",
+          "label": "Centro Nacional de Documentação Jurídica",
+          "href": "https://www.cndj.ci/jurisprudences"
+        },
+        {
+          "type": "Text",
+          "text": " disponibiliza em acesso aberto coletâneas de decisões proferidas em Abidjan de 2017 a 2019 pelo tribunal de apelação e pelo tribunal de comércio. O Justiça Livre incorpora essas decisões em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "djibouti_courts": {
+    "title": "Conselho Constitucional do Djibuti",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Conselho Constitucional do Djibuti publica suas decisões em seu site. O Justiça Livre as incorpora em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "madagascar_courts": {
+    "title": "Tribunais de Madagascar",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A "
+        },
+        {
+          "type": "Link",
+          "label": "Alta Corte Constitucional",
+          "href": "https://www.hcc.gov.mg/"
+        },
+        {
+          "type": "Text",
+          "text": " e a "
+        },
+        {
+          "type": "Link",
+          "label": "Corte de Cassação",
+          "href": "https://jurisprudence.justice.gov.mg/"
+        },
+        {
+          "type": "Text",
+          "text": " de Madagascar publicam suas decisões em seus sites. O Justiça Livre as incorpora em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "morocco_courts": {
+    "title": "Tribunal Constitucional do Marrocos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Tribunal Constitucional do Marrocos publica em seu site suas decisões desde 2017, as do Conselho Constitucional de 1994 a 2017 e as da câmara constitucional da Suprema Corte de 1963 a 1994. O Justiça Livre as incorpora em árabe."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "tunisia_courts": {
+    "title": "Corte de Cassação da Tunísia",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Corte de Cassação da Tunísia publica em seu site seus acórdãos proferidos desde 1991. O Justiça Livre os incorpora em árabe."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "ccja": {
+    "title": "OHADA, Tribunal Comum de Justiça e Arbitragem",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A OHADA publica as decisões de seu Tribunal Comum de Justiça e Arbitragem em sua biblioteca digital. O Justiça Livre as incorpora em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "african_court": {
+    "title": "Corte Africana dos Direitos Humanos e dos Povos",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Corte Africana dos Direitos Humanos e dos Povos publica seus acórdãos e pareceres consultivos em seu site. O Justiça Livre os incorpora em francês."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "djibouti_journal": {
+    "title": "Diário Oficial da República do Djibuti",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O "
+        },
+        {
+          "type": "Link",
+          "label": "Diário Oficial da República do Djibuti",
+          "href": "https://www.journalofficiel.dj/"
+        },
+        {
+          "type": "Text",
+          "text": " publica on-line suas edições desde 1900. O Justiça Livre incorpora cada ato e classifica as decisões do Conselho Constitucional junto à jurisprudência."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "legalis": {
+    "title": "Legalis, direito digital",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Legalis publica desde 1995 decisões judiciais na área de direito digital, pseudonimizadas pela própria equipe. O Justiça Livre incorpora essas decisões."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "gallica": {
+    "title": "Gallica, Coletânea de acórdãos do Conseil d'État",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Gallica, a biblioteca digital da Biblioteca Nacional da França, disponibiliza os volumes da Coletânea de acórdãos do Conseil d'État (Recueil Lebon) de 1848 a 1954. O Justiça Livre segmenta o texto reconhecido pelo Gallica nessas páginas em decisões do Conseil d'État e do Tribunal des conflits, com número, data, órgão julgador e página da Coletânea."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "menção «Fonte gallica.bnf.fr / BnF» ("
+      },
+      {
+        "type": "Link",
+        "label": "condições de uso do Gallica",
+        "href": "https://gallica.bnf.fr/edit/und/conditions-dutilisation-des-contenus-de-gallica"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "rgd": {
+    "title": "Revue générale du droit",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Revue générale du droit publica on-line decisões do Conseil d'État e do Tribunal des conflits, do século XIX até os dias atuais, com o nome pelo qual são citadas. O Justiça Livre incorpora o texto e esse nome."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "bofip": {
+    "title": "BOFiP-Impôts, doutrina tributária",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Boletim Oficial de Finanças Públicas reúne a doutrina tributária da DGFiP, oponível à administração fazendária. O Justiça Livre incorpora as publicações vigentes, divulgadas em dados abertos pelo Ministério da Economia."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://data.economie.gouv.fr/explore/dataset/bofip-vigueur/information/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "boss": {
+    "title": "BOSS, doutrina previdenciária",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Boletim Oficial da Seguridade Social reúne a doutrina da administração sobre cotizações e contribuições sociais, oponível à administração. O Justiça Livre incorpora cada seção, parágrafo por parágrafo, com as versões anteriores mantidas no site: cada parágrafo pode ser lido em sua versão vigente ou em data passada."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "ODbL 1.0",
+        "href": "https://opendatacommons.org/licenses/odbl/1-0/"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal do BOSS",
+        "href": "https://boss.gouv.fr/portail/accueil/mentions-legales.html"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "bulletins": {
+    "title": "Boletins oficiais dos ministérios",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Os ministérios franceses publicam suas circulares, instruções e notas nos portais designados pelo "
+        },
+        {
+          "type": "Local",
+          "label": "artigo D. 312-11 do Código das Relações entre o Público e a Administração",
+          "href": "/norm/fr/code-des-relations-entre-le-public-et-l-administration/d312-11"
+        },
+        {
+          "type": "Text",
+          "text": ". O Justiça Livre incorpora os boletins oficiais dos ministérios da ecologia, justiça, forças armadas, agricultura, saúde e trabalho, cultura, relações exteriores, educação nacional, ensino superior, esportes, interior e economia, bem como o boletim oficial das alfândegas e as circulares do serviço público."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "informações públicas livremente reutilizáveis ("
+      },
+      {
+        "type": "Local",
+        "label": "artigo L. 321-1 do Código das Relações entre o Público e a Administração",
+        "href": "/norm/fr/code-des-relations-entre-le-public-et-l-administration/l321-1"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "acpr": {
+    "title": "ACPR, registro oficial",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Autoridade de Controle Prudencial e de Resolução (ACPR) publica seus atos em seu registro oficial. O Justiça Livre incorpora cada um desses atos; instruções, recomendações, posições, comunicados e diretrizes também podem ser pesquisados entre as normas."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "informações públicas livremente reutilizáveis ("
+      },
+      {
+        "type": "Local",
+        "label": "artigo L. 321-1 do Código das Relações entre o Público e a Administração",
+        "href": "/norm/fr/code-des-relations-entre-le-public-et-l-administration/l321-1"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "cnil": {
+    "title": "CNIL, site cnil.fr",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "A Comissão Nacional de Informática e Liberdades (CNIL) publica em seu site guias práticos, orientações, perguntas e respostas, respostas do CNIL Direct, modelos de correspondência e notícias. O Justiça Livre incorpora cada uma dessas páginas; guias, orientações e respostas também podem ser pesquisados entre as normas, ao lado das deliberações da CNIL."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "CC BY-ND 4.0",
+        "href": "https://creativecommons.org/licenses/by-nd/4.0/deed.fr"
+      },
+      {
+        "type": "Text",
+        "text": ", conforme o "
+      },
+      {
+        "type": "Link",
+        "label": "aviso legal da CNIL",
+        "href": "https://www.cnil.fr/fr/mentions-legales"
+      },
+      {
+        "type": "Text",
+        "text": "; cada página incorporada indica seu endereço original e o dia da coleta."
+      }
+    ]
+  },
+  "jafbase": {
+    "title": "JaFBase, direito internacional privado da família",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Base voluntária mantida desde 2008 pelo magistrado Cyril Roth, uma das únicas a tornar acessível o direito estrangeiro de família. Com autorização do autor, o Justiça Livre incorpora os códigos estrangeiros (família, estado civil das pessoas, código civil) divididos artigo por artigo e vinculados às decisões que os citam. O JaFBase não é apenas uma coletânea de textos: oferece também um método, um "
+        },
+        {
+          "type": "Link",
+          "label": "mapa mental",
+          "href": "http://jafbase.fr/instruments"
+        },
+        {
+          "type": "Text",
+          "text": " para determinar a regra de conflito aplicável. Esses textos não são exaustivos nem têm atualização garantida."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "incorporação mediante autorização do autor."
+      }
+    ]
+  },
+  "hal": {
+    "title": "HAL, arquivo aberto",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre vincula às decisões judiciais as notas de jurisprudência, crônicas e teses depositadas no repositório HAL que as comentam. Os documentos permanecem no HAL ou no respectivo editor, e o Justiça Livre incorpora apenas o link."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "as condições definidas pelo autor ou pelo editor de cada documento."
+      }
+    ]
+  },
+  "cairn": {
+    "title": "Cairn",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "As notas de jurisprudência das revistas Droit Ouvrier e Revue critique de droit international privé são vinculadas às decisões que comentam. Os artigos permanecem no portal Cairn, alguns restritos a assinantes, e o Justiça Livre incorpora apenas o link."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "metadados em coleta aberta; para os artigos, as condições do Cairn e de cada revista."
+      }
+    ]
+  },
+  "hypotheses": {
+    "title": "Hypothèses, cadernos de pesquisa",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "As notas dos cadernos "
+        },
+        {
+          "type": "Link",
+          "label": "Droit du travail et de la protection sociale",
+          "href": "https://dsf.hypotheses.org/"
+        },
+        {
+          "type": "Text",
+          "text": " e "
+        },
+        {
+          "type": "Link",
+          "label": "Droit de la protection sociale",
+          "href": "https://m2dsplille.hypotheses.org/"
+        },
+        {
+          "type": "Text",
+          "text": ", da Universidade de Lille, são vinculadas da mesma forma."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "metadados sob licença CC0; para os textos publicados, as condições de cada caderno."
+      }
+    ]
+  },
+  "ajdc": {
+    "title": "Actualité juridique du dommage corporel",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Os comentários da revista da Universidade Lumière Lyon 2 são vinculados às decisões que analisam."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "licença CC BY."
+      }
+    ]
+  },
+  "boamp": {
+    "title": "BOAMP",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Editais de licitações públicas em andamento e avisos de adjudicação do Boletim Oficial de Anúncios de Contratos Públicos francês."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.data.gouv.fr/fr/datasets/boamp/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "ted": {
+    "title": "TED",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Os avisos franceses do TED, suplemento do Jornal Oficial da União Europeia."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Text",
+        "text": "livremente reutilizáveis, inclusive para fins comerciais ("
+      },
+      {
+        "type": "Link",
+        "label": "condições do TED",
+        "href": "https://ted.europa.eu/fr/legal-notice"
+      },
+      {
+        "type": "Text",
+        "text": ")."
+      }
+    ]
+  },
+  "decp": {
+    "title": "Dados essenciais das contratações públicas (DECP)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Informam o contratado vencedor das licitações concluídas."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "buyer_platforms": {
+    "title": "Plataformas dos órgãos compradores",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Justiça Livre também coleta dados das plataformas eletrônicas dos compradores públicos, onde aparecem muitas licitações de procedimento simplificado ausentes do BOAMP. Cada licitação direciona ao processo na plataforma do comprador."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "sirene": {
+    "title": "SIRENE, Insee",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O cadastro de empresas e estabelecimentos da França, mantido pelo Insee. O Justiça Livre incorpora as unidades jurídicas divulgáveis, tanto sociedades quanto empresários individuais, e gera suas fichas de entidade."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "rna": {
+    "title": "Cadastro Nacional de Associações (RNA)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Mantido pelo Ministério do Interior, registra as associações declaradas na França. O Justiça Livre gera uma ficha para cada associação."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "lawyers": {
+    "title": "Cadastro Nacional de Advogados, Conseil national des barreaux",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O cadastro nacional publicado pelo Conseil national des barreaux lista os advogados inscritos nas seccionais francesas. O Justiça Livre faz a atualização semanal e gera uma ficha para cada advogado."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte 2.0",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "company_search": {
+    "title": "API Recherche d'entreprises",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O serviço público que alimenta o Annuaire des entreprises na França. A ficha de cada empresa obtém dele sua identificação atualizada, seus dirigentes e seus dados financeiros."
+        }
+      ]
+    ],
+    "reuse": []
+  },
+  "bodacc": {
+    "title": "BODACC",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "O Boletim Oficial de Anúncios Civis e Comerciais, publicado pela DILA, divulga registros, alterações, vendas e processos de insolvência de empresas. A ficha de cada empresa exibe essa linha do tempo."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  },
+  "joafe": {
+    "title": "Diário Oficial das Associações e Fundações Empresariais (JOAFE)",
+    "body": [
+      [
+        {
+          "type": "Text",
+          "text": "Publicado pela DILA, divulga a constituição, as alterações e a dissolução das associações. A ficha de cada associação exibe essas publicações."
+        }
+      ]
+    ],
+    "reuse": [
+      {
+        "type": "Link",
+        "label": "Licence Ouverte",
+        "href": "https://www.etalab.gouv.fr/licence-ouverte-open-licence/"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ]
+  }
+}

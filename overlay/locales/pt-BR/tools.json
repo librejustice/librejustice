@@ -1,0 +1,61 @@
+{
+  "title": "Ferramentas - Justiça Livre",
+  "description": "As ferramentas do Justiça Livre: conector MCP, API REST, anonimização de documentos, envio de decisões e levantamento de danos corporais na França.",
+  "eyebrow": "Ferramentas",
+  "heading_lead": "O que o Justiça Livre faz ",
+  "heading_em": "além da busca.",
+  "available": "Disponível",
+  "beta": "Beta",
+  "mcp": {
+    "title": "Conector MCP",
+    "body": "O Claude, o ChatGPT ou o seu próprio agente pesquisam nas decisões e nas normas."
+  },
+  "api": {
+    "title": "API pública",
+    "body": "Uma API REST gratuita para pesquisar decisões e normas diretamente no seu código."
+  },
+  "redact": {
+    "title": "Anonimização",
+    "body": "A ferramenta identifica nomes e outros dados pessoais em um PDF, documento Word ou imagem, e você escolhe o que remover. Tudo isso sem que o arquivo saia do seu navegador."
+  },
+  "quantum": {
+    "title": "Dano corporal na França",
+    "body": "Os valores concedidos pelos tribunais franceses para cada rubrica de dano corporal, extraídos do texto das decisões, com medianas e quartis por idade, taxa, tribunal ou ano."
+  },
+  "contribute": {
+    "title": "Enviar uma decisão",
+    "body": "Envie uma decisão que ainda não está no Justiça Livre."
+  },
+  "contribute_title": "Enviar uma decisão - Justiça Livre",
+  "contribute_intro": [
+    {
+      "type": "Text",
+      "text": "Passe-a primeiro pela "
+    },
+    {
+      "type": "Local",
+      "label": "ferramenta de anonimização",
+      "href": "/redact"
+    },
+    {
+      "type": "Text",
+      "text": "."
+    }
+  ],
+  "contribute_sent": "Obrigado, a decisão foi enviada.",
+  "contribute_drop": "Solte o arquivo da decisão aqui",
+  "contribute_attest": "Já anonimizei esta decisão e tenho o direito de compartilhá-la.",
+  "send": "Enviar",
+  "contribute_error": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "case": "Marque a caixa de confirmação para enviar a decisão.",
+      "format": "Apenas arquivos PDF e Word são aceitos.",
+      "trop": "Muitos envios em sequência. Tente novamente em um minuto.",
+      "trop_lourd": "Este arquivo ultrapassa 5 MB."
+    },
+    "default": "Não foi possível concluir o envio. Tente novamente."
+  }
+}
