@@ -124,8 +124,11 @@ def query(path, words=None, number=None, jurisdiction=None, kind=None):
         if kind is not None:
             # Older snapshots stored the type only inside the complete JSON body.
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            sql += " AND kind=?" if version >= 2 else " AND json_extract(payload, '$.doc_type')=?"
-            params.append(kind)
+            field = "kind" if version >= 2 else "json_extract(payload, '$.doc_type')"
+            # A generic request for a lei also covers complementary and organic laws.
+            kinds = ("lei", "lei.complementar", "lei_complementar", "lei_organica", "lei.delegada") if kind == "lei" else (kind,)
+            sql += f" AND {field} IN ({','.join('?' for _ in kinds)})"
+            params.extend(kinds)
         if words is not None and not number:
             sql += " ORDER BY bm25(terms,3,1,12), id LIMIT 64"
         else:

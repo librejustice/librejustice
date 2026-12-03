@@ -62,3 +62,19 @@ def test_older_search_snapshot_still_filters_by_kind(tmp_path):
         db.execute("INSERT INTO docs VALUES(?,?,?,?)", ("a", "br.federal", "10", json.dumps(doc)))
     assert list(query(database, number="10", kind="lei")) == [doc]
     assert not list(query(database, number="10", kind="decreto"))
+
+
+def test_generic_lei_includes_complementary_legislation(tmp_path):
+    import sqlite3
+    from overlay.loader.snapshot import build, query
+
+    store = tmp_path / "store"
+    store.mkdir()
+    doc = dict(id="a", number="15", jurisdiction="br.sp.estadual", doc_type="lei.complementar",
+               title="Lei Complementar", text="Disciplina o licenciamento.")
+    (store / "state.jsonl").write_text(json.dumps(doc) + "\n")
+    database = tmp_path / "index.sqlite"
+    with sqlite3.connect(database) as db:
+        build(db, store, lambda doc: None, "signature")
+    assert list(query(database, {"licenciamento"}, kind="lei")) == [doc]
+    assert not list(query(database, {"licenciamento"}, kind="decreto"))
