@@ -1,0 +1,113 @@
+schema_version: "1.1.0"
+captures:
+  # --- Pre-existing S1 raw fixtures (7 files) ---
+  - path: "overlay/fixtures/raw/cvm/sample.json"
+    sha256: "e1e4004db93b8cbd04e7ef5a6c9e945e74f314f8b871cf43472222bdfa9f393d"
+    media_type: "application/json"
+    role: "act_record"
+    url: "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol160.html"
+    fetched_at: "2026-12-02T23:13:26Z"
+
+  - path: "overlay/fixtures/raw/federal/enacted_legalize_br_sample.md"
+    sha256: "e28299f7c6c68a10578bb2f13ea064928ff7460be342361a9a222d2f6d5f58f5"
+    media_type: "text/markdown"
+    role: "act_record"
+    url: "https://raw.githubusercontent.com/danalec/legalize-br/main/br/000787952.md"
+    fetched_at: "2026-12-02T23:13:26Z"
+
+  - path: "overlay/fixtures/raw/federal/pl_bill_sample.md"
+    sha256: "672763a2ae738070a1e8ecf118ae384c06ea6ff0725cabad5b9856940b4f86a3"
+    media_type: "text/markdown"
+    role: "act_record"
+    url: "https://raw.githubusercontent.com/danalec/legalize-br/main/br/CAMARA-2616963.md"
+    fetched_at: "2026-12-02T23:01:21Z"
+
+  - path: "overlay/fixtures/raw/federal/sample.json"
+    sha256: "de59b143f01dab3dd36125a8c8eb81e1151728342d26ac37e387e111ad4f0fd8"
+    media_type: "application/json"
+    role: "act_record"
+    url: "https://legis.senado.leg.br/dadosabertos/legislacao/urn?urn=urn:lex:br:federal:lei:1990-09-11;8078"
+    fetched_at: "2026-12-02T23:13:26Z"
+
+  - path: "overlay/fixtures/raw/fixture_stub/sample.json"
+    sha256: "b70fc8954a73f8970de8493f88ecd8522af6542495955624366678f17c931a92"
+    media_type: "application/json"
+    role: "act_record"
+    url: "fixture://overlay/fixtures/raw/fixture_stub/sample.json"
+    fetched_at: "2026-12-02T23:02:25Z"
+
+  - path: "overlay/fixtures/raw/sp_estadual/sample.json"
+    sha256: "fd6bf07f8631446f1111e2f55eb6e093faffcac3913d4497751a50bd3b525966"
+    media_type: "application/json"
+    role: "act_record"
+    url: "https://www.lexml.gov.br/busca/search?f1-tipoDocumento=Legisla%C3%A7%C3%A3o&localidade=S%C3%A3o+Paulo&autoridade=Estadual&keyword=constitui%C3%A7%C3%A3o&year=1989&raw=1"
+    fetched_at: "2026-12-02T23:01:41Z"
+
+  - path: "overlay/fixtures/raw/sp_municipal/sample.json"
+    sha256: "28336eaebfe8db2284bf54f79e532a4241f82050935becce4eec070e09a3152c"
+    media_type: "application/json"
+    role: "consolidated_text"
+    url: "https://legislacao.prefeitura.sp.gov.br/leis/lei-0-de-04-de-abril-de-1990/consolidado"
+    fetched_at: "2026-12-02T23:00:59Z"
+
+  # --- Amendment 1 captures: Federal & SP State (PR #12, 5 files) ---
+  - path: "overlay/fixtures/raw/federal/lgpd_camara_updated.html"
+    sha256: "5ade20f12d206504f3beb13a0595d144efc891229ad0e6badcebfa97a8a83596"
+    media_type: "text/html"
+    role: "consolidated_text"
+    url: "https://www2.camara.leg.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-normaatualizada-pl.html"
+    fetched_at: "2026-12-02T23:50:29Z"
+
+  - path: "overlay/fixtures/raw/federal/lgpd_republicacao_parcial.html"
+    sha256: "38264fe3a3ad089d5e09de9db80450523a7b0bc7fc53221a645feb64c48b77ed"
+    media_type: "text/html"
+    role: "original_text"
+    url: "https://www2.camara.leg.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-republicacao-156213-pl.html"
+    fetched_at: "2026-12-02T23:50:29Z"
+
+  - path: "overlay/fixtures/raw/sp_estadual/lc863_1999_original.html"
+    sha256: "c3921b4f0ca53ce003d3100744100868ad9babf0232a88433ac710fd39a12de0"
+    media_type: "text/html"
+    role: "original_text"
+    url: "https://www.al.sp.gov.br/repositorio/legislacao/lei.complementar/1999/original-lei.complementar-863-29.12.1999.html"
+    fetched_at: "2026-12-02T23:50:31Z"
+
+  - path: "overlay/fixtures/raw/sp_estadual/lc863_1999_versioned.html"
+    sha256: "f683d3ca7a1182a86074c1efb5d2fc5c793f0d6f558abd9a26710eec5c0ec604"
+    media_type: "text/html"
+    role: "consolidated_text"
+    url: "https://www.al.sp.gov.br/repositorio/legislacao/lei.complementar/1999/lei.complementar-863-29.12.1999.html"
+    fetched_at: "2026-12-02T23:50:30Z"
+
+  - path: "overlay/fixtures/raw/sp_estadual/lc944_2003.html"
+    sha256: "76bdd75a7bc51ef07b72ca2801340ee7c9ed97ddd10cdd52b2dc5c4bd46ea113"
+    media_type: "text/html"
+    role: "amending_act"
+    url: "https://legislacao.fazenda.sp.gov.br/Paginas/lcom944.aspx"
+    fetched_at: "2026-12-02T23:50:32Z"
+
+  # --- Amendment 1 captures: ALESP inventory & SP City Lei 13.392/2002 (PR #13, 3 files) ---
+  - path: "overlay/fixtures/raw/sp_estadual/alesp_normas_excerpt.xml"
+    sha256: "ff9c3c6a2a1df8ce481d707d17a38e94011b46d0c6f82ef34551dd39f093d0dc"
+    media_type: "application/xml"
+    role: "inventory"
+    url: "https://www3.al.sp.gov.br/repositorio/dados-abertos/output/xml/normas.xml"
+    fetched_at: "2026-12-03T00:23:05Z"
+    record_count: 5
+    source_total_records: 181343
+    source_bytes: 113256368
+    source_last_modified: "2026-12-02T10:05:05Z"
+
+  - path: "overlay/fixtures/raw/sp_municipal/lei13392_2002_consolidated.html"
+    sha256: "3ca504875e87445ee2120b972b8db06b1b4d557ed7558525e039c53f3c1d4b89"
+    media_type: "text/html"
+    role: "consolidated_text"
+    url: "https://legislacao.prefeitura.sp.gov.br/lei-13392-de-17-de-julho-de-2002/consolidado"
+    fetched_at: "2026-12-03T00:23:16Z"
+
+  - path: "overlay/fixtures/raw/sp_municipal/lei13392_2002_detail.html"
+    sha256: "ab752b528a88e0b138853653146439a50ca10b04f202fe8531da734705aa2e80"
+    media_type: "text/html"
+    role: "act_record"
+    url: "https://legislacao.prefeitura.sp.gov.br/lei-13392-de-17-de-julho-de-2002/detalhe/638d1fb514119226dfe750f8"
+    fetched_at: "2026-12-03T00:23:16Z"
