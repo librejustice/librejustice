@@ -32,6 +32,7 @@ pub struct SourcesUi {
     pub dila: SourceCopy,
     pub eur_lex: SourceCopy,
     pub service_public: SourceCopy,
+    pub ctn: SourceCopy,
     pub fedlex: SourceCopy,
     pub swiss_cantons: SourceCopy,
     pub justel: SourceCopy,

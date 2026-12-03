@@ -1019,7 +1019,7 @@ const FILL_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
 /// `fill-eu-law-preambles`: reads the preamble of each act whose dataset carries
 /// its series but never read one, and writes its units in front of the act's
 /// rows, which keep their ids and so their passages. One CELLAR request at a
-/// time, through the egress gateway. `limit`/`only` bound the run.
+/// time. `limit`/`only` bound the run.
 pub async fn fill_eu_law_preambles(limit: Option<usize>, only: Option<&str>) -> Result<()> {
     let settings = Settings::from_env()?;
     let client =

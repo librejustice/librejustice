@@ -72,7 +72,7 @@ pub struct CircPdfTarball {
 pub fn plan_circulaires_sync(dir: &Path) -> Result<Vec<CircTarball>> {
     fs::create_dir_all(dir)?;
     let done = read_manifest(dir, MANIFEST)?;
-    let client = http_client()?;
+    let client = http_client(None)?;
 
     let mut plan: Vec<(String, CircKind)> = Vec::new();
 
@@ -126,7 +126,7 @@ pub fn plan_circulaires_sync(dir: &Path) -> Result<Vec<CircTarball>> {
 pub fn plan_circulaires_pdf_sync(dir: &Path) -> Result<Vec<CircPdfTarball>> {
     fs::create_dir_all(dir)?;
     let done = read_manifest(dir, PDF_MANIFEST)?;
-    let client = http_client()?;
+    let client = http_client(None)?;
 
     let mut stocks = list_dir(&client, "pdf/")?
         .into_iter()
@@ -240,7 +240,7 @@ fn list_dir(client: &reqwest::blocking::Client, rel: &str) -> Result<Vec<String>
         .get_or_init(|| Regex::new(r#"href="(?P<href>[^"?]+)""#).expect("regex href valide"));
     let url = format!("{CIRC_BASE_URL}/{rel}");
     let (status, _, body) = with_stall_watchdog("GET listing", Duration::from_secs(60), || {
-        get_with_body_retrying(&url, || client.get(&url).send())
+        get_with_body_retrying(&url, None, || client.get(&url).send())
     })?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
@@ -267,7 +267,7 @@ fn download(client: &reqwest::blocking::Client, name: &str, dst: &Path) -> Resul
     let tmp = dst.with_extension("part");
     let (status, _, octets) =
         with_stall_watchdog(&format!("GET {name}"), Duration::from_secs(600), || {
-            get_to_file_retrying(&url, &tmp, || client.get(&url).send())
+            get_to_file_retrying(&url, &tmp, None, || client.get(&url).send())
         })?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
@@ -403,7 +403,7 @@ fn circ_ocr_path(dir: &Path, id: &str) -> PathBuf {
 }
 
 /// Dépose un PDF scanné en file d'attente OCR (`<dir>/ocr-pending/<id>.pdf`,
-/// atomique). Écrit quand le repli OCR échoue (pas de clé, pool épuisé).
+/// atomic). Written when the OCR fallback fails (no key available).
 pub fn save_pending_circulaire_pdf(dir: &Path, id: &str, pdf: &[u8]) -> Result<()> {
     let path = circ_pending_path(dir, id);
     if let Some(parent) = path.parent() {

@@ -14,7 +14,7 @@ lj-telemetry = { workspace = true }
 anyhow = { workspace = true }
 # Encodage data-URI base64 du PDF pour l'OCR Mistral (`/v1/ocr`).
 base64 = { workspace = true }
-# Pacific midnight, where Gemini's free daily quota resets.
+# Pacific midnight, where Gemini's daily quota resets.
 jiff = { workspace = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }

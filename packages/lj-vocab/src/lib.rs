@@ -98,15 +98,17 @@ pub const JOURNAL_FOND_BODACC: &str = "bodacc";
 pub const JOURNAL_FOND_JOAFE: &str = "joafe";
 pub const JOURNAL_FOND_JO: &str = "jo";
 pub const JOURNAL_FOND_RAA: &str = "raa";
+pub const JOURNAL_FOND_ACTES: &str = "actes";
 
 /// The categories of the norms search, each text in exactly one.
-pub const NORM_CATEGORIES: [&str; 9] = [
+pub const NORM_CATEGORIES: [&str; 10] = [
     "constitution",
     "codes",
     "legislation",
     "reglementation",
     "traites",
     "conventions_collectives",
+    "accords_entreprise",
     "doctrine_administrative",
     "information_publique",
     "travaux_parlementaires",

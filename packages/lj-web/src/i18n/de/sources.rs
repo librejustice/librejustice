@@ -287,6 +287,18 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text(", mit Angabe der Quelle und des Datums der letzten Aktualisierung."),
         ],
     },
+    ctn: SourceCopy {
+        title: "Code du travail numérique, Antworten und Merkblätter",
+        body: &[
+            &[
+                Text("LibreJustice übernimmt die Antworten und Merkblätter des Code du travail numérique, der Website des französischen Arbeitsministeriums."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte 2.0"),
+            Text(", mit Angabe der Quelle und des Datums der letzten Aktualisierung."),
+        ],
+    },
     fedlex: SourceCopy {
         title: "Fedlex, Bundesrecht der Schweiz",
         body: &[
@@ -783,7 +795,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Gallica, Recueil des arrêts du Conseil d'État",
         body: &[
             &[
-                Text("Gallica, die digitale Bibliothek der Bibliothèque nationale de France, stellt die Bände des Recueil des arrêts du Conseil d'État, des sogenannten Recueil Lebon, von 1848 bis 1954 bereit. LibreJustice teilt den Text, den Gallica auf ihren Seiten erkannt hat, in Entscheide des Conseil d'État und des Tribunal des conflits auf, mit Nummer, Datum, Spruchkörper und Seite des Recueil."),
+                Text("Gallica, die digitale Bibliothek der Bibliothèque nationale de France, stellt die Bände des Recueil des arrêts du Conseil d'État, des sogenannten Recueil Lebon, von 1821 bis 1954 bereit. LibreJustice teilt den auf ihren Seiten erkannten Text in Entscheide des Conseil d'État und des Tribunal des conflits auf, mit Nummer, Datum, Spruchkörper und Seite des Recueil."),
             ],
         ],
         reuse: &[
@@ -796,7 +808,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Revue générale du droit",
         body: &[
             &[
-                Text("Die Revue générale du droit veröffentlicht online Entscheide des Conseil d'État und des Tribunal des conflits vom 19. Jahrhundert bis heute, unter dem Namen, unter dem man sie zitiert. LibreJustice übernimmt daraus den Text und diesen Namen."),
+                Text("Die Revue générale du droit veröffentlicht online Entscheide des Conseil d'État und des Tribunal des conflits vom 19. Jahrhundert bis heute."),
             ],
         ],
         reuse: &[],

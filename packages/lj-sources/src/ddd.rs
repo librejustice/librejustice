@@ -1,6 +1,5 @@
 //! The catalogue of the Défenseur des droits (PMB, `juridique.defenseurdesdroits.fr`): the list of
-//! its decisions newest first, a notice's fields, its files. Every request leaves through the egress
-//! proxy, 30 seconds after the previous one, the delay its `robots.txt` asks.
+//! its decisions newest first, a notice's fields, its files, at the delay its `robots.txt` asks.
 //!
 //! The cache holds `notices.jsonl`, one notice per line, the last line of an id winning, and the
 //! files under `pdf/<explnum id>.pdf`, the OCR of a scan under `ocr/<explnum id>.md`.
@@ -67,7 +66,7 @@ impl DddClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the Défenseur des droits catalogue is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

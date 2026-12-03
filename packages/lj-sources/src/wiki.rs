@@ -16,6 +16,12 @@ const WIKIDATA_SPARQL: &str = "https://query.wikidata.org/sparql";
 const TITLES_PER_REQUEST: usize = 40;
 const CATEGORY_DEPTH: usize = 3;
 const ATTEMPTS: u64 = 5;
+const LEGIFRANCE_DECISIONS: [&str; 4] = [
+    "legifrance.gouv.fr/ceta/id/CETATEXT",
+    "legifrance.gouv.fr/juri/id/JURITEXT",
+    "legifrance.gouv.fr/affichJuriAdmin.do",
+    "legifrance.gouv.fr/affichJuriJudi.do",
+];
 
 /// A page with its wikitext, and the Wikidata item it is the page of.
 #[derive(Debug, Clone)]
@@ -36,12 +42,60 @@ pub struct WikidataDecision {
     pub page_fr: Option<String>,
 }
 
-pub fn http_client() -> Result<reqwest::Client> {
+pub fn http_client(proxy: &str) -> Result<reqwest::Client> {
+    if proxy.is_empty() {
+        return Err(SourceError::Invalid(
+            "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
+        ));
+    }
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .proxy(reqwest::Proxy::all(proxy)?)
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(SourceError::from)
+}
+
+/// The articles linking a decision on Légifrance, under its current or its former address.
+pub async fn decision_citing_pages(client: &reqwest::Client) -> Result<BTreeSet<String>> {
+    let mut pages = BTreeSet::new();
+    for host in ["www.", ""] {
+        for path in LEGIFRANCE_DECISIONS {
+            let mut next: Vec<(String, String)> = Vec::new();
+            loop {
+                let mut params = vec![
+                    ("list", "exturlusage".to_string()),
+                    ("euquery", format!("{host}{path}")),
+                    ("eunamespace", "0".to_string()),
+                    ("euprop", "title".to_string()),
+                    ("eulimit", "500".to_string()),
+                ];
+                params.extend(next.iter().map(|(k, v)| (k.as_str(), v.clone())));
+                let body = wikipedia_query(client, params).await?;
+                pages.extend(
+                    body["query"]["exturlusage"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|link| link["title"].as_str())
+                        .map(str::to_string),
+                );
+                next = body["continue"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| match v {
+                        Value::String(s) => (k.clone(), s.clone()),
+                        other => (k.clone(), other.to_string()),
+                    })
+                    .collect();
+                if next.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(pages)
 }
 
 /// The titles of the pages under a category and its subcategories.
@@ -186,19 +240,19 @@ async fn wikipedia_query(
     get_json(client, WIKIPEDIA_API, &params).await
 }
 
-/// One request after [`THROTTLE`], retried with a growing wait while throttled.
+/// One request after [`THROTTLE`], retried with a growing wait on a throttle or a gateway error.
 async fn get_json(client: &reqwest::Client, url: &str, params: &[(&str, String)]) -> Result<Value> {
     for attempt in 1..=ATTEMPTS {
         tokio::time::sleep(THROTTLE).await;
         let resp = client.get(url).query(params).send().await?;
         match resp.status().as_u16() {
             200 => return Ok(resp.json().await?),
-            429 | 503 => tokio::time::sleep(Duration::from_secs(30 * attempt)).await,
+            429 | 502..=504 => tokio::time::sleep(Duration::from_secs(30 * attempt)).await,
             status => return Err(SourceError::Invalid(format!("{url}: status {status}"))),
         }
     }
     Err(SourceError::Invalid(format!(
-        "{url}: still throttled after {ATTEMPTS} attempts"
+        "{url}: still throttled or failing after {ATTEMPTS} attempts"
     )))
 }
 

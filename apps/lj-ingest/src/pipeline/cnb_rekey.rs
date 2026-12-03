@@ -172,6 +172,7 @@ fn rekey_plan(
                 ape: None,
                 barreau: Some(barreau.to_string()),
                 alt_denominations: Vec::new(),
+                created: None,
                 activity: Some(serde_json::json!([
                     {"au": snapshot.to_string(), "src": "cnb"}
                 ])),

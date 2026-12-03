@@ -40,6 +40,7 @@ pub const NORM: NormUi = NormUi {
     creates: "Crée",
     repeals: "Abroge",
     preparatory_work: ", travaux préparatoires sur Légifrance",
+    law_dossier: ", dossier législatif",
     parliamentary_work,
     places_and_more,
     at_this_date: "à cette date",
@@ -103,13 +104,7 @@ pub const NORM: NormUi = NormUi {
     year_n,
     undated: "sans date",
     data_sources: "Données & sources",
-    n_articles,
-    last_modified_on,
-    signed_on,
-    published_in,
     journal_name: |label| label,
-    nor,
-    jo_text: "Texte au JO · Légifrance",
     text_will_change: "Ce texte sera modifié",
     text_repealed: "Ce texte est abrogé.",
     text_heading: "Texte",
@@ -163,10 +158,22 @@ pub const NORM: NormUi = NormUi {
     notice_description,
     fact_published: "Parution",
     fact_text_date: "Date du texte",
+    fact_articles: "Nombre d'articles",
+    fact_last_modified: "Dernière modification",
     fact_nature: "Nature",
     fact_issuer: "Émetteur",
     in_force_text: "Le texte en vigueur : ",
     see_official: "Voir la publication officielle",
+    fact_authors: "Auteurs",
+    fact_fate: "Sort",
+    fact_dossier: "Dossier législatif",
+    law_of_dossier: "Loi issue du dossier : ",
+    fact_state: "État",
+    fact_filed: "Dépôt",
+    fact_period: "Législature",
+    fact_law: "Loi issue du dossier",
+    dossier_documents: "Documents du dossier",
+    state_on: |state, day| format!("{state} le {day}"),
     action_verb,
     amends,
 };
@@ -362,26 +369,6 @@ fn code_description(title: &str, articles: i64) -> String {
 
 fn year_n(year: i32) -> String {
     format!("année {year}")
-}
-
-fn n_articles(n: &str) -> String {
-    format!("{n} articles")
-}
-
-fn last_modified_on(day: &str) -> String {
-    format!("Dernière modification le {day}")
-}
-
-fn signed_on(day: &str) -> String {
-    format!("Date de signature : {day}")
-}
-
-fn published_in(issue: &str) -> String {
-    format!("Publication : {issue}")
-}
-
-fn nor(nor: &str) -> String {
-    format!("NOR : {nor}")
 }
 
 fn toc_unavailable(error: &str) -> String {

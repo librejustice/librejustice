@@ -12,9 +12,8 @@ use crate::config::Settings;
 use crate::ocr::Ocr;
 
 /// The issues dated within `years`, oldest first, `per_minute` pages a minute, until `pages` are
-/// read or every Vibe key is refused, an issue whose account was refused midway left for a later
-/// run. An issue already read whose PDF the bucket lacks has it fetched and kept, Mistral left
-/// uncalled.
+/// read or the OCR refuses every key; an issue refused midway is left for a later run. An issue
+/// already read whose PDF the bucket lacks has its PDF fetched and kept, without a new OCR call.
 pub async fn sync_bo_ma(
     edition: BoEdition,
     years: RangeInclusive<i32>,
@@ -28,7 +27,7 @@ pub async fn sync_bo_ma(
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let repo = DecisionRepository::new(&conn);
     let Some(ocr) = Ocr::tenants(&repo, ocr_tenant).await? else {
-        bail!("no Vibe key in the pool for the tenants {ocr_tenant:?}");
+        bail!("no OCR key in the pool for the tenants {ocr_tenant:?}");
     };
     let bucket = settings.bucket()?;
     let client = SggClient::new(&settings.egress_proxy)?;
@@ -70,11 +69,11 @@ pub async fn sync_bo_ma(
         let reading = match ocr.document_kept(&bucket, &answer, &pdf, &label).await {
             Ok(reading) => reading,
             Err(e) if ocr.spent() => {
-                tracing::warn!(issue = issue.number, error = %e, "bo: every Vibe key refused, stopping");
+                tracing::warn!(issue = issue.number, error = %e, "bo: every OCR key refused, stopping");
                 break;
             }
             Err(e) if ocr.refused() => {
-                tracing::warn!(issue = issue.number, error = %e, "bo: a Vibe key refused, the issue left for a later run");
+                tracing::warn!(issue = issue.number, error = %e, "bo: an OCR key refused, the issue left for a later run");
                 ocr.park_spent(&repo).await?;
                 left += 1;
                 continue;

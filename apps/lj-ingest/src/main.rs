@@ -75,6 +75,25 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+enum NamesAction {
+    /// Names a live decision, by its public id.
+    Add {
+        public_id: String,
+        name: String,
+        /// Who writes the name: a handle, never an email.
+        #[arg(long)]
+        by: String,
+        /// What the name rests on: a work and its page, or a URL.
+        #[arg(long)]
+        reference: String,
+    },
+    /// Takes a name written by hand off a decision.
+    Drop { public_id: String, name: String },
+    /// Poses every name written by hand again: the weekly pass.
+    Repose,
+}
+
+#[derive(Subcommand)]
 enum SubmissionsAction {
     /// The pending submissions: id, arrival, size, account.
     List,
@@ -115,29 +134,29 @@ enum SubmissionsAction {
 
 #[derive(Subcommand)]
 enum CredentialAction {
-    #[command(about = "Verse dans un pool les clés que porte une variable")]
+    #[command(about = "Pours into a pool the keys a variable carries")]
     Import {
         provider: String,
-        #[arg(help = "Nom de la variable qui porte les clés, séparées par des virgules")]
+        #[arg(help = "Name of the variable carrying the keys, comma-separated")]
         from: String,
         #[arg(
             long,
-            help = "Variable CSV nommant la frontière de quota de chaque clé, dans le même ordre"
+            help = "CSV variable naming the tenant of each key, in the same order"
         )]
         tenants: Option<String>,
-        #[arg(long, help = "Compte de console qui détient ces frontières")]
+        #[arg(long, help = "Account label stored with those keys")]
         account: Option<String>,
         #[arg(
             long,
-            help = "Where the keys are spent, when not at the provider's own endpoint: a relay"
+            help = "Where the keys are spent, when not at the provider's own endpoint"
         )]
         url: Option<String>,
     },
-    #[command(about = "Remplit les pools vides depuis les variables d'amorce, laisse les autres")]
+    #[command(about = "Fills the empty pools from the seed variables, leaves the others")]
     Seed,
-    #[command(about = "Affiche le pool tel que la base le tient, jamais le secret")]
+    #[command(about = "Prints the pool as the base holds it, never the secret")]
     List,
-    #[command(about = "Nomme la frontière de quota d'une clé et le compte qui la détient")]
+    #[command(about = "Labels a key with its tenant and account")]
     Name {
         fingerprint: String,
         #[arg(long)]
@@ -145,42 +164,32 @@ enum CredentialAction {
         #[arg(long)]
         account: Option<String>,
     },
-    #[command(about = "Connexion device d'un siège OpenAI : affiche un code, attend, range")]
+    #[command(about = "Device login of an OpenAI account: shows a code, waits, files the tokens")]
     Login,
-    #[command(about = "Rafraîchit les jetons OAuth qui périment sous deux jours")]
+    #[command(about = "Refreshes the OAuth tokens expiring within two days")]
     Refresh,
-    #[command(
-        about = "Quota vivant des comptes ChatGPT : fenêtres et crédits de réinitialisation"
-    )]
+    #[command(about = "Usage windows and reset credits of the OAuth credentials")]
     Usage,
-    #[command(about = "Brûle un crédit de réinitialisation, la semaine devant être épuisée")]
+    #[command(about = "Redeems a reset credit on one account")]
     ResetCredit {
-        #[arg(help = "Nom du compte dans le pool")]
+        #[arg(help = "Tenant or fingerprint of the credential")]
         label: String,
-        #[arg(
-            long,
-            help = "Brûle même si la fenêtre de sept jours a encore de la place"
-        )]
+        #[arg(long, help = "Redeems even while a window still has room")]
         force: bool,
     },
-    #[command(about = "Retire une clé du pool")]
+    #[command(about = "Removes a key from the pool")]
     Forget { fingerprint: String },
-    #[command(about = "Gare une clé jusqu'au prochain reset mensuel, ou jusqu'à `enable`")]
+    #[command(about = "Parks a key until the next monthly reset, or until `enable`")]
     Disable {
         fingerprint: String,
-        #[arg(long, default_value_t = 402, help = "Statut HTTP constaté au refus")]
+        #[arg(long, default_value_t = 402, help = "HTTP status seen at the refusal")]
         status: i16,
-        #[arg(
-            long,
-            help = "Garée jusqu'à `credential enable`, pour un compte que son titulaire utilise aussi"
-        )]
+        #[arg(long, help = "Parked until `credential enable`")]
         until_enabled: bool,
     },
-    #[command(about = "Rend au pool une clé garée")]
+    #[command(about = "Brings a parked key back into its pool")]
     Enable { fingerprint: String },
-    #[command(
-        about = "Code HTTP de la clé d'une organisation sur la route où elle se dépense, garée sur un 402"
-    )]
+    #[command(about = "Probes a tenant's key on its pool's route; a 402 parks it")]
     Probe { provider: String, tenant: String },
 }
 
@@ -205,7 +214,7 @@ enum Command {
     Analyze,
     /// Applique les migrations Postgres.
     Migrate,
-    #[command(about = "Pool de clés LLM : verser, nommer, lire ce que la base tient")]
+    #[command(about = "LLM credential pool: pour, name, read back what the base holds")]
     Credential {
         #[command(subcommand)]
         action: CredentialAction,
@@ -214,6 +223,12 @@ enum Command {
     Submissions {
         #[command(subcommand)]
         action: SubmissionsAction,
+    },
+    /// Usage names written by hand, each with who wrote it and its reference, posed as
+    /// `case_name_source = 'manual'`.
+    Names {
+        #[command(subcommand)]
+        action: NamesAction,
     },
     /// Projette les renvois des analyses du Conseil d'État en relation de
     /// citation (`decision_renvoi`) et résout les cibles.
@@ -255,6 +270,15 @@ enum Command {
         /// Ids Judilibre à re-fetch (ex. `6a28fc8ecdc6046d47cb0167`).
         #[arg(required = true)]
         ids: Vec<String>,
+    },
+    /// The tribunaux administratifs' decisions and orders read in a month that no archive gives the base, from opendata.justice-administrative.fr's search API, each loaded under the uid its monthly archive's member would carry. Run by hand.
+    OpendataByDecision {
+        /// `YYYY-MM`.
+        #[arg(long)]
+        month: String,
+        /// Lists each court and diffs against the base, without fetching a text.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Compares every id Judilibre serves with the base: fetches into the cache
     /// what the base lacks, tombstones what Judilibre answers 404 for, both
@@ -365,18 +389,33 @@ enum Command {
         #[arg(long = "stop-after", value_name = "SECS")]
         stop_after: Option<u64>,
     },
+    /// Cuts and embeds the parliamentary passages with a text and no vector, the newest documents' first.
+    EmbedParliament {
+        /// Bounds the passages visited (default: all).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// On the local hosts alone.
+        #[arg(long)]
+        stock: bool,
+        /// Starts no batch after this many seconds, writes those in flight and ends with success.
+        #[arg(long = "stop-after", value_name = "SECS")]
+        stop_after: Option<u64>,
+    },
     /// Cuts and embeds the article versions the norms search reads whose
     /// passages are missing or were cut from another version of their text.
     EmbedNorms {
         /// Bounds the versions visited (default: all).
         #[arg(long)]
         limit: Option<usize>,
-        /// On the local hosts alone, never on Cloudflare.
+        /// On the local hosts alone.
         #[arg(long)]
         stock: bool,
         /// The texts of 4 MiB or more too, whose cut can outlast a daily step.
         #[arg(long)]
         whole: bool,
+        /// The parliamentary questions, into their own table, instead of the norms.
+        #[arg(long)]
+        questions: bool,
         /// Starts no batch after this many seconds, writes those in flight and
         /// ends with success.
         #[arg(long = "stop-after", value_name = "SECS")]
@@ -416,14 +455,14 @@ enum Command {
         /// run that never meets the first.
         #[arg(long, requires = "by_jurisdiction")]
         reverse: bool,
-        /// Models this run spends, each until its quota refuses; the chain's when absent.
+        /// Models this run spends; the chain's when absent.
         #[arg(long = "model", value_enum)]
         models: Vec<summary::Model>,
         /// Credentials this run may spend, by tenant or fingerprint; every live one when absent.
         #[arg(long = "account")]
         accounts: Vec<String>,
         /// `SEAT=PERCENT`: a luna seat, by tenant or fingerprint, fills each of its windows
-        /// up to this share only, and serves this run even when parked by hand.
+        /// up to this share only; one parked by hand serves under it.
         #[arg(long = "seat-cap", value_parser = parse_seat_cap)]
         seat_caps: Vec<(String, f64)>,
         /// Jurisdiction types the cited or tiered order takes, `CC` and `CE` for the
@@ -446,7 +485,7 @@ enum Command {
         /// and ends with success.
         #[arg(long = "stop-after", value_name = "SECS")]
         stop_after: Option<u64>,
-        /// Calls each model's pool holds in flight at most, as many as its quota pays for when absent.
+        /// Calls each model's pool holds in flight at most.
         #[arg(long = "max-in-flight", value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
         max_in_flight: Option<u16>,
     },
@@ -468,7 +507,7 @@ enum Command {
     /// text having changed without its generation moving: `--refresh-stale` would
     /// take the whole stale corpus along.
     RecollageSummaries {
-        /// Engine whose summaries are taken back, 7 for `LunaCollageV10`, 27 for a
+        /// Engine whose summaries are taken back, 27 for a
         /// court's summary pasted whole.
         #[arg(long)]
         from_engine: i16,
@@ -477,7 +516,7 @@ enum Command {
         jurisdiction: Option<String>,
         #[arg(long)]
         limit: Option<usize>,
-        /// Models this run spends, each until its quota refuses; the chain's when absent.
+        /// Models this run spends; the chain's when absent.
         #[arg(long = "model", value_enum)]
         models: Vec<summary::Model>,
     },
@@ -712,12 +751,10 @@ enum Command {
         #[arg(long, default_value_t = 200)]
         lot: i64,
     },
-    /// Moisson quotidienne du fond marchés du pot Annonces : les 14 canaux
-    /// (BOAMP Opendatasoft, TED, 11 moteurs de profils d'acheteurs, et le dump
-    /// de presse quand une session en a laissé un) ré-énumérés en entier,
-    /// réconciliés en lignes canoniques, upsertés. Aucun état stampé ni
-    /// supprimé : la moisson n'écrit que ce qu'elle voit, la fenêtre vivante se
-    /// calcule à la lecture. Idempotent.
+    /// Daily harvest of the procurement fond of the notices pot: the 14 channels (BOAMP
+    /// Opendatasoft, TED, 11 buyer-profile engines, and the press file when there is one) listed
+    /// whole, reconciled into canonical rows, upserted. Nothing stamped or deleted: the harvest
+    /// writes only what it sees, and the live window is computed at read time. Idempotent.
     Annonces {
         #[arg(
             long,
@@ -766,10 +803,10 @@ enum Command {
         #[arg(long)]
         jusqu: String,
     },
-    /// Enrichit les annonces ouvertes par leur page de détail : le code CPV et
-    /// la procédure, que les 11 moteurs de scraping ne portent pas en liste.
-    /// File dérivée (ouvertes, sans bloc `detail`, sans canal BOAMP), une page
-    /// par annonce et une seule fois dans sa vie. Quotidien. Idempotent.
+    /// Enriches the open notices from their detail page: the CPV code and the procedure, which the
+    /// 11 buyer-profile engines do not carry in their listing. A derived queue (open, without a
+    /// `detail` block, outside the BOAMP channel), one page per notice, once in its life. Daily.
+    /// Idempotent.
     AnnoncesEnrichir {
         /// Pages tirées au plus par run.
         #[arg(long, default_value_t = 2_000)]
@@ -905,13 +942,13 @@ enum Command {
     /// Mistral OCR for a scan. Resumes at the last tarball replayed (PDF manifest).
     /// Idempotent.
     SyncCirculairesBodies {
-        /// Reads the scans on the Vibe keys whose tenant starts with this, every key otherwise.
+        /// Reads the scans on the OCR keys whose tenant starts with this, every key otherwise.
         #[arg(long)]
         ocr_tenant: Option<String>,
     },
     /// The pages and PDFs curated texts were cut from, fetched again: one that changed since the last probe is warned, its texts to curate again.
     ProbeCurated,
-    /// Morocco's Bulletin officiel scans: each issue of an edition dated within the years read by the OCR, its PDF and Mistral's answer kept in the bucket, oldest first, four seconds between requests to the SGG. An issue already read whose PDF the bucket lacks has it fetched alone.
+    /// Morocco's Bulletin officiel scans: each issue of an edition dated within the years read by the OCR, its PDF and Mistral's answer kept in the bucket, oldest first. An issue already read whose PDF the bucket lacks has it fetched alone.
     SyncBoMa {
         #[arg(long, value_parser = lj_sources::sgg::BoEdition::parse)]
         edition: lj_sources::sgg::BoEdition,
@@ -925,7 +962,7 @@ enum Command {
         /// The pages read a minute, on average over the run.
         #[arg(long, default_value_t = 10)]
         per_minute: u64,
-        /// Reads on the Vibe keys whose tenant starts with this, every key otherwise.
+        /// Reads on the OCR keys whose tenant starts with this, every key otherwise.
         #[arg(long)]
         ocr_tenant: Option<String>,
     },
@@ -960,7 +997,7 @@ enum Command {
         /// Stops reading scans once the OCR has read this many pages; 0 reads only the text layers and the answers the bucket holds.
         #[arg(long, default_value_t = 0)]
         pages: usize,
-        /// Reads on the Vibe keys whose tenant starts with this, every key otherwise.
+        /// Reads on the OCR keys whose tenant starts with this, every key otherwise.
         #[arg(long)]
         ocr_tenant: Option<String>,
         /// Cuts and reports, writes nothing to the base.
@@ -988,7 +1025,7 @@ enum Command {
         /// The pages read a minute, on average over the run.
         #[arg(long, default_value_t = 10)]
         per_minute: u64,
-        /// Reads on the Vibe keys whose tenant starts with this, every key otherwise.
+        /// Reads on the OCR keys whose tenant starts with this, every key otherwise.
         #[arg(long)]
         ocr_tenant: Option<String>,
         /// Cuts and reports, writes nothing to the base.
@@ -1021,7 +1058,7 @@ enum Command {
         /// Stops reading scans once the OCR has read this many pages; 0 reads none.
         #[arg(long, default_value_t = 8000)]
         pages: usize,
-        /// Reads on the Vibe keys whose tenant starts with this.
+        /// Reads on the OCR keys whose tenant starts with this.
         #[arg(long, default_value = "Ocr")]
         ocr_tenant: String,
         /// Cuts and reports, writes nothing to the base.
@@ -1046,7 +1083,7 @@ enum Command {
         /// Stops reading the issues the site has not read once our OCR has read this many pages; 0 reads none.
         #[arg(long, default_value_t = 2000)]
         pages: usize,
-        /// Reads on the Vibe keys whose tenant starts with this.
+        /// Reads on the OCR keys whose tenant starts with this.
         #[arg(long, default_value = "Ocr")]
         ocr_tenant: String,
         /// Cuts and reports, writes nothing to the base.
@@ -1056,7 +1093,7 @@ enum Command {
         #[arg(long)]
         report: Option<std::path::PathBuf>,
     },
-    /// Tunisia's Journal officiel from jort.tn: each issue of the years the base does not hold in the edition, its PDF kept in the bucket, three seconds between requests, cut into its acts, each a publication of its issue and, when the base lacks it, a text. The French edition is read from jort.tn's OCR markdown; the Arabic, for the issues jort.tn serves no French of, by the OCR.
+    /// Tunisia's Journal officiel from jort.tn: each issue of the years the base does not hold in the edition, its PDF kept in the bucket, cut into its acts, each a publication of its issue and, when the base lacks it, a text. The French edition is read from jort.tn's OCR markdown; the Arabic, for the issues jort.tn serves no French of, by the OCR.
     SyncJort {
         #[arg(long, value_enum, default_value = "fr")]
         language: pipeline::JortLanguage,
@@ -1076,7 +1113,7 @@ enum Command {
         /// Writes one tab-separated line per act to this file.
         #[arg(long)]
         report: Option<std::path::PathBuf>,
-        /// The Arabic edition reads on the Vibe keys whose tenant starts with this.
+        /// The Arabic edition reads on the OCR keys whose tenant starts with this.
         #[arg(long, default_value = "Ocr")]
         ocr_tenant: String,
     },
@@ -1098,14 +1135,14 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
-    /// A curated text's PDF in the bucket read by the OCR, its answer kept beside it, its markdown written for the sourcing script that cuts it.
+    /// A curated text's PDF in the bucket read by the OCR, its answer kept beside it, its markdown written beside it.
     OcrPdf {
         /// The PDF's bucket key, `sources/tn/code-travail-tunisie-tn-ar.pdf`.
         #[arg(long)]
         key: String,
         #[arg(long)]
         out: std::path::PathBuf,
-        /// Reads on the Vibe keys whose tenant starts with this.
+        /// Reads on the OCR keys whose tenant starts with this.
         #[arg(long, default_value = "Ocr")]
         ocr_tenant: String,
     },
@@ -1161,6 +1198,9 @@ enum Command {
     SyncParliamentTexts {
         #[arg(long, value_enum)]
         kind: pipeline::TextKind,
+        /// Cuts again, from the bucket alone, the pages a visit read before this time (`2026-12-03T21:00:00Z`).
+        #[arg(long)]
+        recut_before: Option<chrono::DateTime<chrono::Utc>>,
         /// Documents read at most.
         #[arg(long, default_value_t = 100_000)]
         limit: usize,
@@ -1483,8 +1523,7 @@ enum Command {
     },
     /// Reads the preamble of each EU act whose dataset never read one, from the
     /// act as adopted, and writes its visas and recitals in front of the act's
-    /// rows, which keep their passages. One CELLAR request at a time through the
-    /// egress gateway. `--limit` takes the first N acts, `--only` filters by
+    /// rows, which keep their passages. One CELLAR request at a time. `--limit` takes the first N acts, `--only` filters by
     /// dataset name substring.
     FillEuLawPreambles {
         #[arg(long)]
@@ -1706,8 +1745,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Fetches through the egress gateway the rapporteur public's conclusions that the
-    /// ArianeWeb bundles name and `conclusions` never visited, their PDF and text to the bucket.
+    /// Fetches the rapporteur public's conclusions that the ArianeWeb bundles name and `conclusions` never visited, their PDF and text to the bucket.
     SyncCeConclusions {
         #[arg(long)]
         limit: Option<usize>,
@@ -1749,7 +1787,7 @@ enum Command {
         #[arg(long, value_enum, default_value_t = pipeline::IngestMode::MissingHash)]
         mode: pipeline::IngestMode,
     },
-    /// The deeds companies filed at the INPI, the companies the decisions name most first: lists again the companies listed 30 days ago, then downloads into the bucket until `--calls` INPI calls are spent or the account's day runs out, each deed's row and text written to `inpi_deed`.
+    /// The deeds companies filed at the INPI, the companies the decisions name most first: lists again the companies listed 30 days ago, then downloads into the bucket until `--calls` INPI calls are spent, each deed's row and text written to `inpi_deed`.
     InpiDeeds {
         #[arg(long)]
         calls: u64,
@@ -1786,6 +1824,16 @@ enum Command {
         #[arg(long)]
         full: bool,
     },
+    /// The DILA's company agreements (base ACCO) as `ACCORD_ENTREPRISE` texts, each with its row of metadata: the increments published since the last run; the stock first with `--stock`, by hand.
+    SyncAcco {
+        #[arg(long)]
+        stock: bool,
+    },
+    /// The Code du travail numérique's own pages (answers by agreement, ministry sheets, information pages) as `FICHE_PRATIQUE` texts with their edges to the codes: the pages its sitemap dates anew since their visit, ten minutes of reading; all of them with `--full`.
+    SyncCtn {
+        #[arg(long)]
+        full: bool,
+    },
     /// cnil.fr's pages: each a publication of the CNIL's site, its guidance also a text of the norms. The news listing's new items, the sitemap's new and changed pages, the CNIL Direct answers, the letter models, the glossary and the pages they link, then the pages outside the sitemap read longest ago, ten minutes of reading; every page and every link with `--full`.
     SyncCnilSite {
         #[arg(long)]
@@ -1794,14 +1842,14 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The Conseil d'État's and the Tribunal des conflits' decisions of the Revue générale du droit, from a pull of its WordPress listing (`api/taxonomies/juridiction-p*.json`, `api/decisions/p*.json`), then their usual names on the decisions they fall on. A post already written with the same payload is skipped.
+    /// The Conseil d'État's and the Tribunal des conflits' decisions of the Revue générale du droit under `dir`, then their usual names on the decisions they fall on. A post already written with the same fields and text is skipped.
     LoadRgd {
         dir: std::path::PathBuf,
         /// Reads the pull and counts, writes nothing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// The Recueil des arrêts du Conseil d'État of 1848 to 1954 from Gallica: each volume's `texte/<ark>.texteBrut.html` and `pagination/<ark>.pagination.xml` under `dir`, as `listing/volumes.json` lists them, cut into the Conseil d'État's and the Tribunal des conflits' decisions. A decision already written with the same text is skipped.
+    /// The Recueil des arrêts du Conseil d'État of 1821 to 1954 from Gallica: each volume's `texte/<ark>.texteBrut.html` and `pagination/<ark>.pagination.xml` under `dir`, as `listing/volumes.json` lists them, cut into the Conseil d'État's and the Tribunal des conflits' decisions. A decision already written with the same text is skipped.
     LoadLebon {
         dir: std::path::PathBuf,
         /// These volumes alone.
@@ -1825,7 +1873,7 @@ enum Command {
     /// The decisions of the Conseil constitutionnel its site's feed lists and no provenance names yet.
     SyncCcSite,
     /// Links each Conseil constitutionnel decision to the commentary and documentary file its page
-    /// links, through the egress gateway: pages never read, then recent ones still without a commentary.
+    /// links: pages never read, then recent ones still without a commentary.
     SyncCcCommentaries {
         #[arg(long)]
         limit: Option<usize>,
@@ -1839,7 +1887,7 @@ enum Command {
     },
     /// Withdraws the decisions whose source stops naming the persons they sanction within eight days.
     ExpireNamed,
-    /// The prefectures' recueils des actes administratifs: lists what Attrap dates since `--since`, then reads the queue newest first, each PDF from its prefecture through the egress proxy, the scanned pages through the `mistral-vibe` pool.
+    /// The prefectures' recueils des actes administratifs: lists what Attrap dates since `--since`, then reads the queue newest first, each PDF from its prefecture, the scanned pages by the OCR.
     Raa {
         /// First day listed, two weeks back by default.
         #[arg(long)]
@@ -1900,7 +1948,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["dry_run", "verify", "reclass"])]
         recount: bool,
     },
-    /// The JuriCAF decision pages of the fonds no primary source serves that the site imported since the last run, read from its imports page from the day of that run, two seconds apart, each batch loaded then written to the folder; a 403, 429 or 503 stops it.
+    /// The JuriCAF decision pages of the fonds no primary source serves that the site imported since the last run, read from its imports page from the day of that run, each batch loaded then written to the folder; a refusal stops it.
     SyncJuricaf {
         /// A country as JuriCAF names it, `Belgique` or `Burkina Faso`, repeatable.
         #[arg(long = "country")]
@@ -1929,7 +1977,7 @@ enum Command {
         /// With `--missing` and `--court`: reads every listed document again and rewrites its decision, for a court whose row in the table changed.
         #[arg(long, requires_all = ["missing", "courts"])]
         rewrite: bool,
-        /// Seconds between pages of 200, spreading the writes out so that the site's searches do not feel them.
+        /// Seconds between pages of 200.
         #[arg(long)]
         pace: Option<u64>,
         /// Reads the Federal Court's reports of volume 126 on alone, and writes again the decisions they newly name so that these take the report's reference; with `--full`, every report.
@@ -1998,16 +2046,16 @@ enum Command {
         /// Reads the states a run would read and rebuilds the texts it would write, and writes nothing but a Tunisian code's dataset, to `ingest/cache/justice-tn/`.
         #[arg(long)]
         dry_run: bool,
-        /// Reads CNLEGIS's scans, and a Tunisian code's changed Arabic edition, by the OCR on the Vibe keys whose tenant starts with this; without it a scan is visited and not written, and a Tunisian code fails.
+        /// Reads CNLEGIS's scans, and a Tunisian code's changed Arabic edition, by the OCR on the keys whose tenant starts with this; without it a scan is visited and not written, and a Tunisian code fails.
         #[arg(long)]
         ocr_tenant: Option<String>,
     },
-    /// The French decisions of the Belgian courts juportal.be publishes, each page fetched 2 s apart then loaded and kept; each run reads the portal's feeds since the last one.
+    /// The French decisions of the Belgian courts juportal.be publishes, each page fetched then loaded and kept; each run reads the portal's feeds since the last one.
     SyncJuportal {
         /// Lists the stock instead, by the ECLI search engine and the feeds since 2024, and spends no time budget.
         #[arg(long)]
         full: bool,
-        /// `k/n`: only the ECLIs whose hash is `k` modulo `n`, beside the stock's other shards, one exit each.
+        /// `k/n`: only the ECLIs whose hash is `k` modulo `n`, beside the stock's other shards.
         #[arg(long, value_parser = pipeline::parse_shard, requires = "full")]
         shard: Option<(i64, i64)>,
         /// Seconds between two requests at least, 1 by default, twice the last answer's time when the portal answers slower.
@@ -2020,7 +2068,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The rulings of the Dutch courts data.rechtspraak.nl publishes, each document read 1 s apart then loaded, none kept; each run reads the documents modified since the last one.
+    /// The rulings of the Dutch courts data.rechtspraak.nl publishes, each document read then loaded, none kept; each run reads the documents modified since the last one.
     SyncRechtspraak {
         /// Walks the stock instead, decision month by month newest first, skipping what the base holds.
         #[arg(long)]
@@ -2038,7 +2086,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The Canadian decisions of A2AJ's dataset, each language a row holds: each court file whose checksum moved since its last load is fetched through the egress gateway, kept under `<cache>/a2aj/`, and read row by row.
+    /// The Canadian decisions of A2AJ's dataset, each language a row holds: each court file whose checksum moved since its last load is fetched, kept under `<cache>/a2aj/`, and read row by row.
     SyncA2aj {
         /// Reads only these courts, by their code in the dataset: `SCC`, `FC`, `RAD`, `NSCA`, `ONCA`, `ONLTB`, `BCSC`.
         #[arg(long, value_delimiter = ',')]
@@ -2050,7 +2098,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// CourtListener's case law from a quarterly bulk snapshot, staged in the bucket under `courtlistener/<snapshot>/`, never in the base: each table streamed once through the egress gateway into runs by cluster range, then each range joined into cases, one line a case with its docket, citations and opinions. Run under `nice -n 19 ionice -c3`.
+    /// CourtListener's case law from a quarterly bulk snapshot, staged in the bucket under `courtlistener/<snapshot>/`, never in the base: each table streamed once into runs by cluster range, then each range joined into cases, one line a case with its docket, citations and opinions. Run under `nice -n 19 ionice -c3`.
     StageCourtlistener {
         /// The snapshot's date, as its files name it: `2026-09-30`.
         #[arg(long)]
@@ -2062,18 +2110,18 @@ enum Command {
         #[arg(long)]
         limit: Option<u64>,
     },
-    /// The Obwalden decisions of OpenCaseLaw's dataset, its court file read whole through the egress gateway: each entry naming a ruling of a body the table holds is loaded, the opinions, reports, rule texts and essays refused.
+    /// The Obwalden decisions of OpenCaseLaw's dataset, its court file read whole: each entry naming a ruling of a body the table holds is loaded, the opinions, reports, rule texts and essays refused.
     SyncOpencaselaw {
         /// Reads the file and prints what it would load and refuse, without the database.
         #[arg(long)]
         dry_run: bool,
     },
-    /// The arrêts of the Belgian Conseil du contentieux des étrangers, from rvv-cce.be, French then Dutch then German, one request every 10 s through the egress gateway: the months whose count moved are listed again, then each arrêt's PDF the base lacks, kept in the bucket.
+    /// The arrêts of the Belgian Conseil du contentieux des étrangers, from rvv-cce.be, French then Dutch then German: the months whose count moved are listed again, then each arrêt's PDF the base lacks, kept in the bucket.
     SyncCce {
         /// Spends no time budget: the stock.
         #[arg(long)]
         full: bool,
-        /// `k/n`: only the months whose `year * 12 + month - 1` is `k` modulo `n`, beside the stock's other shards, one exit each.
+        /// `k/n`: only the months whose `year * 12 + month - 1` is `k` modulo `n`, beside the stock's other shards.
         #[arg(long, value_parser = pipeline::parse_shard, requires = "full")]
         shard: Option<(i64, i64)>,
         /// Seconds between two requests to the site, 10 by default, its `Crawl-delay`.
@@ -2089,7 +2137,7 @@ enum Command {
         #[arg(long, value_delimiter = ',', conflicts_with_all = ["full", "limit", "dry_run"])]
         only: Vec<u32>,
     },
-    /// The Belgian Conseil d'État's arrêts from raadvst-consetat.be, French then Dutch then German: `--fetch` lists the years whose count moved and keeps each document's PDF in the bucket, one request at a time through the egress gateway; without it, the documents the bucket holds and the base lacks are written, with no request.
+    /// The Belgian Conseil d'État's arrêts from raadvst-consetat.be, French then Dutch then German: `--fetch` lists the years whose count moved and keeps each document's PDF in the bucket, one request at a time; without it, the documents the bucket holds and the base lacks are written, with no request.
     SyncRaadvst {
         /// Reads the site into the kept years and the bucket, writing nothing to the base.
         #[arg(long)]
@@ -2110,7 +2158,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["fetch", "again", "limit"])]
         relabel: bool,
     },
-    /// The decisions African courts publish on their own sites (cc-bj, hcc-mg, jurisprudence-mg), each listing walked newest first through the egress gateway, each new decision read once, loaded, then kept under `<state_dir>/ingest/court-sites/`; a PDF without a text layer is counted with its pages, and left.
+    /// The decisions African courts publish on their own sites (cc-bj, hcc-mg, jurisprudence-mg), each listing walked newest first, each new decision read once, loaded, then kept under `<state_dir>/ingest/court-sites/`; a PDF without a text layer is counted with its pages, and left.
     SyncCourtSites {
         /// A site, repeatable; by default every site still publishing.
         #[arg(long = "site")]
@@ -2127,7 +2175,7 @@ enum Command {
         /// Reads each site's first listing page and `--limit` of its decisions, 5 by default, and prints a line for each, without the database.
         #[arg(long)]
         dry_run: bool,
-        /// Reads the scans on the Vibe keys whose tenant starts with this, every key otherwise.
+        /// Reads the scans on the OCR keys whose tenant starts with this, every key otherwise.
         #[arg(long)]
         ocr_tenant: Option<String>,
     },
@@ -2137,7 +2185,7 @@ enum Command {
         #[arg(long = "site")]
         sites: Vec<String>,
     },
-    /// The decisions of Luxembourg's judicial order the Administration judiciaire publishes on data.public.lu, one archive per dataset and year, each archive uploaded again since its last load read whole, two seconds between requests.
+    /// The decisions of Luxembourg's judicial order the Administration judiciaire publishes on data.public.lu, one archive per dataset and year, each archive uploaded again since its last load read whole.
     SyncJusticeLu {
         /// Reads every archive, with no time budget.
         #[arg(long)]
@@ -2155,7 +2203,7 @@ enum Command {
         #[arg(long)]
         full: bool,
     },
-    /// The decisions Legalis publishes, from legalis.net, one request every 3 s through the egress gateway: its sitemap, then each page new or modified since its last visit, kept under `<state_dir>/ingest/legalis/html/`.
+    /// The decisions Legalis publishes, from legalis.net: its sitemap, then each page new or modified since its last visit, kept under `<state_dir>/ingest/legalis/html/`.
     SyncLegalis {
         /// Spends no time budget.
         #[arg(long)]
@@ -2167,7 +2215,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The newest rulings of Canadian courts from their Decisia sites, one request every 30 s through the egress gateway: each court's newest until a listing page holds none the base lacks, each page kept under `<cache>/decisia/{source}/`.
+    /// The newest rulings of Canadian courts from their Decisia sites: each court's newest until a listing page holds none the base lacks, each page kept under `<cache>/decisia/{source}/`.
     SyncDecisia {
         /// The A2AJ datasets of the courts to read, `SCC`, `FCA`, `FC`, `TCC`, `CMAC`, `ONCA`; every one when absent.
         #[arg(long, value_delimiter = ',')]
@@ -2232,13 +2280,21 @@ enum Command {
     /// Charge un registre d'entités : SIRENE, RNA, annuaire des avocats (CNB)
     /// ou avocats aux Conseils (`oacc:`, snapshot curé) — découverte data.gouv +
     /// download streamé (bulk) ou lecture du JSON curé sous
-    /// `ingest/corpus/registries/`, remplacement de namespace.
+    /// `ingest/corpus/registries/`. Writes only what changed; SIRENE, RNA and `oacc:` by
+    /// chunks of uids, each committed on its own, so a rerun resumes. SIGUSR1 holds the
+    /// chunks, SIGUSR2 releases them.
     Registries {
         #[arg(value_enum)]
         source: pipeline::RegistrySource,
         /// SIRENE : charge aussi l'historique des dénominations (périodes closes).
         #[arg(long)]
         with_history: bool,
+        /// SIRENE, RNA, `oacc:`: staged rows per written chunk.
+        #[arg(long, default_value_t = pipeline::REGISTRY_CHUNK)]
+        chunk: i64,
+        /// SIRENE, RNA, `oacc:`: minutes after which no chunk starts.
+        #[arg(long)]
+        minutes: Option<u64>,
     },
     /// Resolves the pending actor keys against `entity` (after the monthly
     /// registry reload).
@@ -2248,6 +2304,19 @@ enum Command {
         /// annuaire (hebdo).
         #[arg(long)]
         full: bool,
+    },
+    /// Re-judges the links legal persons hold by the guards of new links, by chunks
+    /// of decision ids, resumable from the id the last run logged.
+    PartiesRejudge {
+        /// First decision id.
+        #[arg(long, default_value_t = 0)]
+        from: i64,
+        /// Decision ids per transaction.
+        #[arg(long, default_value_t = 20_000)]
+        chunk: i64,
+        /// Minutes after which no chunk starts.
+        #[arg(long)]
+        minutes: u64,
     },
     /// Charge la vérité terrain du quantum en base, à `PC_GOLD_VERSION`. La
     /// source reste les JSON versionnés en LFS. Idempotent.
@@ -2293,7 +2362,7 @@ enum ActesAction {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Reads each feed's rows as its CSV downloads, and each Digitech portal's acts, eight domains at once, a domain's portals one after another, one request at a time 2 s apart; stores the acts not seen before or changed since.
+    /// Reads each feed's rows as its CSV downloads, and each Digitech portal's acts, eight domains at once, a domain's portals one after another, one request at a time; stores the acts not seen before or changed since.
     List {
         /// Reads this feed alone.
         #[arg(long)]
@@ -2305,7 +2374,7 @@ enum ActesAction {
         #[arg(long)]
         full: bool,
     },
-    /// Fetches the acts listed newest first, eight hosts at once, each host one request at a time 2 s apart, a refusal pausing it 10 min and longer at each; the pages without text wait for the OCR.
+    /// Fetches the acts listed newest first, eight hosts at once, each host one request at a time; the pages without text wait for the OCR.
     Fetch {
         /// Stops after this many minutes.
         #[arg(long)]
@@ -2317,6 +2386,37 @@ enum ActesAction {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Puts back in the fetch queue the acts of a host closed in a state, as never visited.
+    Requeue {
+        #[arg(long)]
+        host: String,
+        #[arg(long, value_enum)]
+        state: ClosedActState,
+    },
+    /// Looks up through the Recherche d'entreprises API the départements of the authorities whose acts no commune places, a région under each of its départements, writes each act's départements, and counts the acts per départements and nature.
+    Place,
+}
+
+/// A state that takes a local authority's act out of the fetch queue.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum ClosedActState {
+    Gone,
+    NotPdf,
+    Oversized,
+    Unreadable,
+    Failed,
+}
+
+impl ClosedActState {
+    fn column(self) -> &'static str {
+        match self {
+            Self::Gone => "gone",
+            Self::NotPdf => "not_pdf",
+            Self::Oversized => "oversized",
+            Self::Unreadable => "unreadable",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// A fonds whose text `ocr-rebuild` rewrites.
@@ -2373,6 +2473,19 @@ enum DbCommand {
         #[arg(long)]
         apply: bool,
     },
+    /// Writes each passage's scope seat from its decision, in id order, a vacuum every
+    /// `--vacuum-every` rows written so the next batches reuse the space; resumes from `--from-id`.
+    FillChunkScopeSeat {
+        #[arg(long, default_value_t = 0)]
+        from_id: i64,
+        #[arg(long, default_value_t = 10_000)]
+        batch: i64,
+        #[arg(long, default_value_t = 300_000)]
+        vacuum_every: u64,
+        /// Stops after this long, under the watchdog.
+        #[arg(long, default_value_t = 12_600)]
+        max_secs: u64,
+    },
 }
 
 impl Command {
@@ -2385,17 +2498,20 @@ impl Command {
             Command::Migrate => "migrate",
             Command::Credential { .. } => "credential",
             Command::Submissions { .. } => "submissions",
+            Command::Names { .. } => "names",
             Command::Renvois => "renvois",
             Command::AliasCandidats { .. } => "alias-candidats",
             Command::UsageTerms { .. } => "usage-terms",
             Command::Ingest { .. } => "ingest",
             Command::Refetch { .. } => "refetch",
+            Command::OpendataByDecision { .. } => "opendata-by-decision",
             Command::JudilibreReconcile { .. } => "judilibre-reconcile",
             Command::ReextractFields { .. } => "reextract-fields",
             Command::ResolveSeats { .. } => "resolve-seats",
             Command::ResolveFormations { .. } => "resolve-formations",
             Command::EmbedMissing { .. } => "embed-missing",
             Command::EmbedNorms { .. } => "embed-norms",
+            Command::EmbedParliament { .. } => "embed-parliament",
             Command::PurgeReverses => "purge-reverses",
             Command::Withdraw { .. } => "withdraw",
             Command::GenerateSummaries { .. } => "generate-summaries",
@@ -2552,6 +2668,8 @@ impl Command {
             Command::SyncCada { .. } => "sync-cada",
             Command::SyncCcomptes { .. } => "sync-ccomptes",
             Command::SyncCnilSite { .. } => "sync-cnil-site",
+            Command::SyncCtn { .. } => "sync-ctn",
+            Command::SyncAcco { .. } => "sync-acco",
             Command::SyncComeu { .. } => "sync-comeu",
             Command::SyncAmf { .. } => "sync-amf",
             Command::SyncJuradmSite { .. } => "sync-juradm-site",
@@ -2572,6 +2690,12 @@ impl Command {
             Command::Actes {
                 action: ActesAction::Fetch { .. },
             } => "actes:fetch",
+            Command::Actes {
+                action: ActesAction::Requeue { .. },
+            } => "actes:requeue",
+            Command::Actes {
+                action: ActesAction::Place,
+            } => "actes:place",
             Command::Gazette { .. } => "gazette",
             Command::SyncJuricaf { .. } => "sync-juricaf",
             Command::SyncEntscheidsuche { .. } => "sync-entscheidsuche",
@@ -2597,6 +2721,7 @@ impl Command {
             Command::BackfillCndaSolution { .. } => "backfill-cnda-solution",
             Command::Registries { .. } => "registries",
             Command::PartiesRelink { .. } => "parties-relink",
+            Command::PartiesRejudge { .. } => "parties-rejudge",
             Command::LoadQuantumGold { .. } => "load-quantum-gold",
             Command::LoadQuantumReadings { .. } => "load-quantum-readings",
             Command::QuantumExtract { .. } => "quantum-extract",
@@ -2609,6 +2734,7 @@ impl Command {
             Command::Db(DbCommand::GcMcp) => "db:gc-mcp",
             Command::Db(DbCommand::Prewarm) => "db:prewarm",
             Command::Db(DbCommand::PurgeOrphanTombstones { .. }) => "db:purge-orphan-tombstones",
+            Command::Db(DbCommand::FillChunkScopeSeat { .. }) => "db:fill-chunk-scope-seat",
         }
     }
 }
@@ -2791,6 +2917,18 @@ async fn dispatch(command: Command) -> Result<()> {
                 pipeline::submissions::load(&dir, dry_run, mode).await
             }
         },
+        Command::Names { action } => match action {
+            NamesAction::Add {
+                public_id,
+                name,
+                by,
+                reference,
+            } => pipeline::manual_names::add(&public_id, &name, &by, &reference).await,
+            NamesAction::Drop { public_id, name } => {
+                pipeline::manual_names::drop(&public_id, &name).await
+            }
+            NamesAction::Repose => pipeline::manual_names::repose().await,
+        },
         Command::Credential { action } => match action {
             CredentialAction::Import {
                 provider,
@@ -2841,6 +2979,9 @@ async fn dispatch(command: Command) -> Result<()> {
         } => usage_terms::run(chunks, min_citations, workers).await,
         Command::Ingest { mode } => cmd_ingest(mode).await,
         Command::Refetch { ids } => cmd_refetch(ids).await,
+        Command::OpendataByDecision { month, dry_run } => {
+            pipeline::opendata_by_decision(&month, dry_run).await
+        }
         Command::JudilibreReconcile { apply } => judilibre_reconcile::run(apply).await,
         Command::ReextractFields {
             dry_run,
@@ -2894,16 +3035,30 @@ async fn dispatch(command: Command) -> Result<()> {
             )
             .await
         }
+        Command::EmbedParliament {
+            limit,
+            stock,
+            stop_after,
+        } => {
+            pipeline::embed_parliament(limit, stock, stop_after.map(std::time::Duration::from_secs))
+                .await
+        }
         Command::EmbedNorms {
             limit,
             stock,
             whole,
+            questions,
             stop_after,
         } => {
+            let vectors = match questions {
+                true => lj_store::repository::NormVectors::Questions,
+                false => lj_store::repository::NormVectors::Articles,
+            };
             pipeline::embed_norms(
                 limit,
                 stock,
                 whole,
+                vectors,
                 stop_after.map(std::time::Duration::from_secs),
             )
             .await
@@ -3280,9 +3435,10 @@ async fn dispatch(command: Command) -> Result<()> {
         }
         Command::SyncParliamentTexts {
             kind,
+            recut_before,
             limit,
             dry_run,
-        } => pipeline::sync_parliament_texts(kind, limit, dry_run).await,
+        } => pipeline::sync_parliament_texts(kind, recut_before, limit, dry_run).await,
         Command::SyncServicePublic => pipeline::sync_service_public().await,
         Command::BackfillTreatyBodies => pipeline::backfill_treaty_bodies().await,
         Command::SyncAriane {
@@ -3439,6 +3595,8 @@ async fn dispatch(command: Command) -> Result<()> {
         Command::SyncCada { full } => pipeline::sync_cada(full).await,
         Command::SyncCcomptes { full } => pipeline::sync_ccomptes(full).await,
         Command::SyncCnilSite { full, dry_run } => pipeline::sync_cnil_site(full, dry_run).await,
+        Command::SyncCtn { full } => pipeline::sync_ctn(full).await,
+        Command::SyncAcco { stock } => pipeline::sync_acco(stock).await,
         Command::SyncComeu { full } => pipeline::sync_comeu(full).await,
         Command::SyncAmf { full } => pipeline::sync_amf(full).await,
         Command::SyncJuradmSite {
@@ -3492,6 +3650,10 @@ async fn dispatch(command: Command) -> Result<()> {
                 feed,
                 host,
             } => pipeline::fetch_actes(minutes, feed, host).await,
+            ActesAction::Requeue { host, state } => {
+                pipeline::requeue_actes(&host, state.column()).await
+            }
+            ActesAction::Place => pipeline::place_actes().await,
         },
         Command::Gazette {
             source,
@@ -3676,8 +3838,15 @@ async fn dispatch(command: Command) -> Result<()> {
         Command::Registries {
             source,
             with_history,
-        } => pipeline::load_registries(source, with_history).await,
+            chunk,
+            minutes,
+        } => pipeline::load_registries(source, with_history, chunk, minutes).await,
         Command::PartiesRelink { full } => pipeline::relink_parties(full).await,
+        Command::PartiesRejudge {
+            from,
+            chunk,
+            minutes,
+        } => pipeline::rejudge_parties(from, chunk, minutes).await,
         Command::LoadQuantumGold { dir } => pipeline::load_quantum_gold(&dir).await,
         Command::LoadQuantumReadings { lectures } => {
             pipeline::load_quantum_readings(&lectures[0], &lectures[1]).await
@@ -3730,22 +3899,30 @@ async fn pool_only(settings: &Settings, pool_max: usize) -> Result<deadpool_post
 async fn cmd_sync() -> Result<()> {
     let settings = Settings::from_env()?;
     let cache_dir = settings.cache_dir();
+    let client = judilibre_client(&settings)?;
 
-    // Non-fatal : une panne transitoire opendata ne doit pas abandonner le
-    // reste de la chaîne nocturne. On log et on continue.
-    tracing::info!("=== sync opendata_conseil_etat ===");
-    if let Err(e) = lj_sources::downloader::sync_opendata(&cache_dir, &settings.egress_proxy, false)
-    {
-        tracing::error!(error = %e, "opendata sync failed, carrying on with Judilibre");
-    }
+    // Called from the async task, reqwest's blocking client spends the task's tokio budget of 128
+    // and its 128th request never returns; off it, the watchdog keeps its timer, Judilibre its turn.
+    let give_up_by = lj_sources::publisher::GIVE_UP_BY.try_with(|by| *by).ok();
+    let span = tracing::Span::current();
+    let (opendata_dir, proxy) = (cache_dir.clone(), settings.egress_proxy.clone());
+    let opendata = tokio::task::spawn_blocking(move || {
+        let _span = span.enter();
+        tracing::info!("=== sync opendata_conseil_etat ===");
+        lj_sources::downloader::sync_opendata(&opendata_dir, &proxy, false, give_up_by)
+    });
 
     tracing::info!("=== sync judilibre ===");
-    let client = judilibre_client(&settings)?;
-    // `cmd_sync` n'expose pas `--from` → `date_start=None` (chaîne vide =
-    // défaut par juridiction MONTHLY_START).
-    lj_sources::downloader::sync_judilibre(&client, &cache_dir, "")
-        .await
-        .map_err(|e| anyhow!("sync judilibre: {e}"))?;
+    // No `--from`: each jurisdiction starts at its MONTHLY_START.
+    let judilibre = lj_sources::downloader::sync_judilibre(&client, &cache_dir, "").await;
+
+    // An opendata failure leaves the rest of the night's chain going.
+    match opendata.await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => tracing::error!(error = %e, "opendata sync failed"),
+        Err(e) => tracing::error!(error = %e, "opendata sync thread failed"),
+    }
+    judilibre.map_err(|e| anyhow!("sync judilibre: {e}"))?;
     Ok(())
 }
 
@@ -4053,12 +4230,12 @@ fn parse_attach(raw: &str) -> Result<(String, String), String> {
 fn parse_seat_cap(raw: &str) -> Result<(String, f64), String> {
     let (seat, percent) = raw
         .split_once('=')
-        .ok_or_else(|| format!("`{raw}` : attendu SIEGE=POURCENTAGE"))?;
+        .ok_or_else(|| format!("`{raw}`: SEAT=PERCENT expected"))?;
     let percent: f64 = percent
         .parse()
-        .map_err(|_| format!("`{percent}` n'est pas un pourcentage"))?;
+        .map_err(|_| format!("`{percent}` is not a percentage"))?;
     if !(0.0..100.0).contains(&percent) {
-        return Err(format!("{percent} hors de [0, 100["));
+        return Err(format!("{percent} outside [0, 100)"));
     }
     Ok((seat.to_string(), percent))
 }
@@ -4117,6 +4294,7 @@ struct LoadedSitemapSource {
     jurisdiction_hubs: sitemap::JurisdictionHubPages,
     norm_hubs: sitemap::NormHubPages,
     annonces: (Vec<(String, sitemap::SourceLastmod)>, Vec<String>),
+    actes: Vec<(String, sitemap::SourceLastmod)>,
 }
 
 impl sitemap::SitemapSource for LoadedSitemapSource {
@@ -4143,6 +4321,9 @@ impl sitemap::SitemapSource for LoadedSitemapSource {
     fn iter_annonces_for_sitemap(&self) -> Result<sitemap::AnnoncesSitemap> {
         Ok(self.annonces.clone())
     }
+    fn iter_actes_for_sitemap(&self) -> Result<Vec<(String, sitemap::SourceLastmod)>> {
+        Ok(self.actes.clone())
+    }
 }
 
 fn jurisdiction_type(code: &str) -> Result<lj_dtos::JurisdictionType> {
@@ -4162,7 +4343,7 @@ async fn cmd_sitemap(dry_run: bool) -> Result<()> {
     tracing::info!("=== build sitemaps ===");
     let hub_page_size = i64::from(lj_vocab::HUB_PAGE_SIZE);
     let pool = pool_with_migrations(&settings).await?;
-    let (decisions, referential, entities, texts, jurisdiction_hubs, norm_hubs, annonces) = {
+    let (decisions, referential, entities, texts, jurisdiction_hubs, norm_hubs, annonces, actes) = {
         let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
         conn.batch_execute("SET statement_timeout = 0")
             .await
@@ -4233,6 +4414,13 @@ async fn cmd_sitemap(dry_run: bool) -> Result<()> {
             .into_iter()
             .map(|(code, _, _)| code)
             .collect();
+        let actes = repo
+            .local_act_sitemap()
+            .await
+            .map_err(|e| anyhow!("local_act_sitemap: {e}"))?
+            .into_iter()
+            .map(|(id, date)| (format!("{}:{id}", lj_vocab::JOURNAL_FOND_ACTES), date))
+            .collect();
         (
             decisions,
             referential,
@@ -4241,6 +4429,7 @@ async fn cmd_sitemap(dry_run: bool) -> Result<()> {
             jurisdiction_hubs,
             norm_hubs,
             (fiches, departements),
+            actes,
         )
     };
     let source = LoadedSitemapSource {
@@ -4251,6 +4440,7 @@ async fn cmd_sitemap(dry_run: bool) -> Result<()> {
         jurisdiction_hubs,
         norm_hubs,
         annonces,
+        actes,
     };
     let files = sitemap::build_sitemaps(
         &source,
@@ -4365,7 +4555,7 @@ async fn cmd_indexnow(since_hours: f64, max_urls: usize) -> Result<()> {
 /// pool's: a session `SET` overrides the startup `options`, finite so a runaway op is killed.
 const MAINTENANCE_STATEMENT_TIMEOUT: &str = "2h";
 
-/// `statement_timeout` of `db reindex-search`. Its six `REINDEX CONCURRENTLY` wait on
+/// `statement_timeout` of `db reindex-search`. Its seven `REINDEX CONCURRENTLY` wait on
 /// each other's snapshots and end together, at the pace of the largest.
 const REINDEX_STATEMENT_TIMEOUT: &str = "4h";
 
@@ -4392,6 +4582,12 @@ async fn cmd_db(command: DbCommand) -> Result<()> {
         DbCommand::VacuumFull => db_vacuum_full(&pool).await,
         DbCommand::GcMcp => db_gc_mcp(&conn).await,
         DbCommand::Prewarm => db_prewarm(&conn).await,
+        DbCommand::FillChunkScopeSeat {
+            from_id,
+            batch,
+            vacuum_every,
+            max_secs,
+        } => db_fill_chunk_scope_seat(&conn, from_id, batch, vacuum_every, max_secs).await,
         DbCommand::PurgeOrphanTombstones { apply } => {
             db_purge_orphan_tombstones(&conn, apply).await
         }
@@ -4473,6 +4669,34 @@ async fn drop_invalid_indexes(conn: &lj_pg::db::Connection, table: &str) -> Resu
         conn.batch_execute(&format!("DROP INDEX CONCURRENTLY {index}"))
             .await?;
     }
+    Ok(())
+}
+
+/// `VACUUM` after a rebuild, with `ANALYZE` on a table carrying a VectorChord index: VectorChord
+/// 1.1.1 reports no heap tuples at build, so the rebuild writes 0 to the table's `reltuples`.
+async fn vacuum_after_rebuild(conn: &lj_pg::db::Connection, table: &str) -> Result<()> {
+    let vchordrq: bool = conn
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_index i \
+             JOIN pg_class c ON c.oid = i.indexrelid \
+             JOIN pg_am a ON a.oid = c.relam \
+             WHERE i.indrelid = to_regclass($1) AND a.amname = 'vchordrq')",
+            &[&table],
+        )
+        .await?
+        .get(0);
+    let vacuum = if vchordrq {
+        "VACUUM (ANALYZE)"
+    } else {
+        "VACUUM"
+    };
+    let started = std::time::Instant::now();
+    println!("{vacuum} {table} …");
+    conn.batch_execute(&format!("{vacuum} {table}")).await?;
+    println!(
+        "{vacuum} {table} done in {} s.",
+        started.elapsed().as_secs()
+    );
     Ok(())
 }
 
@@ -4562,10 +4786,7 @@ async fn db_reindex_search(pool: &deadpool_postgres::Pool) -> Result<()> {
             }
             println!("REINDEX {table} done in {} s.", started.elapsed().as_secs());
 
-            let started = std::time::Instant::now();
-            println!("VACUUM {table} …");
-            conn.batch_execute(&format!("VACUUM {table}")).await?;
-            println!("VACUUM {table} done in {} s.", started.elapsed().as_secs());
+            vacuum_after_rebuild(&conn, table).await?;
             Ok::<(), anyhow::Error>(())
         }));
     }
@@ -4622,13 +4843,14 @@ const VACUUM_TABLES: [&str; 5] = [
 
 /// Tables porteuses d'index de recherche, couvertes par la maintenance
 /// hebdomadaire `db reindex-search` et par le repli manuel `db vacuum-full`.
-const SEARCH_TABLES: [&str; 6] = [
+const SEARCH_TABLES: [&str; 7] = [
     "decision_text",
     "decision_chunks",
     "legal_article",
     "legal_text",
     "legal_article_usage",
     "decisions",
+    "parliament_passage",
 ];
 
 /// `VACUUM FULL` des tables de recherche : compacte le heap et
@@ -4670,10 +4892,7 @@ async fn db_vacuum_full(pool: &deadpool_postgres::Pool) -> Result<()> {
             // lignes mortes que ces tables, fraîchement compactées, mettent des
             // semaines à atteindre. Un VACUUM simple (lock ShareUpdateExclusive, ni
             // lecture ni écriture bloquée) la repose.
-            let started = std::time::Instant::now();
-            println!("VACUUM {table} (visibility map) …");
-            conn.batch_execute(&format!("VACUUM {table}")).await?;
-            println!("VACUUM {table} done in {} s.", started.elapsed().as_secs());
+            vacuum_after_rebuild(&conn, table).await?;
             Ok::<(), anyhow::Error>(())
         }));
     }
@@ -4686,6 +4905,42 @@ async fn db_vacuum_full(pool: &deadpool_postgres::Pool) -> Result<()> {
     if !failures.is_empty() {
         return Err(anyhow!("VACUUM FULL en échec — {}", failures.join(" ; ")));
     }
+    Ok(())
+}
+
+async fn db_fill_chunk_scope_seat(
+    conn: &lj_pg::db::Connection,
+    from_id: i64,
+    batch: i64,
+    vacuum_every: u64,
+    max_secs: u64,
+) -> Result<()> {
+    let repo = lj_store::repository::DecisionRepository::new(conn);
+    let started = std::time::Instant::now();
+    let (mut after, mut written, mut since_vacuum) = (from_id, 0u64, 0u64);
+    while started.elapsed().as_secs() < max_secs {
+        let Some((last, n)) = repo.fill_chunk_scope_seat(after, batch).await? else {
+            tracing::warn!(
+                written,
+                "fill-chunk-scope-seat: every passage carries its scope seat"
+            );
+            return Ok(());
+        };
+        after = last;
+        written += n;
+        since_vacuum += n;
+        if since_vacuum >= vacuum_every {
+            repo.vacuum_chunks().await?;
+            since_vacuum = 0;
+            tracing::info!(after, written, "fill-chunk-scope-seat: vacuumed");
+        }
+    }
+    repo.vacuum_chunks().await?;
+    tracing::warn!(
+        after,
+        written,
+        "fill-chunk-scope-seat: time budget spent, resume with --from-id {after}"
+    );
     Ok(())
 }
 

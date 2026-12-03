@@ -3,8 +3,8 @@
 
 use crate::extract::{
     docket_numbers_scanned, extract_date_lecture, extract_docket_numbers,
-    extract_jurisdiction_name, extract_procedure, extract_publication_code, extract_solution,
-    ProcedureUids,
+    extract_jurisdiction_code, extract_jurisdiction_name, extract_procedure,
+    extract_publication_code, extract_solution, ProcedureUids,
 };
 use lj_core::decision::Decision;
 
@@ -100,6 +100,15 @@ fn jurisdiction_name_ce_is_conseil_detat() {
         extract_jurisdiction_name(&decision("CE")).as_deref(),
         Some("Conseil d'État")
     );
+}
+
+#[test]
+fn a_united_nations_body_is_a_court_of_its_own() {
+    for body in lj_parse::UN_BODIES {
+        let mut d = decision("ONU");
+        d.jurisdiction_name = Some(body.label.into());
+        assert_eq!(extract_jurisdiction_code(&d).as_deref(), Some(body.code));
+    }
 }
 
 #[test]

@@ -14,6 +14,7 @@ pub struct Passage {
     /// The bill article the passage concerns, `1er`, `2 bis`, `5 bis AA`.
     pub bill_article: Option<String>,
     pub heading: String,
+    /// Empty under a report's heading that has no text of its own, a part's title over its first division.
     pub text: String,
     /// The amendments a debate passage discusses, `656`.
     pub amendments: Vec<String>,
@@ -54,8 +55,16 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").expect
 static CELL_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>|</t[dh]>").expect("regex"));
 
+/// The inline tags, joined to their neighbours as a browser joins them: `<strong>loup</strong>,`
+/// reads `loup,`. A superscript stays apart, a footnote's call not glued to its word.
+static INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)</?(?:a|abbr|b|cite|em|font|i|mark|q|s|small|span|strong|u)\b[^>]*>")
+        .expect("regex")
+});
+
 pub(crate) fn text_of(fragment: &str) -> String {
-    let spaced = CELL_END.replace_all(fragment, " ");
+    let joined = INLINE.replace_all(fragment, "");
+    let spaced = CELL_END.replace_all(&joined, " ");
     let bare = TAG.replace_all(&spaced, " ");
     html_escape::decode_html_entities(&bare)
         .replace(['\u{a0}', '\u{202f}'], " ")
@@ -140,8 +149,9 @@ pub fn an_document(html: &str) -> Vec<Passage> {
 static CLASS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)\bclass\s*=\s*"([^"]*)""#).expect("regex"));
 
-/// Cuts `body` at the blocks `role` names headings: a heading inside a table is text, and a
-/// part whose heading [`DROPPED_PART`] names is left out to the next part.
+/// Cuts `body` at the blocks `role` names headings: a heading inside a table is text, a heading
+/// with no text of its own a passage with none, and a part whose heading [`DROPPED_PART`] names is
+/// left out to the next part.
 fn cut(body: &str, role: impl Fn(&str, &str, &str) -> Role) -> Vec<Passage> {
     let mut sections: Vec<Section> = Vec::new();
     let mut current: Option<Section> = None;
@@ -205,8 +215,25 @@ fn cut(body: &str, role: impl Fn(&str, &str, &str) -> Role) -> Vec<Passage> {
     sections.extend(current);
 
     let mut passages = Vec::new();
-    for s in sections {
-        for text in pieces(s.lines) {
+    let mut sections = sections.into_iter().peekable();
+    while let Some(s) = sections.next() {
+        let pieces = pieces(s.lines);
+        if pieces.is_empty() {
+            // `I.` printed apart from its title, `I. Le droit`, which the next heading repeats.
+            if sections
+                .peek()
+                .is_some_and(|next| next.heading.starts_with(&s.heading))
+            {
+                continue;
+            }
+            passages.push(passage(
+                &s.heading,
+                &s.label,
+                &s.bill_article,
+                String::new(),
+            ));
+        }
+        for text in pieces {
             passages.push(passage(&s.heading, &s.label, &s.bill_article, text));
         }
     }
@@ -286,23 +313,40 @@ mod tests {
         assert_eq!(
             keys,
             [
+                (None, ""),
                 (Some("1er"), "Le présent article crée un label.\nArticle 3"),
                 (Some("5 bis AA"), "La commission a adopté cet article."),
                 (Some("6"), "Article 6 du code rural."),
                 (Some("7"), "Texte sept."),
             ]
         );
-        assert_eq!(passages[1].label.as_deref(), Some("Article 5 bis AA"));
+        assert_eq!(passages[0].heading, "EXAMEN DES ARTICLES");
+        assert_eq!(passages[2].label.as_deref(), Some("Article 5 bis AA"));
     }
 
     #[test]
-    fn an_assemblee_document_is_cut_at_its_heading_styles() {
+    fn an_inline_tag_joins_its_neighbours_and_a_block_or_a_superscript_parts_them() {
+        assert_eq!(
+            text_of(
+                "visant à <strong>diminuer la prédation</strong>, alors (<em>AFIT</em>)<br>\
+                 Article 1<sup>er</sup><td>A</td><td>B</td>"
+            ),
+            "visant à diminuer la prédation, alors (AFIT) Article 1 er A B"
+        );
+    }
+
+    #[test]
+    fn an_assemblee_document_is_cut_at_its_heading_styles_a_heading_with_no_text_kept() {
         let html = r#"<p class="assnatTOC1">Introduction</p>
 <p class="assnatHeader">- 3 -</p>
 <p class="assnatAN1PARTIE">Introduction</p>
 <p class="assnatANTexte">Le rapport porte sur le texte.</p>
+<p class="assnatAN2GRANDI">I.</p>
 <p class="assnatAN2GRANDI">I. Le droit en vigueur</p>
 <p class="assnatANTexte">Le code prévoit.</p>
+<p class="assnatAN2GRANDI">II. Le dispositif</p>
+<p class="assnatAN3TITRE">A. Une mesure</p>
+<p class="assnatANTexte">Le texte crée une aide.</p>
 <p class="assnatEXA7Article">Article 1<sup>er</sup></p>
 <p class="assnatANTexte">L'article modifie le code.</p>
 <p class="assnatAnx4Pt1">1. Une précision</p>
@@ -323,6 +367,8 @@ mod tests {
             [
                 ("Introduction", None, "Le rapport porte sur le texte."),
                 ("I. Le droit en vigueur", None, "Le code prévoit."),
+                ("II. Le dispositif", None, ""),
+                ("A. Une mesure", None, "Le texte crée une aide."),
                 ("Article 1 er", Some("1er"), "L'article modifie le code."),
                 ("1. Une précision", None, "En annexe."),
             ]

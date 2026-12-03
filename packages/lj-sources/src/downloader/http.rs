@@ -5,6 +5,7 @@
 use crate::error::{Result, SourceError};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 /// GET retenté avec backoff, **envoi ET lecture du corps comme une unité**.
 ///
@@ -12,9 +13,10 @@ use std::path::Path;
 /// statut sans corps. Une coupure en plein stream remonte une erreur reqwest
 /// `kind=Decode` **après** que `send()` a renvoyé `Ok` : le `bytes()` est dans la
 /// même tentative, donc retenté aussi. Renvoie `(status, last_modified, corps si
-/// 200)`.
+/// 200)`. No retry starts at or past `give_up_by`.
 pub(crate) fn get_with_body_retrying(
     url: &str,
+    give_up_by: Option<Instant>,
     mut attempt: impl FnMut() -> reqwest::Result<reqwest::blocking::Response>,
 ) -> reqwest::Result<(u16, Option<String>, Option<Vec<u8>>)> {
     const MAX_TRIES: u32 = 4;
@@ -43,6 +45,9 @@ pub(crate) fn get_with_body_retrying(
                     std::thread::sleep(backoff);
                     backoff *= 2;
                 }
+                if give_up_by.is_some_and(|by| Instant::now() >= by) {
+                    break;
+                }
             }
         }
     }
@@ -59,10 +64,11 @@ pub(crate) fn get_with_body_retrying(
 /// streame le corps dans `dst`, renvoie `(200, last_modified, octets_écrits)`.
 /// Sinon (304/404/…) : n'écrit rien, renvoie `(status, last_modified, 0)`. Les
 /// erreurs réseau (reqwest) comme disque (io) sont retentées (les deux portent
-/// `#[from]` sur `SourceError`).
+/// `#[from]` sur `SourceError`). No retry starts at or past `give_up_by`.
 pub(crate) fn get_to_file_retrying(
     url: &str,
     dst: &Path,
+    give_up_by: Option<Instant>,
     mut attempt: impl FnMut() -> reqwest::Result<reqwest::blocking::Response>,
 ) -> Result<(u16, Option<String>, u64)> {
     const MAX_TRIES: u32 = 4;
@@ -92,6 +98,9 @@ pub(crate) fn get_to_file_retrying(
                 if try_no < MAX_TRIES {
                     std::thread::sleep(backoff);
                     backoff *= 2;
+                }
+                if give_up_by.is_some_and(|by| Instant::now() >= by) {
+                    break;
                 }
             }
         }

@@ -3,8 +3,8 @@
 //! - Détail : `Resource::new_blocking` ⇒ le SSR attend la résolution avant
 //!   d'émettre le HTML, donc `<Title>`/`<Meta>`/JSON-LD sont dans le document
 //!   initial (crawlables).
-//! - Similar decisions: fetched by the browser once the panel nears the screen, never on the
-//!   server, so a crawler costs no neighbour query.
+//! - Similar decisions: fetched by the browser once the page is hydrated, never on the server,
+//!   so a crawler costs no neighbour query.
 //! - Statut HTTP + `Cache-Control` (SSR) posés sur la réponse document via
 //!   `ResponseOptions` (200 → 7 j CDN, 404/400 → 5 min, 5xx → no-store).
 
@@ -20,7 +20,7 @@ use leptos_meta::{Meta, Script, Title};
 use lj_dtos::UiAction;
 
 use crate::components::decision::{
-    use_search_hits, DecisionActions, DecisionBody, DecisionCitantes, DecisionCommentaires,
+    use_opened_marks, DecisionActions, DecisionBody, DecisionCitantes, DecisionCommentaires,
     DecisionConclusions, DecisionHeader, DecisionLayout, DecisionMeta, DecisionParties,
     DecisionProvenance, DecisionReferences, DecisionSimilar, DecisionSkeleton, DecisionTextStatus,
     DecisionToc,
@@ -103,31 +103,6 @@ fn set_cache_control(status: u16, summary_present: bool) {
 
 #[cfg(not(feature = "ssr"))]
 fn set_cache_control(_status: u16, _summary_present: bool) {}
-
-/// Asks for the neighbours once the panel comes within 1,500 px of the screen, so they are there
-/// when a reader scrolls to them.
-#[cfg(feature = "hydrate")]
-fn fetch_similar_when_near(
-    panel: NodeRef<leptos::html::Div>,
-    id: String,
-    similar: RwSignal<Option<SimilarResult>>,
-) {
-    let lang = use_reader_lang().get();
-    leptos_use::use_intersection_observer_with_options(
-        panel,
-        move |entries, observer| {
-            if !entries.iter().any(|e| e.is_intersecting()) {
-                return;
-            }
-            observer.disconnect();
-            let id = id.clone();
-            leptos::task::spawn_local(async move {
-                similar.set(Some(data::fetch_similar(id, lang).await));
-            });
-        },
-        leptos_use::UseIntersectionObserverOptions::default().root_margin("1500px 0px"),
-    );
-}
 
 /// Page d'erreur (id invalide / 404 / autre). Pose `robots noindex`.
 #[component]
@@ -224,7 +199,8 @@ fn DecisionLoaded(
     // coquille comme une vraie décision.
     let has_text = body_sections.iter().any(|s| !s.paragraphs.is_empty());
     let toc = toc_sections(&detail, &body_sections, &ui.decision);
-    let hits = use_search_hits(&detail, &body_sections);
+    let marks = use_opened_marks(&detail, &body_sections);
+    let hits = marks.hits;
     let toc_hits = {
         let toc = toc.clone();
         let section_ids: Vec<String> = body_sections.iter().map(|s| s.id.clone()).collect();
@@ -306,7 +282,7 @@ fn DecisionLoaded(
             </div>
             <div class="contents" data-usage=UiAction::DecisionText.as_str()>
                 <DecisionTextStatus detail=detail_texts />
-                <DecisionBody detail=detail_body sections=body_sections hits=hits />
+                <DecisionBody detail=detail_body sections=body_sections marks=marks />
                 <DecisionConclusions
                     commentaires=detail.commentaires.clone()
                     ruling_url=detail.ruling_url.clone()
@@ -346,14 +322,17 @@ fn DecisionLoaded(
         }
     });
     let similar = RwSignal::new(None::<SimilarResult>);
-    let similar_panel = NodeRef::<leptos::html::Div>::new();
     #[cfg(feature = "hydrate")]
-    fetch_similar_when_near(similar_panel, detail.id.clone(), similar);
+    {
+        let (id, lang) = (detail.id.clone(), use_reader_lang().get());
+        leptos::task::spawn_local(async move {
+            similar.set(Some(data::fetch_similar(id, lang).await));
+        });
+    }
     let similar_view = view! {
         <div class="flex flex-col gap-8">
             {references_side}
             <div
-                node_ref=similar_panel
                 class="grid"
                 data-usage=UiAction::DecisionSimilar.as_str()
                 aria-busy=move || similar.with(Option::is_none).to_string()

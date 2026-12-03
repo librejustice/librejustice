@@ -11,7 +11,7 @@ use crate::publisher::PacedClient;
 
 const CATALOG: &str = "https://index.jort.tn/catalog";
 const MARKDOWN: &str = "https://ocr.jort.tn/journal-officiel";
-/// On 23/11/2026, 6,400 PDFs and their markdown three seconds apart drew no refusal.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(3);
 
 /// One issue of an edition; `number` is its number in its year on three digits, `010`.

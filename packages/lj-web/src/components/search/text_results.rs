@@ -1255,10 +1255,10 @@ fn TextHit(hit: ArticleSearchHit, index: usize, page: u32, place: String) -> imp
     // → page du texte.
     let is_whole_text = hit.num_key.is_empty();
     let text = lj_vocab::norm_path(&hit.jurisdiction, &hit.code);
-    let href = if is_whole_text {
-        format!("{text}{place}")
-    } else {
-        format!("{text}/{}{place}", hit.num_key)
+    let href = match (&hit.anchor, is_whole_text) {
+        (Some(anchor), _) => format!("{text}{place}#{anchor}"),
+        (None, true) => format!("{text}{place}"),
+        (None, false) => format!("{text}/{}{place}", hit.num_key),
     };
     let position = (page as usize - 1) * SEARCH_PAGE_SIZE as usize + index + 1;
     let numeral = format!("{position:02}");

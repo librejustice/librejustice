@@ -10,7 +10,7 @@ use crate::lebon::LebonCourt;
 
 pub const RGD_SOURCE: &str = "rgd";
 
-/// One post of the listing, as the WordPress REST API serves it.
+/// One post of the Revue générale du droit.
 #[derive(Debug, Clone)]
 pub struct RgdPost {
     pub id: i64,
@@ -87,7 +87,9 @@ pub fn rgd_head(title: &str, terms: &[String]) -> Result<RgdHead, RgdRefused> {
         Regex::new(r"(?i)^\s*(?:(conseil d'[ée]tat|ce)\b|(tribunal des conflits|tc)\b)")
             .expect("regex")
     });
-    let title = title.replace(['\u{2019}', '\u{b4}'], "'");
+    let title = title
+        .replace(['\u{2019}', '\u{b4}'], "'")
+        .replace('\u{b8}', ",");
     let court = if terms.iter().any(|t| t == "tribunal-conflits") {
         LebonCourt::Tc
     } else if terms.iter().any(|t| t.starts_with("conseil-etat")) {
@@ -123,28 +125,37 @@ pub fn rgd_head(title: &str, terms: &[String]) -> Result<RgdHead, RgdRefused> {
     }
     .to_string();
     let (formation, kind) = formation(court, terms, &title[..whole.start()]);
-    let mut tail = title[whole.end()..]
+    let tail = title[whole.end()..]
         .trim_start_matches([',', ' ', '.'])
         .to_string();
     let (mut recueil_page, mut tables_page, mut publication) = (None, None, None);
-    while let Some((rest, mark)) = strip_mark(&tail) {
-        match mark {
-            Mark::Recueil(p) => {
-                recueil_page = recueil_page.or(p);
-                publication = publication.or(Some("A"));
+    let mut strip_marks = |mut tail: String| {
+        while let Some((rest, mark)) = strip_mark(&tail) {
+            match mark {
+                Mark::Recueil(p) => {
+                    recueil_page = recueil_page.or(p);
+                    publication = publication.or(Some("A"));
+                }
+                Mark::Tables(p) => {
+                    tables_page = tables_page.or(p);
+                    publication = publication.or(Some("B"));
+                }
+                Mark::Unpublished => publication = publication.or(Some("C")),
             }
-            Mark::Tables(p) => {
-                tables_page = tables_page.or(p);
-                publication = publication.or(Some("B"));
-            }
-            Mark::Unpublished => publication = publication.or(Some("C")),
+            tail = rest;
         }
-        tail = rest;
-    }
+        tail
+    };
+    static CONCLUSIONS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i),?\s*concl\.\s+[^,]*$").expect("regex"));
+    let tail = strip_marks(tail);
+    let tail = CONCLUSIONS.replace(&tail, "");
     let (rest, numbers) = strip_numbers(&tail, court);
-    let name = rest
+    let rest = strip_marks(rest);
+    let name = CONCLUSIONS.replace(&rest, "");
+    let name = name
         .trim()
-        .trim_matches(|c: char| c == ',' || c == '.' || c == ';' || c.is_whitespace())
+        .trim_matches(|c: char| matches!(c, ',' | '.' | ';' | ':') || c.is_whitespace())
         .to_string();
     Ok(RgdHead {
         court,
@@ -226,52 +237,89 @@ enum Mark {
     Unpublished,
 }
 
-/// The last publication mark of a title's tail, and what is left before it.
+/// The last publication mark of a title's tail, and what is left before it. A lone « T », « rec »,
+/// « non » or « p. 433 » counts after a comma only, where no name ends.
 fn strip_mark(tail: &str) -> Option<(String, Mark)> {
     static MARK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:^|[,;\s(])\s*(?:(publi[ée]e? au (?:recueil|rec\.?)(?: lebon)?)|(mentionn[ée]e? (?:aux|dans les|au) tables?(?: du recueil)?(?: lebon)?)|(in[ée]dite? au (?:recueil|rec\.?)(?: lebon)?)|(?:(rec\.?|recueil|leb\.?|lebon)\s*,?\s*p\.?\s*(\d+))|(?:(t\.|tables?)\s*p\.?\s*(\d+)))\s*[.)]?\s*$")
-            .expect("regex")
+        let recueil = r"(?:recueil|receuil|rec\.?)(?:\s+lebon)?";
+        let pages = r"(?:\s*(?:-|et|,)\s*\d+)*";
+        Regex::new(&format!(
+            r"(?i)(?:(?:^|[,;\s(])\s*(?:(?P<rec>(?:publi[ée]e?|mentionn[ée]e?)\s+(?:au|dans le)\s+{recueil}|recueil\s+lebon)|(?P<tab>(?:publi[ée]e?|pubi[ée]e?|mentionn[ée]e?|[àa] mentionner)\s+(?:aux|dans les|au)\s+tables?(?:\s+du\s+{recueil})?|mentionn[ée]e?\s+aux)|(?P<un>non\s+publi[ée]e?(?:\s+au\s+{recueil})?|ind?[ée]dite?(?:\s+au\s+{recueil})?)|(?:rec\.?|recueil|leb\.?|lebon)\s*,?\s*(?:\d{{4}}\s*-\s*\d{{4}}\s+)?(?:p?\.\s*|p\s*)?(?P<recp>\d+){pages}|(?:(?:(?:rec\.?|recueil)\s*,?\s*)?(?:t\.?|tables?)|mentionn[ée]e?\s+aux\s+tables?)\s*,?\s*(?:p\.?\s*)?(?P<tabp>\d+){pages})|,\s*(?:(?P<t>t)|(?P<r>rec|recueil|publi[ée]e?)|(?P<n>non)|p\.\s*(?P<pp>\d+){pages}))\s*[.)]?\s*$"
+        ))
+        .expect("regex")
     });
     let c = MARK.captures(tail)?;
     let rest = tail[..c.get(0).expect("match").start()].to_string();
-    let page = |i: usize| c.get(i).and_then(|m| m.as_str().parse().ok());
-    let mark = if c.get(1).is_some() {
+    let page = |name: &str| c.name(name).and_then(|m| m.as_str().parse().ok());
+    let has = |name: &str| c.name(name).is_some();
+    let mark = if has("rec") || has("r") {
         Mark::Recueil(None)
-    } else if c.get(2).is_some() {
+    } else if has("tab") || has("t") {
         Mark::Tables(None)
-    } else if c.get(3).is_some() {
+    } else if has("un") || has("n") {
         Mark::Unpublished
-    } else if c.get(4).is_some() {
-        Mark::Recueil(page(5))
+    } else if has("recp") || has("pp") {
+        Mark::Recueil(page("recp").or(page("pp")))
     } else {
-        Mark::Tables(page(7))
+        Mark::Tables(page("tabp"))
     };
     Some((rest, mark))
 }
 
-/// The numbers closing a title's tail (« requête numéro 41221 », « n° C3412 », « numéros 222194 et
-/// 222195 », a bare « 384608 »), and what is left before them. An empty « requête numéro » goes.
+/// The docket numbers a title's tail writes (« requête numéro 41221 », « req. n°98647 et n°98820 »,
+/// « numéro de requête 371554 », « n° C3412 », « numéros 41971 41972 », « n°401 214 »), wherever
+/// they sit between its commas, else bare numbers standing alone between two or closing the name; and
+/// what is left once they are taken out. An empty « requête numéro » goes.
 fn strip_numbers(tail: &str, court: LebonCourt) -> (String, Vec<String>) {
-    static NUMBERS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)[,\s]*(?:(?:requ[êe]tes?|req\.?|d[ée]cisions?|pourvois?|recours|avis)\s*)?(?:num[ée]ros?|n°s?|nos?\.?)\s*((?:[A-Z]?\s?\d[\d. ]*\w*(?:\s*(?:,|et|-)\s*)?)*)\s*$")
-            .expect("regex")
+    static DOCKET: LazyLock<Regex> = LazyLock::new(|| {
+        let num = r"(?:num[ée]ros?|numr[ée]ro|nuemor|n[°˚º]s?|nos?\.?)";
+        let token = r"[A-Z]?\s?\d(?:[\d.]|\s\d)*";
+        let list = format!(
+            r"{token}(?:\s*(?:,|;|et|-|à)\s*(?:{num}\s*)?{token})*(?:\s+et\s+(?:autres|a\.))?"
+        );
+        let request = r"(?:requ[êe]te?s?|reqûete|req\.?)";
+        Regex::new(&format!(
+            r"(?i)(?:^|[,\s])\s*(?:(?:(?:{request}|d[ée]cisions?|pourvois?|recours|avis)\s*{num}|{num}\s*(?:de\s+)?requ[êe]tes?)\s*,?\s*(?:(?P<a>{list})|,|$)|{request}\s+(?P<b>{list}))|(?:^|,)\s*{num}\s*(?P<c>{list})|\s{num}\s*(?P<d>{list})\s*$"
+        ))
+        .expect("regex")
     });
     static ONE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bC?\d[\d. ]*\d|\bC?\d").expect("regex"));
-    static BARE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?:^|,)\s*(C?\d{4,7})\s*$").expect("regex"));
-    let Some(c) = NUMBERS.captures(tail).or_else(|| BARE.captures(tail)) else {
+        LazyLock::new(|| Regex::new(r"\bC?(?:\d{1,3}(?:[. ]\d{3})+\b|\d+)").expect("regex"));
+    static BARE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:^|,)\s*(?P<a>C?\d{4,7}(?:\s+\d{4,7})*)\s*(?:,|$)|\s(?P<b>\d{5,7}(?:\s+\d{5,7})*)\s*$")
+                .expect("regex")
+    });
+    let mut found: Vec<_> = DOCKET.captures_iter(tail).collect();
+    if found.is_empty() {
+        found.extend(BARE.captures(tail));
+    }
+    if found.is_empty() {
         return (tail.to_string(), Vec::new());
-    };
-    let numbers = ONE
-        .find_iter(c.get(1).map_or("", |m| m.as_str()))
-        .map(|m| docket(m.as_str(), court))
-        .filter(|n| !n.is_empty())
-        .collect();
-    (
-        tail[..c.get(0).expect("match").start()].to_string(),
-        numbers,
-    )
+    }
+    let mut numbers: Vec<String> = Vec::new();
+    let mut rest = String::with_capacity(tail.len());
+    let mut at = 0;
+    for c in &found {
+        let whole = c.get(0).expect("match");
+        rest.push_str(&tail[at..whole.start()]);
+        rest.push(',');
+        at = whole.end();
+        let list = ["a", "b", "c", "d"].iter().find_map(|g| c.name(g));
+        for n in ONE.find_iter(list.map_or("", |m| m.as_str())) {
+            let n = docket(n.as_str(), court);
+            if !n.is_empty() && !numbers.contains(&n) {
+                numbers.push(n);
+            }
+        }
+    }
+    rest.push_str(&tail[at..]);
+    let rest = rest
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (rest, numbers)
 }
 
 /// A number as the registry writes it, digits alone, a Tribunal des conflits letter kept (`C3412`).
@@ -347,6 +395,70 @@ mod tests {
     }
 
     #[test]
+    fn a_docket_written_anywhere_in_the_tail_leaves_the_name() {
+        type Case<'a> = (
+            &'a str,
+            &'a str,
+            &'a [&'a str],
+            Option<u32>,
+            Option<u32>,
+            Option<&'a str>,
+        );
+        let cases: [Case; 13] = [
+            ("Conseil d’Etat, SSR., 8 août 2008, Assistance publique Hôpitaux de Marseille, requête numéro 272033, publié aux tables",
+                "Assistance publique Hôpitaux de Marseille", &["272033"], None, None, Some("B")),
+            ("Conseil d’Etat, Section, 29 avril 1987, requête numéro 61015, Banque populaire de la région économique de Strasbourg, rec. p. 58",
+                "Banque populaire de la région économique de Strasbourg", &["61015"], Some(58), None, Some("A")),
+            ("CE, Ass., 5 mai 1976, Safer d’Auvergne contre Bernette, req. n°98647 et n°98820",
+                "Safer d'Auvergne contre Bernette", &["98647", "98820"], None, None, None),
+            ("CE, Ass., 23 novembre 1984, Roujansky et autres, req. n°60106 et autres",
+                "Roujansky et autres", &["60106"], None, None, None),
+            ("Conseil d’Etat, SSR., 9 février 2005, Centre hospitalier Emile Y, requête numéro 255990, non publié au recueil",
+                "Centre hospitalier Emile Y", &["255990"], None, None, Some("C")),
+            ("Conseil d’Etat, ORD, 1 mai 1822, Laffitte, requête numéro 5363, Rec. 1821-1825 p. 202",
+                "Laffitte", &["5363"], Some(202), None, Some("A")),
+            ("Tribunal des conflits, 22 janvier 1955, Naliato c/ État n° 1511",
+                "Naliato c/ État", &["1511"], None, None, None),
+            ("Conseil d’Etat, du 23 octobre 1970, Clot et société Orefice 73763 76415, publié au recueil Lebon",
+                "Clot et société Orefice", &["73763", "76415"], None, None, Some("A")),
+            ("Conseil d’Etat, Assemblée, 16 novembre 1956, Villa, 25627, p. 433",
+                "Villa", &["25627"], Some(433), None, Some("A")),
+            ("Conseil d’Etat, SSR., 31 juillet 1996, Gotti, requête numéro 167686, T. p. 797-884",
+                "Gotti", &["167686"], None, Some(797), Some("B")),
+            ("CE, Juge des référés, 12 mars 2014, Kaibo, requête numéro, 375956, publié au recueil",
+                "Kaibo", &["375956"], None, None, Some("A")),
+            ("Conseil d’Etat, Section, 11 janvier 1935, Colombino, rec. p. 44",
+                "Colombino", &[], Some(44), None, Some("A")),
+            ("Conseil d'Etat, 3 mai 1950, Ministre de l'intérieur c. M. T.",
+                "Ministre de l'intérieur c. M. T", &[], None, None, None),
+        ];
+        for (title, name, numbers, recueil, tables, publication) in cases {
+            let h = head(title, &[]);
+            assert_eq!(
+                (
+                    h.name.as_deref(),
+                    h.numbers.as_slice(),
+                    h.recueil_page,
+                    h.tables_page,
+                    h.publication
+                ),
+                (
+                    Some(name),
+                    numbers
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .as_slice(),
+                    recueil,
+                    tables,
+                    publication
+                ),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
     fn the_titles_shapes_across_eras() {
         type Case<'a> = (
             &'a str,
@@ -358,7 +470,7 @@ mod tests {
             Option<u32>,
             Option<&'a str>,
         );
-        let cases: [Case; 8] = [
+        let cases: [Case; 9] = [
             (
                 "Conseil d’Etat, 1 février 1901, Descroix et autres boulangers de Poitiers, publié au recueil",
                 &["conseil-etat"],
@@ -439,6 +551,16 @@ mod tests {
                 None,
                 Some("A"),
             ),
+            (
+                "Conseil d’Etat, Assemblée, 28 mai 1954, Barel et a., requêtes numéros 28238 28493 28524 30237 30256, publié au recueil",
+                &["conseil-etat", "conseil-etat-assemblee"],
+                "1954-05-28",
+                "Barel et a",
+                &["28238", "28493", "28524", "30237", "30256"],
+                None,
+                None,
+                Some("A"),
+            ),
         ];
         for (title, terms, date, name, numbers, recueil, tables, publication) in cases {
             let h = head(title, terms);
@@ -477,6 +599,22 @@ mod tests {
         ] {
             assert_eq!(head(title, &[]).date, date, "{title}");
         }
+        for title in [
+            "Conseil d’Etat, Section, 27 janvier 1961, Sieur X., requête numéro 38661, concl. J. Kahn, Rec. p. 60",
+            "Conseil d’Etat, 17 février 1888, Sieur X., concl. Levavasseur de Précourt, requête numéro 38661, Rec. p. 148",
+        ] {
+            let h = head(title, &[]);
+            assert_eq!(
+                (h.name.as_deref(), h.numbers.as_slice()),
+                (Some("Sieur X"), &["38661".to_string()][..]),
+                "{title}"
+            );
+        }
+        let h = head(
+            "CE, 20 mars 2000, Ministre de l’emploi et de la solidarité, n° 198.097",
+            &[],
+        );
+        assert_eq!(h.numbers, ["198097"]);
         let h = head("Tribunal des Conflits, 15 février 2010,Taharu, requête numéro C3722, publié au recueil", &[]);
         assert_eq!(
             (h.court, h.numbers),

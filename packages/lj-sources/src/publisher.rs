@@ -1,6 +1,5 @@
-//! A client for an official publisher read through the egress proxy: one request at a time, two
-//! seconds apart unless the publisher asks for more, under the LibreJusticeBot user agent,
-//! pausing when the publisher refuses.
+//! A client for an official publisher: one request at a time, paced, under the LibreJusticeBot
+//! user agent, pausing when the publisher refuses.
 
 use std::error::Error as _;
 use std::fmt;
@@ -125,9 +124,9 @@ impl PacedClient {
 
     fn build(proxy: &str, publisher: &'static str, cookies: bool) -> Result<Self> {
         if proxy.is_empty() {
-            return Err(SourceError::Invalid(format!(
-                "{publisher} is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-            )));
+            return Err(SourceError::Invalid(
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
+            ));
         }
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)

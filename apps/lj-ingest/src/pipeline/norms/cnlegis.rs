@@ -42,8 +42,7 @@ const KINDS: [&str; 13] = [
     "Délibération",
     "Déclaration",
 ];
-/// A daily run lists the newest hundred of each type: on 18/11/2026 they reach back seven months
-/// for the decrees, the busiest type.
+/// A daily run lists the newest hundred of each type.
 const DAILY_TEXTS: usize = 100;
 /// Fewer characters a page than this, and a PDF is a scan.
 const NATIVE_CHARS_PER_PAGE: usize = 200;
@@ -495,7 +494,7 @@ impl Run<'_> {
             Some(tenant) => Some((
                 Ocr::tenants(&repo, tenant)
                     .await?
-                    .ok_or_else(|| anyhow!("no Vibe key in the pool for the tenants {tenant:?}"))?,
+                    .ok_or_else(|| anyhow!("no OCR key in the pool for the tenants {tenant:?}"))?,
                 crate::config::Settings::from_env()?.bucket()?,
             )),
             None => None,

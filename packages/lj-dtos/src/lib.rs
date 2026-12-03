@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 
 use lj_vocab::{
-    JOURNAL_FOND_BODACC, JOURNAL_FOND_JO, JOURNAL_FOND_JOAFE, JOURNAL_FOND_MARCHE, JOURNAL_FOND_RAA,
+    JOURNAL_FOND_ACTES, JOURNAL_FOND_BODACC, JOURNAL_FOND_JO, JOURNAL_FOND_JOAFE,
+    JOURNAL_FOND_MARCHE, JOURNAL_FOND_RAA,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1626,12 +1627,9 @@ pub struct LawArticleResponse {
     /// fin de page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commentaires: Vec<Commentaire>,
-    /// Travaux parlementaires (zéro ingest) : une ligne par loi modificatrice de
-    /// l'article, `href` composé
-    /// `https://www.legifrance.gouv.fr/jorf/id/{JORFTEXT}` (bloc « Travaux
-    /// préparatoires » et dossiers législatifs servis par Légifrance).
+    /// One line per law that created, modified or repealed the article, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub travaux_parlementaires: Vec<LinkedTextRef>,
+    pub travaux_parlementaires: Vec<LegislativeRef>,
     /// Where and when the served version applies for the reader's place, read
     /// from the compiled states. Absent while the text has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1709,6 +1707,20 @@ pub struct LinkedTextRef {
     pub date: Option<String>,
 }
 
+/// A law that created, modified or repealed an article: `href` leads to its legislative dossier
+/// when the base holds one, `source_url` then to the law in the JO on Légifrance, which `href`
+/// gives otherwise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LegislativeRef {
+    pub label: String,
+    pub href: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+}
+
 /// Article voisin pour le contexte de lecture : numéro + état, sans corps
 /// (clic = navigation `/norm/{juris}/{code}/{numKey}`). `current` = l'article de la
 /// page. `numKey` = clé canonique pour le lien ; `num` = affichage.
@@ -1753,6 +1765,116 @@ pub struct ArticleModification {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_href: Option<String>,
     pub items: Vec<ModificationItem>,
+}
+
+/// A parliamentary document at `/norm/fr/{slug}`, its passages in order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParliamentDocument {
+    pub slug: String,
+    pub title: String,
+    /// `an` or `senat`.
+    pub chamber: String,
+    pub chamber_name: String,
+    pub kind_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dated: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fate: Option<String>,
+    /// The document's page at its chamber.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Its dossier, linked to the dossier's page once it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dossier: Option<LinkedTextRef>,
+    /// The law the dossier gave, once promulgated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub law: Option<LinkedTextRef>,
+    pub passages: Vec<ParliamentPassage>,
+}
+
+/// What `/parliament/{slug}` serves: a document or a dossier.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ParliamentPage {
+    Document(ParliamentDocument),
+    Dossier(ParliamentDossier),
+}
+
+/// A legislative dossier at `/norm/fr/{slug}`: its procedure by stage, else its documents by date.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParliamentDossier {
+    pub slug: String,
+    pub title: String,
+    pub kind_label: String,
+    pub state_label: String,
+    /// The day its law was signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+    /// The chamber it was filed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_in: Option<String>,
+    /// `17e législature`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub law: Option<LinkedTextRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<ParliamentStage>,
+    /// The documents no act names, oldest first: a Sénat dossier's all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<LinkedTextRef>,
+}
+
+/// A stage of the procedure, `Sénat, première lecture`, its committee and rapporteurs, its lines.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParliamentStage {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub people: Option<String>,
+    pub steps: Vec<ParliamentStep>,
+}
+
+/// A line of a stage: its documents linked, a sitting at the dossier's first passage, else what
+/// happened in `note`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParliamentStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// The last day of a span, the amendments'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<LinkedTextRef>,
+    /// `38 amendements, dont 15 adoptés`, `compte rendu, passages du dossier`, `modifiée`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Its anchor on the document's page is `p{rank}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParliamentPassage {
+    pub rank: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// The heading's depth by its numbering, 1 for a part or a chapter to 5.
+    pub depth: u8,
+    /// A sitting's speakers by name, each speech in `text` opening with one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speakers: Vec<String>,
+    pub text: String,
 }
 
 /// Sommaire d'un code LEGI. `code` = `code_court` (slug).
@@ -1818,6 +1940,9 @@ pub struct LawCodeSummary {
     /// The texts read with it: the other part of its code, the old or the new code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub companions: Vec<LinkedTextRef>,
+    /// The legislative dossiers that gave it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dossiers: Vec<LinkedTextRef>,
 }
 
 /// The blocks of a JO text outside its articles, and the issue that carried it.
@@ -1994,6 +2119,9 @@ pub struct ArticleSearchHit {
     /// The end of the version served, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub valid_to: Option<String>,
+    /// A parliamentary passage's anchor on its document's page, `p12`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
 }
 
 /// Answer of `/internal/search-textes`: a page of hits, and the exact total and
@@ -2079,7 +2207,7 @@ pub struct ArticleSearchFacets {
     pub source: Vec<FacetChoice>,
     /// The scope: `norme` | `doctrine_administrative` | `information_publique` |
     /// `travaux_parlementaires`, summed by the API from the `nature` buckets, with no column of its own.
-    /// With no scope stated the parliamentary work is counted here and left out of the hits and the other axes.
+    /// With no scope stated the parliamentary work and the company agreements are counted here and left out of the hits and the other axes.
     #[serde(default)]
     pub scope: Vec<FacetChoice>,
     /// Every jurisdiction path the hits sit on, an order and each level of a
@@ -3072,6 +3200,7 @@ pub fn journal_fond_label(fond: &str) -> Option<&'static str> {
         JOURNAL_FOND_JOAFE => Some("Journal officiel des associations"),
         JOURNAL_FOND_JO => Some("Journaux officiels"),
         JOURNAL_FOND_RAA => Some("Recueils des actes administratifs"),
+        JOURNAL_FOND_ACTES => Some("Actes des collectivités"),
         _ => None,
     }
 }
@@ -3084,6 +3213,7 @@ pub fn journal_acteur_role(fond: &str) -> &'static str {
         JOURNAL_FOND_BODACC => "Entreprise",
         JOURNAL_FOND_JOAFE => "Association",
         JOURNAL_FOND_JO | JOURNAL_FOND_RAA => "Émetteur",
+        JOURNAL_FOND_ACTES => "Collectivité",
         _ => "Acheteur",
     }
 }

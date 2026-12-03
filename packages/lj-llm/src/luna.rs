@@ -1,18 +1,8 @@
-//! Summaries through a ChatGPT subscription seat, on the codex responses route,
-//! reached at ChatGPT itself or through a relay that holds the seats.
+//! Summaries on the responses route, at its default base or at a relay's.
 //!
-//! The ceiling is neither requests nor tokens but value spent in a rolling
-//! window, counted per SEAT and not per workspace: seats sharing an
-//! `account_id` consume separately. The caller hands the seats in the order it
-//! wants them served and this file keeps it, a refused seat being parked until
-//! the reset it announces. An even rotation would waste the capacity of a seat
-//! whose window expires while the others keep theirs to the end of the week.
-//!
-//! Two properties of the route decide the shape below. It refuses `stream:
-//! false`, so the body arrives as server-sent events and is read whole rather
-//! than incrementally, the answer being one short summary. And it caches the
-//! prefix only for a stable routing key: under `prompt_cache_key`, never under a
-//! fresh `session_id`.
+//! Seats are served in the order the caller hands them, a refused one parked until
+//! the reset it announces. The route refuses `stream: false`, so the body arrives as
+//! server-sent events and is read whole; the prefix is cached under `prompt_cache_key`.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -25,44 +15,38 @@ use serde_json::{json, Value};
 use crate::ratelimit::{now_unix, Ledger, Quota, Reservation};
 use crate::{codex, oauth};
 
-/// ChatGPT's own route; a seat naming no other is spent there.
+/// Route of a seat that names no other.
 pub const DEFAULT_URL: &str = "https://chatgpt.com/backend-api/codex";
 
 /// Longest wait a caller is asked to hold rather than being handed back its job.
-/// Above the minute a throttle parks every seat for when a batch opens all at once.
 const MAX_WAIT_S: f64 = 90.0;
 
 /// Seeds of the bucket. They only keep the first wave from being blind; the
 /// bucket learns from the outcomes.
 const SEED_RATE_PER_MIN: f64 = 60.0;
 const SEED_LATENCY_S: f64 = 8.0;
-/// Never corrected, the door announcing no token counter, so it is a ceiling and
-/// not a seed. It sits above the service's own throttle of a seat, which paces
-/// the rest.
+/// A ceiling rather than a seed: the route reports no token counter.
 const SEED_TOKENS_PER_MIN: u32 = 2_000_000;
 
-/// Park of a throttled seat that states no `retry-after`: the wait the one throttle
-/// quoted in the Codex issues asked for.
+/// Park of a throttled seat that states no `retry-after`.
 const THROTTLE_PARK_S: f64 = 60.0;
 
 /// Between two reads of a capped seat's windows, and the park of one whose windows
 /// could not be read.
 const CAP_CHECK_S: f64 = 30.0;
 
-/// What a relay answers once none of its accounts has a window left. It names a
-/// 20 s wait and shows no reset, so the seat rests longer than any caller waits.
+/// What a relay answers once it has nothing left to serve. It shows no reset, so the
+/// seat rests longer than any caller waits.
 const RELAY_SPENT: &str = "usage limit";
 const RELAY_SPENT_PARK_S: f64 = 900.0;
 
 /// Park of a key the door refuses: no renewal can mend it within the run.
 const KEY_REFUSED_PARK_S: f64 = 3600.0;
 
-/// A relay's calls go out this far apart, five a second, the rate its owner grants
-/// us beside its other users.
+/// A relay's calls go out this far apart, five a second.
 const RELAY_GAP_S: f64 = 0.2;
 
-/// Calls a relay holds for us at once, all our processes together: what its owner
-/// grants us beside its other users.
+/// Calls a relay holds at once.
 const RELAY_IN_FLIGHT: usize = 3;
 
 /// A call counted on its seat until it ends, however it ends.
@@ -88,19 +72,19 @@ pub struct LunaSeat {
     /// Base of the responses route, [`DEFAULT_URL`] or a relay's.
     pub url: String,
     pub login: Login,
-    /// Share of each window the seat may fill, its owner keeping the rest.
+    /// Share of each window the seat may fill.
     pub cap_percent: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
 pub enum Login {
-    /// A ChatGPT account's tokens, spent on the workspace `account_id` names.
+    /// An account's OAuth tokens, spent on the workspace `account_id` names.
     Seat {
         account_id: String,
         access_token: String,
         refresh_token: String,
     },
-    /// A relay's key: the relay picks the account and renews its tokens.
+    /// A relay's key; the relay holds the account and its tokens.
     Key(String),
 }
 
@@ -136,11 +120,11 @@ pub enum LunaError {
 impl std::fmt::Display for LunaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy(wait) => write!(f, "luna occupé, {wait:.1} s"),
-            Self::Exhausted => write!(f, "tous les sièges luna sont dans leur fenêtre"),
+            Self::Busy(wait) => write!(f, "luna busy, {wait:.1} s"),
+            Self::Exhausted => write!(f, "every luna seat is inside its window"),
             Self::Status(code) => write!(f, "luna HTTP {code}"),
-            Self::Transport(e) => write!(f, "luna transport : {e}"),
-            Self::Body(e) => write!(f, "luna réponse : {e}"),
+            Self::Transport(e) => write!(f, "luna transport: {e}"),
+            Self::Body(e) => write!(f, "luna answer: {e}"),
         }
     }
 }
@@ -167,8 +151,7 @@ pub struct LunaClient {
     ledger: Ledger,
     refusals: AtomicU64,
     rotations: Mutex<Vec<Rotation>>,
-    /// Same index as `fingerprints`. The door answers a percentage of a window
-    /// and never a value, so a seat's cost is knowable only by counting it here.
+    /// Same index as `fingerprints`: calls served, then tokens billed.
     served: Vec<AtomicU64>,
     spent: Vec<[AtomicU64; 4]>,
     /// Same index as `fingerprints`.
@@ -198,7 +181,7 @@ pub struct SeatSpent {
 impl LunaClient {
     pub fn new(seats: Vec<LunaSeat>) -> anyhow::Result<Self> {
         if seats.is_empty() {
-            anyhow::bail!("aucun siège luna");
+            anyhow::bail!("no luna seat");
         }
         if let Some(seat) = seats
             .iter()
@@ -541,7 +524,7 @@ impl LunaClient {
         let billed = usage.and_then(|u| u32::try_from(u.input + u.output).ok());
         reservation.settle(Quota::default(), billed, now_unix());
         if answer.trim().is_empty() {
-            return Err(LunaError::Body("réponse vide".to_string()));
+            return Err(LunaError::Body("empty answer".to_string()));
         }
         Ok(answer.trim().to_string())
     }
@@ -593,7 +576,7 @@ impl LunaClient {
             .await
             .map_err(|e| LunaError::Transport(e.to_string()))?;
         let Some(access) = fresh.access_token else {
-            return Err(LunaError::Body("refresh sans access_token".to_string()));
+            return Err(LunaError::Body("refresh without access_token".to_string()));
         };
         let refresh = fresh.refresh_token.unwrap_or(old);
         if let Login::Seat {

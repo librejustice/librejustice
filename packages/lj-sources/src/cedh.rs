@@ -27,8 +27,7 @@ use std::time::Duration;
 pub const BASE_URL: &str = "https://hudoc.echr.coe.int";
 /// The European Committee of Social Rights' HUDOC.
 pub const ESC_BASE_URL: &str = "https://hudoc.esc.coe.int";
-/// The rows of one ESC listing page: the whole stock beside the conclusions, 1,702 rows on
-/// 30/11/2026, in one request.
+/// The rows of one ESC listing page: the whole stock beside the conclusions, in one request.
 pub const ESC_PAGE_SIZE: usize = 2_000;
 /// The ESC columns a decision is read with.
 pub const ESC_COLUMNS: &str = "escdcidentifier,escrawdctype,escdclanguage,escdatedec,esctitle,\
@@ -102,11 +101,11 @@ pub struct HudocClient {
 }
 
 impl HudocClient {
-    /// Production client (base [`BASE_URL`]), through the egress gateway.
+    /// Production client (base [`BASE_URL`]).
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "HUDOC is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         Ok(Self::build(
@@ -117,11 +116,11 @@ impl HudocClient {
         ))
     }
 
-    /// The European Committee of Social Rights' library, through the egress gateway.
+    /// The European Committee of Social Rights' library.
     pub fn esc(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "HUDOC ESC is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         Ok(Self::build(
@@ -144,8 +143,6 @@ impl HudocClient {
         proxy: Option<reqwest::Proxy>,
     ) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
-        // No User-Agent. Cloudflare in front of HUDOC waves through what reads as an
-        // HTTP library and challenges the rest.
         let mut http = reqwest::Client::builder();
         if let Some(proxy) = proxy {
             http = http.proxy(proxy);

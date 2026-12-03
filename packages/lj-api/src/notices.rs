@@ -13,6 +13,7 @@ use crate::state::AppState;
 pub async fn notice(state: &AppState, uid: &str) -> Result<PublicationNotice> {
     match uid.split_once(':').ok_or(ApiError::NotFound)? {
         ("raa", id) => raa(state, id.parse().map_err(|_| ApiError::NotFound)?).await,
+        ("actes", id) => acte(state, id.parse().map_err(|_| ApiError::NotFound)?).await,
         ("bodacc", reference) => crate::notices_gazette::bodacc(state, reference).await,
         ("joafe", id) => crate::notices_gazette::joafe(state, id).await,
         (journal, text_uid) => publication(state, journal, text_uid).await,
@@ -49,6 +50,47 @@ async fn raa(state: &AppState, id: i64) -> Result<PublicationNotice> {
         entity: None,
         // A recueil gathers acts naming their addressees, and is not cut act by act.
         individual: true,
+    })
+}
+
+/// A local authority's act: one notice, the authority its issuer.
+async fn acte(state: &AppState, id: i64) -> Result<PublicationNotice> {
+    let conn = state.pool.get().await?;
+    let row = DecisionRepository::new(&conn)
+        .local_act_notice(id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let journal = lj_norm::applicability::journal("ACTES").expect("journals.tsv names the ACTES");
+    Ok(PublicationNotice {
+        uid: format!("actes:{}", row.id),
+        jurisdiction: "FR".to_string(),
+        journal: journal.code.to_string(),
+        journal_label: Some(journal.label.to_string()),
+        language: "fr".to_string(),
+        other_languages: Vec::new(),
+        title: crate::journals_actes::title(
+            row.nature.as_deref(),
+            row.number.as_deref(),
+            row.act_date,
+            row.subject.as_deref(),
+        ),
+        nature: row
+            .nature
+            .as_deref()
+            .and_then(crate::journals_actes::nature_label)
+            .map(str::to_string),
+        nor: None,
+        date_texte: row.act_date.map(|d| d.to_string()),
+        date_publi: None,
+        issuer: Some(row.authority),
+        source_url: row.url,
+        publication: TextPublication::default(),
+        articles: Vec::new(),
+        body: row.body,
+        norm: None,
+        fields: Vec::new(),
+        entity: None,
+        individual: false,
     })
 }
 

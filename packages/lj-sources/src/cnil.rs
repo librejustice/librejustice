@@ -1,4 +1,4 @@
-//! cnil.fr through the egress proxy, one request at a time.
+//! cnil.fr, one request at a time.
 
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ impl CnilClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "cnil.fr is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()
@@ -91,8 +91,7 @@ impl CnilClient {
     /// or unpublished it.
     pub async fn page(&self, path: &str) -> Result<Fetched> {
         let response = self.get(&format!("{SITE}{path}")).await?;
-        // Drupal answers 403 for a node it unpublished; the edge's own refusal carries no
-        // X-Generator.
+        // Drupal answers 403 for a node it unpublished, with its X-Generator.
         let drupal = response
             .headers()
             .get("x-generator")

@@ -10,12 +10,13 @@ use regex::Regex;
 use serde_json::json;
 
 use lj_parse::parliament::{
-    an_adopted_texts, an_document, an_dossier, numbering, Document, Dosleg, Dossier, Law,
+    an_adopted_texts, an_document, an_dossier, an_register_entry, numbering, Document, Dosleg,
+    Dossier, Law,
 };
 use lj_parse::questions::{copy_header, copy_values, Chamber, CopyRow};
 use lj_sources::parliament::{
-    an_dossier_records, an_dossiers_archive, AnRecord, ParliamentClient, AN_REPOSITORY,
-    SENAT_DOSLEG,
+    an_dossier_records, an_dossiers_archive, AnRecord, Members, ParliamentClient,
+    AN_REGISTER_ARCHIVE, AN_REPOSITORY, SENAT_DOSLEG,
 };
 use lj_store::repository::{DecisionRepository, ParliamentDocumentRow, ParliamentDossierRow};
 
@@ -58,7 +59,17 @@ pub async fn sync_parliament(dry_run: bool) -> Result<()> {
         .file(SENAT_DOSLEG, &dosleg)
         .await
         .map_err(|e| anyhow!("Sénat dosleg: {e}"))?;
+    let register = dir.join(AN_REGISTER_ARCHIVE.replace('/', "_"));
+    client
+        .file(&format!("{AN_REPOSITORY}/{AN_REGISTER_ARCHIVE}"), &register)
+        .await
+        .map_err(|e| anyhow!("{AN_REGISTER_ARCHIVE}: {e}"))?;
     let read = tokio::task::spawn_blocking(move || read_all(&archives, &dosleg)).await??;
+    let register = tokio::task::spawn_blocking(move || register_entries(&register)).await??;
+    tracing::info!(
+        entries = register.len(),
+        "parliament: the Assemblée's register read"
+    );
 
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
@@ -112,7 +123,7 @@ pub async fn sync_parliament(dry_run: bool) -> Result<()> {
                 .map(move |id| (id, d.row.uid.as_str()))
         })
         .collect();
-    let (documents, unmatched) = merge_documents(&read, &uid_of);
+    let (documents, unmatched, folded) = merge_documents(&read, &uid_of);
     let mut by_kind: HashMap<(&str, &str), usize> = HashMap::new();
     for d in &documents {
         *by_kind
@@ -128,12 +139,18 @@ pub async fn sync_parliament(dry_run: bool) -> Result<()> {
         documents = documents.len(),
         with_dossier = documents.iter().filter(|d| d.dossier_uid.is_some()).count(),
         unmatched,
+        folded = folded.len(),
         "parliament: documents read"
     );
     if dry_run {
         return Ok(());
     }
 
+    let renamed = repo
+        .upsert_parliament_register(&register)
+        .await
+        .map_err(|e| anyhow!("upsert_parliament_register: {e}"))?;
+    tracing::info!(renamed, "parliament: the Assemblée's register written");
     let changed: Vec<&ParliamentDossierRow> = dossiers
         .iter()
         .filter(|d| d.known != Some(d.row.content_checksum))
@@ -171,8 +188,37 @@ pub async fn sync_parliament(dry_run: bool) -> Result<()> {
         conn.batch_execute("COMMIT").await?;
     }
     tracing::info!(written = changed.len(), "parliament: documents written");
+    let deleted = repo
+        .delete_parliament_documents(&folded)
+        .await
+        .map_err(|e| anyhow!("delete_parliament_documents: {e}"))?;
+    tracing::info!(deleted, "parliament: adopted texts' second editions folded");
+    let absorbed: Vec<(String, String)> = dossiers
+        .iter()
+        .flat_map(|d| d.absorbed.iter().map(|a| (a.clone(), d.row.uid.clone())))
+        .collect();
+    let folded = repo
+        .fold_parliament_dossiers(&absorbed)
+        .await
+        .map_err(|e| anyhow!("fold_parliament_dossiers: {e}"))?;
+    tracing::info!(
+        folded,
+        "parliament: dossiers of one procedure folded into one"
+    );
     assign_parliament_slugs(&repo).await?;
     Ok(())
+}
+
+/// Each actor's and organ's uid and name in the Assemblée's register archive.
+fn register_entries(zip: &Path) -> Result<Vec<(String, String)>> {
+    let mut members = Members::open(zip, ".json")?;
+    let mut entries = Vec::new();
+    while let Some((name, bytes)) = members.next_member()? {
+        let record: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| anyhow!("{name}: {e}"))?;
+        entries.extend(an_register_entry(&record));
+    }
+    Ok(entries)
 }
 
 fn read_all(archives: &[PathBuf], dosleg: &Path) -> Result<Read> {
@@ -246,6 +292,8 @@ struct MergedDossier {
     row: ParliamentDossierRow,
     law: Option<Law>,
     known: Option<u64>,
+    /// The base's other dossiers of this procedure, folded into `row`.
+    absorbed: Vec<String>,
 }
 
 pub(super) fn chrono_date(d: jiff::civil::Date) -> Option<NaiveDate> {
@@ -276,16 +324,22 @@ fn merge_dossiers(read: &Read, known: &[(String, Vec<String>, u64)]) -> Vec<Merg
         .chain(read.senat_dossiers.iter().map(|d| (d, "senat")))
         .collect();
     let mut parent: Vec<usize> = (0..all.len()).collect();
-    let mut first: HashMap<&str, usize> = HashMap::new();
+    let mut first: HashMap<String, usize> = HashMap::new();
     for (i, (d, _)) in all.iter().enumerate() {
-        for id in &d.ids {
-            match first.get(id.as_str()) {
+        // Each chamber records some procedures under an id the other never names; the law they gave joins them.
+        let law = d
+            .law
+            .as_ref()
+            .and_then(|l| l.number.as_deref())
+            .map(|n| format!("loi {}", n.trim()));
+        for key in d.ids.iter().cloned().chain(law) {
+            match first.get(&key) {
                 Some(&j) => {
                     let (a, b) = (root(&mut parent, i), root(&mut parent, j));
                     parent[a] = b;
                 }
                 None => {
-                    first.insert(id, i);
+                    first.insert(key, i);
                 }
             }
         }
@@ -303,29 +357,52 @@ fn merge_dossiers(read: &Read, known: &[(String, Vec<String>, u64)]) -> Vec<Merg
                 .map(move |id| (id, (uid.as_str(), *checksum)))
         })
         .collect();
+    let mut clusters: Vec<Vec<(&Dossier, &str)>> = clusters
+        .into_values()
+        .map(|members| {
+            let mut members: Vec<(&Dossier, &str)> = members.iter().map(|&i| all[i]).collect();
+            members.sort_by(|a, b| (a.1 != "an", &a.0.ids[0]).cmp(&(b.1 != "an", &b.0.ids[0])));
+            members
+        })
+        .collect();
+    clusters
+        .sort_by(|a, b| (a[0].1 != "an", &a[0].0.ids[0]).cmp(&(b[0].1 != "an", &b[0].0.ids[0])));
+    let cluster_ids: Vec<BTreeSet<&str>> = clusters
+        .iter()
+        .map(|members| {
+            members
+                .iter()
+                .flat_map(|(d, _)| d.ids.iter().map(String::as_str))
+                .collect()
+        })
+        .collect();
+    // A row the base holds that the source now reads as several procedures stays with the one
+    // that names its uid, the others minting their own.
+    let mut keeper: HashMap<&str, usize> = HashMap::new();
+    for (c, ids) in cluster_ids.iter().enumerate() {
+        for (uid, _) in ids.iter().filter_map(|id| held.get(id)) {
+            let at = keeper.entry(uid).or_insert(c);
+            if ids.contains(uid) {
+                *at = c;
+            }
+        }
+    }
     let mut out = Vec::new();
-    for members in clusters.into_values() {
-        let mut members: Vec<(&Dossier, &str)> = members.iter().map(|&i| all[i]).collect();
-        members.sort_by(|a, b| (a.1 != "an", &a.0.ids[0]).cmp(&(b.1 != "an", &b.0.ids[0])));
+    for (c, (members, ids)) in clusters.into_iter().zip(cluster_ids).enumerate() {
         let (lead, source) = members[0];
-        let ids: BTreeSet<&str> = members
+        let mut owners: Vec<(&str, u64)> = ids
             .iter()
-            .flat_map(|(d, _)| d.ids.iter().map(String::as_str))
+            .filter_map(|id| held.get(id))
+            .filter(|(uid, _)| keeper[uid] == c)
+            .copied()
             .collect();
-        let mut owners: Vec<(&str, u64)> =
-            ids.iter().filter_map(|id| held.get(id)).copied().collect();
         owners.sort();
         owners.dedup();
-        if owners.len() > 1 {
-            tracing::warn!(
-                ?owners,
-                "parliament: one procedure under two dossiers of the base"
-            );
-        }
         let uid = owners
             .first()
             .map_or(lead.ids[0].as_str(), |(uid, _)| uid)
             .to_string();
+        let absorbed: Vec<String> = owners.iter().skip(1).map(|(u, _)| u.to_string()).collect();
         let law = members
             .iter()
             .fold(None::<Law>, |acc, (d, _)| match (acc, &d.law) {
@@ -351,6 +428,23 @@ fn merge_dossiers(read: &Read, known: &[(String, Vec<String>, u64)]) -> Vec<Merg
             .map(|id| id.to_string())
             .collect();
         let known = owners.first().filter(|(u, _)| *u == uid).map(|(_, c)| *c);
+        let procedure = json!(members
+            .iter()
+            .find(|(d, _)| !d.procedure.is_empty())
+            .map_or(&[][..], |(d, _)| d.procedure.as_slice())
+            .iter()
+            .map(|s| json!({
+                "stage": s.stage,
+                "stage_label": s.stage_label,
+                "code": s.code,
+                "label": s.label,
+                "date": s.dated.and_then(chrono_date),
+                "organ": s.organ,
+                "rapporteurs": s.rapporteurs,
+                "texts": s.texts,
+                "outcome": s.outcome,
+            }))
+            .collect::<Vec<_>>());
         let mut row = ParliamentDossierRow {
             uid,
             aliases,
@@ -361,11 +455,12 @@ fn merge_dossiers(read: &Read, known: &[(String, Vec<String>, u64)]) -> Vec<Merg
             closed: closed.and_then(chrono_date),
             law_text_uid: None,
             source: source.to_string(),
+            procedure,
             content_checksum: 0,
         };
         row.content_checksum = xxhash_rust::xxh3::xxh3_64(
             format!(
-                "{:?}{:?}{}{}{}{:?}{:?}{}",
+                "{:?}{:?}{}{}{}{:?}{:?}{}{}",
                 row.aliases,
                 law,
                 row.title,
@@ -373,21 +468,42 @@ fn merge_dossiers(read: &Read, known: &[(String, Vec<String>, u64)]) -> Vec<Merg
                 row.state,
                 row.opened,
                 row.closed,
-                row.source
+                row.source,
+                row.procedure
             )
             .as_bytes(),
         );
-        out.push(MergedDossier { row, law, known });
+        out.push(MergedDossier {
+            row,
+            law,
+            known,
+            absorbed,
+        });
     }
     out.sort_by(|a, b| a.row.uid.cmp(&b.row.uid));
     out
 }
 
-/// Every document under its chamber's id, a Sénat one the Assemblée names taking that uid as an alias.
+/// Every document under its chamber's id, a Sénat one the Assemblée names taking that uid as an alias,
+/// and an adopted text's `TAP` edition folded into its `BTA` one; the `TAP` uids folded.
 fn merge_documents(
     read: &Read,
     dossier: &HashMap<&str, &str>,
-) -> (Vec<ParliamentDocumentRow>, usize) {
+) -> (Vec<ParliamentDocumentRow>, usize, Vec<String>) {
+    let uids: HashSet<&str> = read
+        .an_documents
+        .iter()
+        .map(|d| d.ids[0].as_str())
+        .collect();
+    let mut editions: HashMap<String, Vec<String>> = HashMap::new();
+    for d in &read.an_documents {
+        let uid = &d.ids[0];
+        let bta = uid.replacen("TAP", "BTA", 1);
+        if bta != *uid && uids.contains(bta.as_str()) {
+            editions.entry(bta).or_default().push(uid.clone());
+        }
+    }
+    let folded: BTreeSet<String> = editions.values().flatten().cloned().collect();
     let mut senat_keys: HashMap<(Chamber, String, bool, u32), Vec<usize>> = HashMap::new();
     for (i, d) in read.senat_documents.iter().enumerate() {
         if d.chamber == Chamber::Senat {
@@ -409,7 +525,11 @@ fn merge_documents(
             }
             continue;
         }
-        documents.push(row(d, &[], "an", dossier));
+        if folded.contains(&d.ids[0]) {
+            continue;
+        }
+        let extra = editions.get(&d.ids[0]).map_or(&[][..], Vec::as_slice);
+        documents.push(row(d, extra, "an", dossier));
     }
     for (i, d) in read.senat_documents.iter().enumerate() {
         let extra = aliases.get(&i).map_or(&[][..], Vec::as_slice);
@@ -417,7 +537,7 @@ fn merge_documents(
     }
     let mut seen = HashSet::new();
     documents.retain(|d| seen.insert(d.uid.clone()));
-    (documents, unmatched)
+    (documents, unmatched, folded.into_iter().collect())
 }
 
 fn row(
@@ -530,6 +650,95 @@ impl<'a> LawResolver<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dossier(ids: &[&str], law: Option<&str>) -> Dossier {
+        Dossier {
+            ids: ids.iter().map(|i| i.to_string()).collect(),
+            title: ids[0].to_string(),
+            kind: "pjl".to_string(),
+            state: "promulgated".to_string(),
+            opened: None,
+            closed: None,
+            law: law.map(|n| Law {
+                number: Some(n.to_string()),
+                nor: None,
+                jorftext: None,
+                signed: None,
+            }),
+            procedure: Vec::new(),
+        }
+    }
+
+    /// A procedure each chamber holds under an id the other never names is one dossier when
+    /// both name the same law, the base's second row absorbed into the first.
+    #[test]
+    fn two_chambers_dossiers_of_one_law_are_one_dossier() {
+        let read = Read {
+            an_dossiers: vec![
+                dossier(&["DLR5L15N39206"], Some("2020-365")),
+                dossier(&["DLR5L15N39207"], Some("2020-366")),
+            ],
+            an_documents: Vec::new(),
+            senat_dossiers: vec![dossier(&["pjl19-377"], Some("2020-365  "))],
+            senat_documents: Vec::new(),
+        };
+        let known = [
+            ("DLR5L15N39206".to_string(), Vec::new(), 1),
+            ("pjl19-377".to_string(), Vec::new(), 2),
+        ];
+        let merged = merge_dossiers(&read, &known);
+        let summary: Vec<(&str, &[String], &[String])> = merged
+            .iter()
+            .map(|d| (d.row.uid.as_str(), &d.row.aliases[..], &d.absorbed[..]))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "DLR5L15N39206",
+                    &["pjl19-377".to_string()][..],
+                    &["pjl19-377".to_string()][..]
+                ),
+                ("DLR5L15N39207", &[][..], &[][..]),
+            ]
+        );
+    }
+
+    /// A row the base fused from two procedures the source now reads apart stays with the one
+    /// that names its uid; the other takes its own, and nothing is absorbed.
+    #[test]
+    fn a_fused_dossier_splits_when_the_source_reads_two_procedures() {
+        let read = Read {
+            an_dossiers: vec![dossier(&["DLR5L15N36418", "pjl17-324"], Some("2021-1"))],
+            an_documents: Vec::new(),
+            senat_dossiers: vec![
+                dossier(&["pjl17-324"], None),
+                dossier(&["pjl14-359"], Some("2016-1087")),
+            ],
+            senat_documents: Vec::new(),
+        };
+        let known = [(
+            "DLR5L15N36418".to_string(),
+            vec!["pjl14-359".to_string(), "pjl17-324".to_string()],
+            1,
+        )];
+        let merged = merge_dossiers(&read, &known);
+        let summary: Vec<(&str, &[String], &[String])> = merged
+            .iter()
+            .map(|d| (d.row.uid.as_str(), &d.row.aliases[..], &d.absorbed[..]))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("DLR5L15N36418", &["pjl17-324".to_string()][..], &[][..]),
+                ("pjl14-359", &[][..], &[][..]),
+            ]
+        );
+        assert_eq!(
+            merged.iter().map(|d| d.known).collect::<Vec<_>>(),
+            [Some(1), None]
+        );
+    }
 
     /// The Sénat's link to a rectificatif and the number both name the law.
     #[test]

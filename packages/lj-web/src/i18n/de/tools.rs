@@ -23,7 +23,7 @@ pub const TOOLS: ToolsUi = ToolsUi {
     },
     quantum: ToolCopy {
         title: "Personenschaden in Frankreich",
-        body: "Die Beträge, die französische Gerichte für jeden Posten des Personenschadens zusprechen, aus dem Text der Entscheidungen erhoben, mit ihren Medianen und Quartilen nach Alter, Satz, Gericht oder Jahr.",
+        body: "Wie viel die Gerichte für jeden Schaden zusprechen, nach ihren Entscheidungen.",
     },
     contribute: ToolCopy {
         title: "Entscheid einreichen",

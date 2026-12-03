@@ -68,12 +68,10 @@ impl Engines {
 const GEMINI_MAX_OUTPUT_TOKENS: u32 = 16_000;
 
 /// A model a run may spend, each writing with the engines of the current
-/// generation, until its quota refuses.
+/// generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Model {
-    // No collage on gemini, and not for want of quality: a request is what this
-    // door is rationed on, per day and per key, and a collage spends a whole one
-    // on two sentences the token metered door writes for almost nothing.
+    // No collage on gemini: the collages go to the token metered door.
     #[value(name = "gemini-3.1-flash-lite")]
     Gemini31FlashLite,
     #[value(name = "gemini-3.5-flash-lite")]
@@ -82,8 +80,7 @@ pub enum Model {
     Gpt6Luna,
 }
 
-/// What the scheduled chain spends. The free gemini quota is held per model, so a
-/// second model is capacity the first one does not have.
+/// What the scheduled chain spends.
 pub const CHAIN_MODELS: &[Model] = &[
     Model::Gemini31FlashLite,
     Model::Gemini35FlashLite,
@@ -229,11 +226,7 @@ impl Pool {
         self.engines().for_shape(shape)
     }
 
-    /// The file a door empties first. A collage costs the token metered door two
-    /// sentences where a rewrite costs it the whole summary, and costs a request
-    /// metered door the same one request either way. So the subscription seat goes
-    /// to the collages and the free keys to the rewrites, each helping on the other
-    /// file once its own is empty.
+    /// The file a door empties first, the other once its own is empty.
     fn prefers(&self) -> Shape {
         match self {
             Pool::Luna(..) => Shape::Collage,
@@ -243,10 +236,6 @@ impl Pool {
 
     /// Order the doors are served in, lowest first. A door waits while a lower
     /// rank still has a driver able to take a job.
-    ///
-    /// The day's decisions go to the subscription seat, whose capacity expires in
-    /// hours and is spent or lost. The free keys are rationed by the day and keep
-    /// theirs for the catch-up, which has its own process.
     fn rank(&self) -> u8 {
         match self {
             Pool::Luna(..) => 0,
@@ -504,12 +493,9 @@ impl Drop for Run {
 /// Which doors a run lets pull at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doors {
-    /// The lowest rank serves alone while it can, the others wait behind it. The
-    /// day's few decisions then go to the window that expires in hours, and the
-    /// free day is left whole for the drain.
+    /// The lowest rank serves alone while it can, the others wait behind it.
     ByRank,
-    /// All of them together. A drain queues more work than any door's day holds,
-    /// so holding one back writes no summary anywhere and lets its day expire.
+    /// All of them together: a drain queues more work than one door serves.
     All,
 }
 
@@ -772,7 +758,7 @@ pub async fn backfill_summaries(
         && matches!(&order, Order::Engine { code, .. }
             if SummaryEngine::from_code(*code).is_some_and(|e| SummaryEngine::COLLAGES.contains(&e)))
     {
-        bail!("repassage du collage demandé sans porte qui colle : il faut un siège luna");
+        bail!("the collage pass asks for a door that pastes, and no credential serves one");
     }
     let drivers: usize = pools.iter().map(|p| p.keys()).sum();
     tracing::info!(
@@ -1075,14 +1061,9 @@ pub async fn backfill_summaries(
     Ok(())
 }
 
-/// Seats in the order the door serves them: the shortest window first, since it is
-/// the first to expire, then the least spent. A 5-hour window goes before a week
-/// and a week before the 30 days of a free plan, each seat reading its own.
-///
-/// This is a priority and not a rotation: `Ledger::reserve` takes the first seat
-/// that can pay, so the head absorbs everything its bucket admits. A seat the
-/// endpoint will not answer for goes last rather than stopping the run, and so does
-/// a relay, which shows no window.
+/// Credentials in the order the door serves them: the window that ends first, then
+/// the least spent. One the endpoint will not answer for goes last rather than
+/// stopping the run.
 async fn by_expiry(seats: Vec<LunaSeat>) -> Vec<LunaSeat> {
     let http = match reqwest::Client::builder()
         .user_agent("librejustice-ingest")
@@ -1123,10 +1104,10 @@ async fn by_expiry(seats: Vec<LunaSeat>) -> Vec<LunaSeat> {
     keyed.into_iter().map(|(_, _, seat)| seat).collect()
 }
 
-/// The seats of the subscription door, or `None` when the base holds no live one.
+/// The door's credentials, or `None` when the base holds no live one.
 ///
 /// A seat in `caps`, by tenant or fingerprint, fills each window up to its share
-/// only, and serves even when parked by hand.
+/// only; one parked by hand serves under it.
 async fn luna_client(
     repo: &DecisionRepository<'_>,
     picked: &impl Fn(&Credential) -> bool,
@@ -1391,9 +1372,7 @@ pub async fn reclean_summaries() -> Result<()> {
 /// Overwrites the summary of the decisions whose juridiction published its own
 /// commentary, by pasting that commentary rather than passing it through a model.
 ///
-/// One door serves it, the token metered one, because the call is two sentences and
-/// a request metered door would spend a whole request on it. The collage beats
-/// rewriting the same decisions.
+/// One door serves it. The collage beats rewriting the same decisions.
 pub async fn upgrade_summaries_commentaries(batch_size: i64, limit: Option<i64>) -> Result<()> {
     let doors = Doors::All;
     let _run = Run::start();
@@ -1421,7 +1400,7 @@ pub async fn upgrade_summaries_commentaries(batch_size: i64, limit: Option<i64>)
 
     let luna = luna_client(&fetch_repo, &|_: &Credential| true, &[])
         .await?
-        .ok_or_else(|| anyhow!("aucun siège luna dans llm_credential : porte inutilisable"))?;
+        .ok_or_else(|| anyhow!("no credential serves the collage door"))?;
     let pools: Vec<Arc<Pool>> = vec![Arc::new(Pool::Luna(Arc::clone(&luna), LUNA_COLLAGE_ONLY))];
     tracing::info!(
         seats = luna.key_count(),
@@ -1584,8 +1563,7 @@ fn log_gemini_quota(gemini: &[(Arc<GeminiClient>, Engines)]) {
     }
 }
 
-/// What a seat cost: the door answers only a percentage of a window, so a seat
-/// emptied in one run otherwise leaves no trace of the value it held.
+/// What each seat served in this run, in calls and tokens.
 fn log_luna_seats(luna: Option<&Arc<LunaClient>>) {
     let Some(client) = luna else {
         return;

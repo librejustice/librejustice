@@ -2,8 +2,9 @@
 //! (associations), annuaire des avocats (CNB, open data).
 //!
 //! Découverte + download via `lj_sources::registries` (API dataset data.gouv,
-//! URLs de ressources datées) ; chargement par remplacement de namespace + COPY
-//! binaire (`lj_store`, idempotent).
+//! URLs de ressources datées). SIRENE, RNA and the avocats aux Conseils are staged
+//! whole, then written chunk by chunk: only what changed, each chunk committed on its
+//! own (`lj_store`, idempotent).
 //!
 //! Denominations fold with `lj_fold::fold`, the same fold as the NER extraction
 //! and the SQL `lj_fold`: resolution compares folded to folded.
@@ -19,10 +20,13 @@ use lj_sources::registries::{
 };
 use lj_store::repository::{
     AffiliationEdge, CnbEntityState, CnbEntityUpdate, DecisionRepository, EntityHistoryWriteItem,
-    EntityWriteItem,
+    EntityWriteItem, StageApplied,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Sources de registres (clap `value_enum`).
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -34,13 +38,14 @@ pub enum RegistrySource {
     Rna,
     /// Annuaire des avocats de France, CNB (namespace `cnb:`).
     Avocats,
-    /// Annuaire des avocats aux Conseils (Ordre au CE + Cass., namespace
-    /// `oacc:`) — snapshot curé sous `ingest/corpus/registries/oacc.json`, pas de
-    /// bulk data.gouv.
+    /// The directory of the avocats aux Conseils (namespace `oacc:`), from a snapshot file.
     AvocatsConseils,
 }
 
 const BATCH: usize = 20_000;
+
+/// Staged rows per written chunk, by default.
+pub const REGISTRY_CHUNK: i64 = 5_000;
 
 /// Slug d'uid : pliage des uids, blancs et apostrophes en tirets.
 pub(super) fn slug(s: &str) -> String {
@@ -72,7 +77,12 @@ fn firm_slug(s: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-pub async fn load_registries(source: RegistrySource, with_history: bool) -> Result<()> {
+pub async fn load_registries(
+    source: RegistrySource,
+    with_history: bool,
+    chunk: i64,
+    minutes: Option<u64>,
+) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = settings.cache_dir().join("registries");
     let pool =
@@ -82,46 +92,140 @@ pub async fn load_registries(source: RegistrySource, with_history: bool) -> Resu
         .await
         .map_err(|e| anyhow!("migrations: {e}"))?;
     let repo = DecisionRepository::new(&conn);
-
-    // Toggle GIN encadrant : le régime établi tient `entity_folded_all_idx` à
-    // `fastupdate = off` (les probes at-write de la résolution des parties ne
-    // rescannent pas de pending list) ; le reload bulk repasse en `on` le temps du
-    // COPY, puis restaure `off` ET vide la pending list — le retour à `off` ne la
-    // vide pas. Restauration sur les deux chemins.
-    conn.batch_execute("ALTER INDEX entity_folded_all_idx SET (fastupdate = on)")
-        .await?;
-    let result = match source {
-        RegistrySource::Sirene => load_sirene(&repo, &conn, &dir, with_history)
-            .await
-            .map(|n| ("siren", n)),
-        RegistrySource::Rna => load_rna(&repo, &conn, &dir).await.map(|n| ("rna", n)),
-        RegistrySource::Avocats => load_avocats(&repo, &conn, &dir).await.map(|n| ("cnb", n)),
+    let budget = Budget::new(chunk, minutes)?;
+    let (namespace, loaded) = match source {
+        RegistrySource::Sirene => (
+            "siren",
+            load_sirene(&repo, &dir, with_history, &budget).await?,
+        ),
+        RegistrySource::Rna => ("rna", load_rna(&repo, &dir, &budget).await?),
+        RegistrySource::Avocats => ("cnb", load_avocats(&repo, &conn, &dir).await?),
         RegistrySource::AvocatsConseils => {
-            // Snapshot curé : `ingest/corpus/registries/oacc.json`, pas de download
-            // data.gouv (annuaire sans bulk).
+            // A snapshot file: `ingest/corpus/registries/oacc.json`.
             let path = settings
                 .legal_corpus_dir()
                 .join("registries")
                 .join("oacc.json");
-            load_avocats_conseils(&repo, &conn, &path)
-                .await
-                .map(|n| ("oacc", n))
+            (
+                "oacc",
+                load_avocats_conseils(&repo, &conn, &path, &budget).await?,
+            )
         }
     };
-    // Un échec laisse la connexion dans sa transaction avortée : la purger, sinon
-    // la restauration ci-dessous échoue et masque l'erreur du loader.
-    if result.is_err() {
-        conn.batch_execute("ROLLBACK").await.ok();
-    }
-    conn.batch_execute(
-        "ALTER INDEX entity_folded_all_idx SET (fastupdate = off); \
-         SELECT gin_clean_pending_list('entity_folded_all_idx')",
-    )
-    .await?;
-    let (namespace, loaded) = result?;
     let count = repo.entity_count(namespace).await?;
     tracing::info!(namespace, loaded, count, "registry loaded");
     println!("registries {namespace}: {loaded} entities loaded ({count} in the database).");
+    Ok(())
+}
+
+/// How a staged namespace is written: `chunk` staged rows per statement, no chunk
+/// started past `minutes`, and none while held.
+struct Budget {
+    chunk: i64,
+    deadline: Option<Instant>,
+    held: Arc<AtomicBool>,
+}
+
+impl Budget {
+    /// From here on, SIGUSR1 holds the chunks and SIGUSR2 releases them.
+    fn new(chunk: i64, minutes: Option<u64>) -> Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        let held = Arc::new(AtomicBool::new(false));
+        let mut hold = signal(SignalKind::user_defined1())?;
+        let mut release = signal(SignalKind::user_defined2())?;
+        let flag = held.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    Some(()) = hold.recv() => flag.store(true, Ordering::Relaxed),
+                    Some(()) = release.recv() => flag.store(false, Ordering::Relaxed),
+                    else => break,
+                }
+            }
+        });
+        Ok(Self {
+            chunk,
+            deadline: minutes.map(|m| Instant::now() + Duration::from_secs(m * 60)),
+            held,
+        })
+    }
+
+    fn spent(&self) -> bool {
+        self.deadline.is_some_and(|d| Instant::now() >= d)
+    }
+
+    fn held(&self) -> bool {
+        self.held.load(Ordering::Relaxed)
+    }
+}
+
+/// Writes the staged `namespace` to `entity` chunk by chunk, each chunk its own statement. A
+/// chunk that wrote is followed by a pause as long as it took, so the WAL comes at half the
+/// pace. A hold waits between two chunks, the stage and its session kept. A stop costs the
+/// chunk under way; a rerun stages again and finds the written chunks unchanged.
+async fn write_staged(
+    repo: &DecisionRepository<'_>,
+    namespace: &str,
+    budget: &Budget,
+) -> Result<()> {
+    let chunks = repo.entity_stage_chunks(namespace, budget.chunk).await?;
+    let mut total = StageApplied::default();
+    for (i, (lo, hi)) in chunks.iter().enumerate() {
+        if budget.held() && !budget.spent() {
+            tracing::warn!(namespace, chunk = i, "held: no chunk starts until SIGUSR2");
+            let since = Instant::now();
+            while budget.held() && !budget.spent() {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            tracing::info!(
+                namespace,
+                chunk = i,
+                held_s = since.elapsed().as_secs(),
+                "released"
+            );
+        }
+        if budget.spent() {
+            tracing::warn!(
+                namespace,
+                chunk = i,
+                chunks = chunks.len(),
+                from = %lo,
+                "minutes spent: chunks left unwritten, a rerun writes them"
+            );
+            return Ok(());
+        }
+        let started = Instant::now();
+        let a = repo.entity_stage_apply(lo, hi).await?;
+        let took = started.elapsed();
+        total.inserted += a.inserted;
+        total.updated += a.updated;
+        total.deleted += a.deleted;
+        total.unlinked += a.unlinked;
+        if a.inserted + a.updated + a.deleted > 0 {
+            tracing::info!(
+                namespace,
+                chunk = i,
+                chunks = chunks.len(),
+                from = %lo,
+                ms = took.as_millis() as u64,
+                inserted = a.inserted,
+                updated = a.updated,
+                deleted = a.deleted,
+                unlinked = a.unlinked,
+                "chunk written"
+            );
+            tokio::time::sleep(took).await;
+        }
+    }
+    tracing::info!(
+        namespace,
+        chunks = chunks.len(),
+        inserted = total.inserted,
+        updated = total.updated,
+        deleted = total.deleted,
+        unlinked = total.unlinked,
+        "namespace written"
+    );
     Ok(())
 }
 
@@ -212,8 +316,8 @@ impl<'a, 'b> Loader<'a, 'b> {
         Ok(())
     }
 
-    /// Dénomination historique → staging (`entity_history_stage_init` doit
-    /// avoir été appelé dans la transaction).
+    /// A dated former name, to the staging table `entity_stage_init` created on the
+    /// connection.
     fn push_hist(&mut self, d: EntityHistoryWriteItem) -> Result<(), SourceError> {
         self.hist.push(d);
         self.loaded += 1;
@@ -226,7 +330,7 @@ impl<'a, 'b> Loader<'a, 'b> {
     fn flush(&mut self) -> Result<(), SourceError> {
         if !self.ents.is_empty() {
             self.handle
-                .block_on(self.repo.entity_copy(&self.ents))
+                .block_on(self.repo.entity_stage_copy(&self.ents))
                 .map_err(db_err)?;
             self.ents.clear();
         }
@@ -290,9 +394,9 @@ fn sirene_nature(cat: &str) -> Option<&'static str> {
 
 async fn load_sirene(
     repo: &DecisionRepository<'_>,
-    conn: &lj_pg::db::Connection,
     dir: &Path,
     with_history: bool,
+    budget: &Budget,
 ) -> Result<u64> {
     let (_, stock) = fetch(
         "base-sirene-des-entreprises-et-de-leurs-etablissements-siren-siret",
@@ -314,9 +418,7 @@ async fn load_sirene(
         None
     };
 
-    conn.batch_execute("BEGIN").await?;
-    let cleared = repo.entity_namespace_clear("siren").await?;
-    tracing::info!(cleared, "siren namespace emptied");
+    repo.entity_stage_init().await?;
 
     // Sirens chargés (u32 : 9 chiffres) — filtre d'intégrité de l'historique.
     let mut sirens: HashSet<u32> = HashSet::new();
@@ -324,7 +426,7 @@ async fn load_sirene(
         let mut loader = Loader::new(repo);
         let mut cols = Cols::new();
         for_each_csv_record(&stock, b',', |headers, rec| {
-            let &[siren, cat, denom, sigle, etat, ape, statut, nom, nom_usage, prenom1, prenom_usuel, denom_usuelle] =
+            let &[siren, cat, denom, sigle, etat, ape, statut, nom, nom_usage, prenom1, prenom_usuel, denom_usuelle, creation] =
                 cols.resolve(
                     headers,
                     &[
@@ -340,10 +442,11 @@ async fn load_sirene(
                         "prenom1UniteLegale",
                         "prenomUsuelUniteLegale",
                         "denominationUsuelle1UniteLegale",
+                        "dateCreationUniteLegale",
                     ],
                 )?
             else {
-                unreachable!("12 colonnes demandées")
+                unreachable!("13 colonnes demandées")
             };
             let cat = field(rec, cat);
             let Some(nature) = sirene_nature(&cat) else {
@@ -385,6 +488,7 @@ async fn load_sirene(
             sirens.insert(siren_num);
             let sigle = Some(field(rec, sigle)).filter(|s| !s.is_empty());
             let ape = Some(field(rec, ape)).filter(|a| !a.is_empty());
+            let created = chrono::NaiveDate::parse_from_str(&field(rec, creation), "%Y-%m-%d").ok();
             let uid = format!("siren:{siren}");
             let folded = lj_fold::fold(&denom);
             let category = sirene_category(nature, ape.as_deref(), &folded);
@@ -400,6 +504,7 @@ async fn load_sirene(
                 ape,
                 barreau: None,
                 alt_denominations,
+                created,
                 activity: None,
             })
         })?;
@@ -407,11 +512,10 @@ async fn load_sirene(
         Ok(loader.loaded)
     })?;
 
-    // Historique : périodes CLOSES de dénomination (la courante est déjà là) —
-    // stagées puis fusionnées d'un bloc dans `entity.denominations`.
+    // History: the closed name periods, the current name being staged already. They join
+    // `entity.denominations` at write.
     let mut hist_rows = 0u64;
     if let Some(hist) = history {
-        repo.entity_history_stage_init().await?;
         hist_rows = tokio::task::block_in_place(|| -> Result<u64, SourceError> {
             let mut loader = Loader::new(repo);
             let mut cols = Cols::new();
@@ -443,11 +547,9 @@ async fn load_sirene(
             loader.flush()?;
             Ok(loader.loaded)
         })?;
-        let merged = repo.entity_history_merge().await?;
-        tracing::info!(merged, "history merged into entity.denominations");
     }
-    conn.batch_execute("COMMIT").await?;
-    tracing::info!(loaded, hist_rows, "sirene loaded");
+    tracing::info!(loaded, hist_rows, "sirene staged");
+    write_staged(repo, "siren", budget).await?;
     Ok(loaded)
 }
 
@@ -455,11 +557,7 @@ async fn load_sirene(
 // RNA — associations
 // ---------------------------------------------------------------------------
 
-async fn load_rna(
-    repo: &DecisionRepository<'_>,
-    conn: &lj_pg::db::Connection,
-    dir: &Path,
-) -> Result<u64> {
+async fn load_rna(repo: &DecisionRepository<'_>, dir: &Path, budget: &Budget) -> Result<u64> {
     let (_, path) = fetch(
         "repertoire-national-des-associations",
         dir,
@@ -467,18 +565,18 @@ async fn load_rna(
         |f| f == "zip",
     )
     .await?;
-    conn.batch_execute("BEGIN").await?;
-    let cleared = repo.entity_namespace_clear("rna").await?;
-    tracing::info!(cleared, "rna namespace emptied");
+    repo.entity_stage_init().await?;
     let loaded = tokio::task::block_in_place(|| -> Result<u64, SourceError> {
         let mut loader = Loader::new(repo);
         let mut cols = Cols::new();
         let mut seen: HashSet<String> = HashSet::new();
         for_each_csv_record(&path, b';', |headers, rec| {
-            let &[id, titre, titre_court, position] =
-                cols.resolve(headers, &["id", "titre", "titre_court", "position"])?
+            let &[id, titre, titre_court, position, creation] = cols.resolve(
+                headers,
+                &["id", "titre", "titre_court", "position", "date_creat"],
+            )?
             else {
-                unreachable!("4 colonnes demandées")
+                unreachable!("5 colonnes demandées")
             };
             let titre = field(rec, titre);
             let id = field(rec, id);
@@ -497,6 +595,7 @@ async fn load_rna(
                 ape: None,
                 barreau: None,
                 alt_denominations: Vec::new(),
+                created: chrono::NaiveDate::parse_from_str(&field(rec, creation), "%Y-%m-%d").ok(),
                 activity: None,
                 denomination: titre,
             })
@@ -504,7 +603,8 @@ async fn load_rna(
         loader.flush()?;
         Ok(loader.loaded)
     })?;
-    conn.batch_execute("COMMIT").await?;
+    tracing::info!(loaded, "rna staged");
+    write_staged(repo, "rna", budget).await?;
     Ok(loaded)
 }
 
@@ -652,6 +752,7 @@ fn cnb_diff(
                     ape: None,
                     barreau: Some(r.barreau_slug.clone()),
                     alt_denominations: Vec::new(),
+                    created: None,
                     activity: Some(serde_json::json!([cnb_span(r.bar_entree.or(first_seen))])),
                 });
             }
@@ -987,13 +1088,10 @@ async fn load_avocats_conseils(
     repo: &DecisionRepository<'_>,
     conn: &lj_pg::db::Connection,
     path: &Path,
+    budget: &Budget,
 ) -> Result<u64> {
-    let raw = std::fs::read_to_string(path).map_err(|e| {
-        anyhow!(
-            "snapshot oacc absent ({}) — lancer scripts/curate_oacc.py : {e}",
-            path.display()
-        )
-    })?;
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| anyhow!("snapshot oacc absent ({}): {e}", path.display()))?;
     let data: OaccData = serde_json::from_str(&raw)?;
 
     let mut ents: Vec<EntityWriteItem> = Vec::new();
@@ -1026,6 +1124,7 @@ async fn load_avocats_conseils(
             ape: None,
             barreau: None,
             alt_denominations: Vec::new(),
+            created: None,
             activity: None,
         });
     }
@@ -1057,13 +1156,13 @@ async fn load_avocats_conseils(
             ape: None,
             barreau: None,
             alt_denominations: Vec::new(),
+            created: None,
             activity: None,
         });
     }
 
-    // Affiliations (source `oacc`) : l'avocat aux Conseils porte le courriel de
-    // son cabinet, qui le désigne. Snapshot sans dates — les arêtes s'ouvrent sans
-    // `du` (début inconnu), le diff clôt les départs.
+    // Affiliations (source `oacc`): each avocat aux Conseils to their firm. The snapshot has no
+    // dates: the edges open without `du`, and the diff closes the departures.
     let desired: Vec<(String, String)> = avocat_mail
         .iter()
         .filter_map(|(uid, mail)| match firm_by_mail.get(mail) {
@@ -1072,10 +1171,10 @@ async fn load_avocats_conseils(
         })
         .collect();
 
+    repo.entity_stage_init().await?;
+    repo.entity_stage_copy(&ents).await?;
     conn.batch_execute("BEGIN").await?;
-    let cleared = repo.entity_namespace_clear("oacc").await?;
-    tracing::info!(cleared, "oacc namespace emptied");
-    repo.entity_copy(&ents).await?;
+    write_staged(repo, "oacc", budget).await?;
 
     let open = repo.affiliation_open_edges("oacc").await?;
     let open_by_uid: HashMap<&str, &str> = open

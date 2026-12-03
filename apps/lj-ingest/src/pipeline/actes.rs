@@ -40,12 +40,18 @@ const WIDTH: usize = 8;
 /// Least time between two requests to one host.
 const SPACING: Duration = Duration::from_secs(2);
 const FIRST_PAUSE: Duration = Duration::from_secs(10 * 60);
-/// Refusals in a row that close a host for the run, after pauses of 10, 20 and 40 min.
+/// Refusals in a row that close a host for the run.
 const MAX_REFUSALS: u32 = 4;
 /// Failed connections and server errors in a row that close a host for the run.
 const MAX_ERRORS: u32 = 5;
+/// Hosts whose `robots.txt` disallows the fetch; their acts stay listed.
+const HELD_HOSTS: [&str; 1] = ["echanges.brest-metropole.fr"];
 /// Forms of date a feed's listing logs, at most.
 const DATE_FORMS: usize = 5;
+/// The id space is placed in this many slices, each its own statement.
+const PLACE_SLICES: i64 = 256;
+/// The INSEE legal category of a région.
+const REGION: &str = "7230";
 
 /// Where a header puts the columns the acts are read from, the SCDL's and `TYPE_ACTE`.
 #[derive(Debug, PartialEq)]
@@ -587,6 +593,13 @@ pub async fn fetch_actes(
         return Ok(());
     };
     let repo = DecisionRepository::new(&conn);
+    let unvisited = repo.local_act_unvisit().await?;
+    if unvisited > 0 {
+        tracing::warn!(
+            acts = unvisited,
+            "actes: queued acts no visit reached lose their visit date"
+        );
+    }
     let deadline = minutes.map(|m| Instant::now() + Duration::from_secs(m * 60));
     let (c, hosts) = fetch(
         &repo,
@@ -618,6 +631,82 @@ pub async fn fetch_actes(
     Ok(())
 }
 
+/// Puts `host`'s acts closed as `state` back in the queue, as never visited.
+pub async fn requeue_actes(host: &str, state: &str) -> Result<()> {
+    let settings = Settings::from_env()?;
+    let Some(conn) = hold(&settings, LocalActLock::Fetch).await? else {
+        bail!("actes: a fetch runs, the queue is left as it is");
+    };
+    let acts = DecisionRepository::new(&conn)
+        .local_act_requeue(host, state)
+        .await?;
+    tracing::info!(host, state, acts, "actes: acts back in the queue");
+    Ok(())
+}
+
+/// Looks up the authorities not yet placed, writes each act's départements, and counts the acts
+/// per départements and nature.
+pub async fn place_actes() -> Result<()> {
+    let settings = Settings::from_env()?;
+    let client = ActesClient::new(&settings.egress_proxy)?;
+    let Some(conn) = hold(&settings, LocalActLock::Place).await? else {
+        return Ok(());
+    };
+    let repo = DecisionRepository::new(&conn);
+    let unread = repo.local_authority_unread().await?;
+    let (mut placed, mut unknown) = (0, 0);
+    for siren in &unread {
+        let unit = match client.unit(siren).await {
+            Ok(unit) => unit,
+            Err(e) => {
+                tracing::warn!(siren, error = %e, "actes: authority lookup stopped, the rest waits for the next run");
+                break;
+            }
+        };
+        let depts = unit.as_ref().map(depts).unwrap_or_default();
+        if depts.is_empty() {
+            unknown += 1;
+        } else {
+            placed += 1;
+        }
+        let legal_form = unit.as_ref().and_then(|u| u.nature_juridique.as_deref());
+        repo.local_authority_write(siren, legal_form, &depts)
+            .await?;
+    }
+    tracing::info!(
+        authorities = unread.len(),
+        placed,
+        unknown,
+        "actes: authorities looked up"
+    );
+    let width = (1i128 << 64) / i128::from(PLACE_SLICES);
+    let mut acts = 0;
+    for slice in 0..i128::from(PLACE_SLICES) {
+        let from = (i128::from(i64::MIN) + slice * width) as i64;
+        let to = (i128::from(i64::MIN) + (slice + 1) * width - 1) as i64;
+        acts += repo.local_act_place(from, to).await?;
+    }
+    let groups = repo.local_act_count_refresh().await?;
+    tracing::info!(acts, groups, "actes: acts placed and counted");
+    Ok(())
+}
+
+/// The départements a legal unit covers: every one of its région's for a région, else its seat's.
+fn depts(unit: &actes::Unit) -> Vec<String> {
+    let Some(seat) = unit.siege.departement.as_deref() else {
+        return Vec::new();
+    };
+    if unit.nature_juridique.as_deref() == Some(REGION) {
+        if let Some(region) = lj_annonces::zones::region_du_departement(seat) {
+            return lj_annonces::zones::departements_de_region(region)
+                .iter()
+                .map(|d| d.to_string())
+                .collect();
+        }
+    }
+    vec![seat.to_string()]
+}
+
 async fn fetch(
     repo: &DecisionRepository<'_>,
     client: &ActesClient,
@@ -633,7 +722,7 @@ async fn fetch(
     while !past(deadline) {
         let now = Instant::now();
         if running.len() < WIDTH {
-            for name in repo.local_act_queue_hosts(feed, host).await? {
+            for name in repo.local_act_queue_hosts(feed, host, &HELD_HOSTS).await? {
                 if running.len() == WIDTH {
                     break;
                 }
@@ -696,7 +785,16 @@ async fn read_host(
                 break 'host;
             }
             host.ask(Instant::now());
-            match client.pdf(&act.url).await {
+            let mut fetched = client.pdf(&act.url).await;
+            if let (Ok(Fetched::Gone(404)), Some(servlet)) =
+                (&fetched, lj_sources::digitech::webdelib_servlet(&act.url))
+            {
+                match unzip(client, &mut host, &servlet, &act.url, deadline).await {
+                    Some(again) => fetched = again,
+                    None => break 'host,
+                }
+            }
+            match fetched {
                 Ok(Fetched::Refused(refusal)) => {
                     let now = Instant::now();
                     host.refuse(now);
@@ -747,6 +845,37 @@ async fn read_host(
         }
     }
     Ok((name, host, c))
+}
+
+/// A WebDelib file that answers 404: its servlet page is asked, then the file again, each request
+/// [`SPACING`] after the one before; `None` when the deadline comes.
+async fn unzip(
+    client: &ActesClient,
+    host: &mut Host,
+    servlet: &str,
+    file: &str,
+    deadline: Option<Instant>,
+) -> Option<lj_sources::error::Result<Fetched>> {
+    let ready = host.ready_at().unwrap_or_else(Instant::now);
+    if !wait_until(ready, deadline).await {
+        return None;
+    }
+    host.ask(Instant::now());
+    match client.status(servlet).await {
+        Ok(200) => {}
+        Ok(status @ (403 | 429 | 503)) => {
+            return Some(Ok(Fetched::Refused(Refusal::Status(status))))
+        }
+        Ok(status @ (401 | 404 | 410)) => return Some(Ok(Fetched::Gone(status))),
+        Ok(status) => return Some(Ok(Fetched::Status(status))),
+        Err(e) => return Some(Err(e)),
+    }
+    let ready = host.ready_at().unwrap_or_else(Instant::now);
+    if !wait_until(ready, deadline).await {
+        return None;
+    }
+    host.ask(Instant::now());
+    Some(client.pdf(file).await)
 }
 
 async fn answer(

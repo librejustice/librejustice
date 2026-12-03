@@ -383,6 +383,30 @@ pub async fn fetch_code_summary(
     Ok(summary)
 }
 
+/// What `/norm/{juris}/{code}` names: a text, or under `fr` a parliamentary document or dossier.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub enum NormRoot {
+    Text(Box<lj_dtos::LawCodeSummary>),
+    Parliament(Box<lj_dtos::ParliamentPage>),
+}
+
+pub async fn fetch_norm_root(
+    juris: String,
+    code: String,
+    lang: crate::i18n::Lang,
+) -> Result<NormRoot, PageError> {
+    match fetch_code_summary(juris.clone(), code.clone(), lang).await {
+        Ok(summary) => Ok(NormRoot::Text(Box::new(summary))),
+        Err(err) if err.status == 404 && juris == "fr" => {
+            match client().fetch_parliament_page(&code).await {
+                Ok(page) => Ok(NormRoot::Parliament(Box::new(page))),
+                Err(_) => Err(err),
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// Clé du comparateur `/norm/{juris}/{code}/{num}/compare/{from}/{to}`.
 /// `de`/`a` = dates ISO de fenêtre de version (`initiale` = borne ouverte).
 #[derive(Debug, Clone, PartialEq, Eq)]

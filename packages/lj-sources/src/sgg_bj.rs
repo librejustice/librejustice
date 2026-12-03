@@ -9,7 +9,7 @@ use crate::error::{Result, SourceError};
 use crate::publisher::PacedClient;
 
 const SITE: &str = "https://sgg.gouv.bj";
-/// On 22-23/11/2026, 1,754 listing pages six seconds apart and about 50 PDFs drew no refusal.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(4);
 
 pub struct SggBjClient {

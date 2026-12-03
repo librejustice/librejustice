@@ -85,7 +85,7 @@ HTTP 200
 [Asserts]
 jsonpath "$.travauxParlementaires" count > 0
 jsonpath "$.travauxParlementaires[0].label" contains "LOI"
-jsonpath "$.travauxParlementaires[0].href" matches /^https:\/\/www\.legifrance\.gouv\.fr\/jorf\/id\/JORFTEXT/
+jsonpath "$.travauxParlementaires[0].href" matches /^(\/norm\/fr\/dossier-legislatif-|https:\/\/www\.legifrance\.gouv\.fr\/jorf\/id\/JORFTEXT)/
 
 # ============================================================================
 # Renvois hyperliés du corps. Art. 1242 du Code civil (version 2016,

@@ -105,9 +105,9 @@ pub struct Settings {
     pub rerank_accounts: Vec<String>,
     /// What one account pays the rerank in a minute.
     pub rerank_account_limits: crate::rerank_pool::Limits,
-    /// The proxy the rerank's calls go out through.
+    /// Outbound proxy.
     pub egress_proxy: String,
-    /// The header every rerank call carries.
+    /// Extra header sent with every rerank call.
     pub mistral_call_tag: Option<lj_llm::mistral::CallTag>,
     /// The INPI account the RNE API logs in with. Empty: no company documents.
     pub inpi_username: String,

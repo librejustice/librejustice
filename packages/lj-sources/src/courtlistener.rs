@@ -33,8 +33,7 @@ impl Table {
     pub fn open(proxy: &str, table: &str, snapshot: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "CourtListener's snapshot is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                    .into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = Client::builder()

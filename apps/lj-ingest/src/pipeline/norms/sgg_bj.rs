@@ -15,7 +15,7 @@ use super::{refused, Run, Tally};
 use crate::ocr::{self, Ocr};
 
 pub(super) const SOURCE: &str = "sgg-bj";
-/// Documents read at once, one for each of the three `Ocr` accounts.
+/// Documents read at once.
 const READERS: usize = 3;
 
 /// An act and every document the listings file it under, the latest posted first.

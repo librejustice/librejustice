@@ -259,7 +259,7 @@ async fn scanned_text(id: i64, file: &[u8]) -> Result<String> {
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let Some(ocr) = Ocr::from_pool(&DecisionRepository::new(&conn)).await? else {
-        bail!("the PDF has no text layer, and the mistral-vibe pool holds no key to read it");
+        bail!("the PDF has no text layer, and the OCR pool holds no key to read it");
     };
     let markdown = ocr.document(file, &format!("submission {id}")).await?;
     std::fs::create_dir_all(path.parent().expect("a cache file has a folder"))?;

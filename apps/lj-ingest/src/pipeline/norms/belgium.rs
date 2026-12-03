@@ -27,7 +27,7 @@ pub(super) struct Government {
     pub(super) heads: &'static [&'static str],
     pub(super) issuerless: bool,
     /// Whether Justel lists all its acts again each week, rather than the cache's listing being
-    /// added to with those published since: the federal one took 24 h on 25/11/2026.
+    /// added to with those published since.
     pub(super) weekly_relist: bool,
 }
 

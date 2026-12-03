@@ -65,8 +65,8 @@ pub struct MoteurRun {
     pub rows: Vec<AnnonceBrute>,
 }
 
-/// What a notice page adds to its listing row: the fields the scrapers do not
-/// carry in a list, and that the BOAMP already gives through its feed.
+/// What a notice page adds to its listing row: the fields a listing row does not
+/// carry, and that the BOAMP already gives through its feed.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DetailAnnonce {
     /// Code CPV principal (`45233140` ou `45233140-2`) — la division seule

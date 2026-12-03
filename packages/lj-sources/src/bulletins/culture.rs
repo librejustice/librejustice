@@ -43,8 +43,7 @@ struct Hit {
     content_publication_date: i64,
 }
 
-/// The site's search index and its public key, read from the bulletins page and
-/// the script it loads.
+/// The site's search index and its key.
 async fn per_text(client: &BulletinClient, since_year: i32) -> Result<Vec<BulletinNotice>> {
     static RE: OnceLock<[Regex; 3]> = OnceLock::new();
     let [script, index, key] = RE.get_or_init(|| {

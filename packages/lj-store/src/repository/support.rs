@@ -24,7 +24,6 @@ pub const REEXTRACTABLE_FIELDS: &[&str] = &[
     "office_uid",
     "legal_domain_uid",
     "jurisdiction_code",
-    "themes",
     "legal_references",
     "decision_links",
     "case_citations",
@@ -77,7 +76,6 @@ pub(super) fn extracted_column_type(field: &str) -> &'static str {
         "seat" => "jsonb",
         "solution_uid" | "procedure_uid" | "office_uid" | "legal_domain_uid"
         | "jurisdiction_code" | "formation_uid" => "text",
-        "themes" => "text[]",
         other => panic!("colonne ré-extractible inconnue: {other}"),
     }
 }
@@ -106,7 +104,6 @@ pub(super) fn extracted_field_value(
         // `ensure_jurisdictions` : les appelants spécialisent ce champ avant d'arriver
         // ici.
         "jurisdiction_code" => unreachable!("jurisdiction_code se résout via ensure_jurisdictions"),
-        "themes" => Box::new(extracted.themes.clone()),
         "kind" => Box::new(extracted.kind.as_str()),
         other => panic!("colonne ré-extractible inconnue: {other}"),
     }
@@ -260,6 +257,8 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "journalofficiel-dj"
     } else if source_uid.starts_with("contribution/") {
         "contribution"
+    } else if source_uid.starts_with("manual/") {
+        "manual"
     } else {
         "opendata"
     }

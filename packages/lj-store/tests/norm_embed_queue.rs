@@ -1,6 +1,6 @@
 //! Which article versions `embed-norms` embeds: a searched norm with a text, once per checksum,
 //! and again when its text is rewritten under the same checksum, those without passages first;
-//! never a parliamentary question.
+//! a parliamentary question in its own queue and table, never the norms'.
 //! Against an empty Postgres with ParadeDB and VectorChord, `LIBREJUSTICE_TEST_DB_URL`.
 
 use chrono::NaiveDate;
@@ -8,7 +8,7 @@ use lj_pg::db::{build_pool, Connection};
 use lj_store::migrator::{apply_migrations, MigrationIntent};
 use lj_store::repository::{
     ArticleTextDrift, ArticleTextWrite, BodyWrite, DecisionRepository, Fraicheur, LegalArticleRow,
-    LegalTextRow, NormPassageWrite,
+    LegalTextRow, NormPassageWrite, NormVectors,
 };
 use tokio::sync::OnceCell;
 
@@ -123,7 +123,10 @@ async fn a_norm_version_is_embedded_once_per_text() {
     let queue = || {
         let repo = &repo;
         async move {
-            let queue = repo.norm_embed_queue(false).await.unwrap();
+            let queue = repo
+                .norm_embed_queue(false, NormVectors::Articles)
+                .await
+                .unwrap();
             queue
                 .into_iter()
                 .map(|q| q.article_id)
@@ -138,7 +141,10 @@ async fn a_norm_version_is_embedded_once_per_text() {
     );
 
     let written = repo
-        .replace_norm_passages(&[passages(one, 1, 2), passages(two, 1, 1)])
+        .replace_norm_passages(
+            &[passages(one, 1, 2), passages(two, 1, 1)],
+            NormVectors::Articles,
+        )
         .await
         .unwrap();
     assert_eq!(written, 3);
@@ -173,7 +179,7 @@ async fn a_norm_version_is_embedded_once_per_text() {
     );
 
     let (older, newer) = (one.min(two), one.max(two));
-    repo.replace_norm_passages(&[passages(newer, 99, 1)])
+    repo.replace_norm_passages(&[passages(newer, 99, 1)], NormVectors::Articles)
         .await
         .unwrap();
     conn.execute(
@@ -191,7 +197,7 @@ async fn a_norm_version_is_embedded_once_per_text() {
 
 #[tokio::test]
 #[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
-async fn a_parliamentary_question_is_not_embedded() {
+async fn a_parliamentary_question_is_embedded_in_its_own_table() {
     let (_pool, conn) = base().await;
     let repo = DecisionRepository::new(&conn);
     for (uid, nature, slug) in [
@@ -228,24 +234,72 @@ async fn a_parliamentary_question_is_not_embedded() {
         .await
         .unwrap();
     }
-    let queued: Vec<String> = {
-        let ids: Vec<i64> = repo
-            .norm_embed_queue(false)
+    let queued = |vectors| {
+        let (repo, conn) = (&repo, &conn);
+        async move {
+            let ids: Vec<i64> = repo
+                .norm_embed_queue(false, vectors)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|q| q.article_id)
+                .collect();
+            conn.query(
+                "SELECT text_uid, id FROM legal_article WHERE id = ANY($1) AND num_key = 'body'",
+                &[&ids],
+            )
             .await
             .unwrap()
-            .into_iter()
-            .map(|q| q.article_id)
-            .collect();
-        conn.query(
-            "SELECT text_uid FROM legal_article WHERE id = ANY($1) AND num_key = 'body'",
-            &[&ids],
+            .iter()
+            .map(|r| (r.get::<_, String>(0), r.get::<_, i64>(1)))
+            .filter(|(uid, _)| uid == "JORFTEXTQUEUE2" || uid == "QANR5L17QE9999")
+            .collect::<Vec<_>>()
+        }
+    };
+    let norms = queued(NormVectors::Articles).await;
+    assert_eq!(
+        norms
+            .iter()
+            .map(|(uid, _)| uid.as_str())
+            .collect::<Vec<_>>(),
+        ["JORFTEXTQUEUE2"]
+    );
+    let questions = queued(NormVectors::Questions).await;
+    assert_eq!(
+        questions
+            .iter()
+            .map(|(uid, _)| uid.as_str())
+            .collect::<Vec<_>>(),
+        ["QANR5L17QE9999"]
+    );
+
+    let question = questions[0].1;
+    let checksum: i64 = conn
+        .query_one(
+            "SELECT content_checksum FROM legal_article WHERE id = $1",
+            &[&question],
         )
         .await
         .unwrap()
-        .iter()
-        .map(|r| r.get(0))
-        .collect()
+        .get(0);
+    let written = repo
+        .replace_norm_passages(&[passages(question, checksum, 2)], NormVectors::Questions)
+        .await
+        .unwrap();
+    assert_eq!(written, 2);
+    let held = |table: &'static str| {
+        let conn = &conn;
+        async move {
+            conn.query_one(
+                &format!("SELECT count(*) FROM {table} WHERE article_id = $1"),
+                &[&question],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+        }
     };
-    assert!(queued.contains(&"JORFTEXTQUEUE2".to_string()));
-    assert!(!queued.contains(&"QANR5L17QE9999".to_string()));
+    assert_eq!(held("legal_question_passage").await, 2);
+    assert_eq!(held("legal_article_passage").await, 0);
+    assert!(queued(NormVectors::Questions).await.is_empty());
 }

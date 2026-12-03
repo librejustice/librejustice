@@ -1,4 +1,4 @@
-//! A curated text's scan, read by the OCR from the bucket for a sourcing script to cut.
+//! A curated text's scan, read by the OCR from the bucket.
 
 use std::path::Path;
 
@@ -28,7 +28,7 @@ pub async fn ocr_pdf(key: &str, out: &Path, tenant: &str) -> Result<()> {
             let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
             let repo = DecisionRepository::new(&conn);
             let Some(reader) = Ocr::tenants(&repo, tenant).await? else {
-                bail!("no Vibe key in the pool for the tenants {tenant:?}");
+                bail!("no OCR key in the pool for the tenants {tenant:?}");
             };
             let reading = reader.document_kept(&bucket, &answer, &pdf, stem).await;
             reader.park_spent(&repo).await?;

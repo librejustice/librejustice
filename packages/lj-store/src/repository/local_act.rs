@@ -14,6 +14,7 @@ pub enum LocalActLock {
     Discover,
     List,
     Fetch,
+    Place,
 }
 
 impl LocalActLock {
@@ -22,6 +23,7 @@ impl LocalActLock {
             Self::Discover => 0x6c6a_5f61_6374_5f64, // « lj_act_d »
             Self::List => 0x6c6a_5f61_6374_5f6c,     // « lj_act_l »
             Self::Fetch => 0x6c6a_5f61_6374_5f66,    // « lj_act_f »
+            Self::Place => 0x6c6a_5f61_6374_5f70,    // « lj_act_p »
         }
     }
 }
@@ -74,6 +76,18 @@ pub struct LocalActRead<'a> {
     /// The numbers of the pages awaiting the OCR, from 1; none makes the act `read`, else `ocr`.
     pub ocr_pages: &'a [i32],
     pub body: &'a str,
+}
+
+/// A commune's INSEE code, its département the first two characters, three overseas.
+const INSEE: &str = "'^([0-9]{5}|2[AB][0-9]{3})$'";
+
+/// The départements an act falls under: its authority's, else its commune's.
+fn placed(insee: &str) -> String {
+    format!(
+        "coalesce(l.depts, CASE WHEN {insee} ~ {INSEE} \
+           THEN ARRAY[CASE WHEN {insee} LIKE '97%' THEN left({insee}, 3) ELSE left({insee}, 2) END] \
+           ELSE '{{}}'::text[] END)"
+    )
 }
 
 impl DecisionRepository<'_> {
@@ -196,12 +210,14 @@ impl DecisionRepository<'_> {
         Ok((new, written.len() - new))
     }
 
-    /// The hosts holding acts to fetch, the busiest first, under `feed` and `host` when given.
+    /// The hosts holding acts to fetch, the busiest first, under `feed` and `host` when given,
+    /// none of `held`.
     #[tracing::instrument(name = "db.local_act_queue_hosts", skip(self), fields(db.system = "postgresql"))]
     pub async fn local_act_queue_hosts(
         &self,
         feed: Option<&str>,
         host: Option<&str>,
+        held: &[&str],
     ) -> Result<Vec<String>> {
         let rows = self
             .conn
@@ -211,11 +227,39 @@ impl DecisionRepository<'_> {
                    AND (fetched_at IS NULL OR fetched_at < now() - interval '1 day') \
                    AND ($1::text IS NULL OR feed = $1) \
                    AND ($2::text IS NULL OR split_part(url, '/', 3) = $2) \
+                   AND split_part(url, '/', 3) <> ALL($3::text[]) \
                  GROUP BY host ORDER BY count(*) DESC, host",
-                &[&feed, &host],
+                &[&feed, &host, &held],
             )
             .await?;
         Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
+    /// Puts `host`'s acts in `state` back in the queue, as never visited; how many.
+    #[tracing::instrument(name = "db.local_act_requeue", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_requeue(&self, host: &str, state: &str) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE local_act SET state = 'listed', fetched_at = NULL, http_status = NULL, \
+                   refusal = NULL, failures = 0, pdf_checksum = NULL \
+                 WHERE state = $2 AND split_part(url, '/', 3) = $1",
+                &[&host, &state],
+            )
+            .await?)
+    }
+
+    /// Clears the visit date of the queued acts no visit failed, which no visit reached; how many.
+    #[tracing::instrument(name = "db.local_act_unvisit", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_unvisit(&self) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE local_act SET fetched_at = NULL \
+                 WHERE state = 'listed' AND failures = 0 AND fetched_at IS NOT NULL",
+                &[],
+            )
+            .await?)
     }
 
     /// Next acts to fetch on `host`, newest first; one visited in the last day waits.
@@ -309,6 +353,82 @@ impl DecisionRepository<'_> {
             .conn
             .query(
                 "SELECT state, count(*) FROM local_act GROUP BY state ORDER BY state",
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The SIRENs of the authorities with an act no commune places, not yet looked up.
+    #[tracing::instrument(name = "db.local_authority_unread", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_authority_unread(&self) -> Result<Vec<String>> {
+        let sql = format!(
+            "SELECT DISTINCT a.siren FROM local_act a \
+             WHERE a.siren ~ '^[0-9]{{9}}$' AND coalesce(a.insee, '') !~ {INSEE} \
+               AND NOT EXISTS (SELECT 1 FROM local_authority l WHERE l.siren = a.siren) \
+             ORDER BY a.siren"
+        );
+        let rows = self.conn.query(&sql, &[]).await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
+    /// `siren` looked up: its legal category and its départements, none when the lookup found
+    /// no unit.
+    #[tracing::instrument(name = "db.local_authority_write", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_authority_write(
+        &self,
+        siren: &str,
+        legal_form: Option<&str>,
+        depts: &[String],
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO local_authority (siren, legal_form, depts) VALUES ($1, $2, $3) \
+                 ON CONFLICT (siren) DO UPDATE SET legal_form = EXCLUDED.legal_form, \
+                   depts = EXCLUDED.depts, read_at = now()",
+                &[&siren, &legal_form, &depts],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Writes the départements of the acts whose id is in `[from, to]` where they changed; how
+    /// many.
+    #[tracing::instrument(name = "db.local_act_place", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_place(&self, from: i64, to: i64) -> Result<u64> {
+        let sql = format!(
+            "UPDATE local_act a SET depts = z.depts \
+             FROM (SELECT a.id, {} AS depts FROM local_act a \
+                   LEFT JOIN local_authority l ON l.siren = a.siren AND cardinality(l.depts) > 0 \
+                   WHERE a.id BETWEEN $1 AND $2) z \
+             WHERE a.id = z.id AND a.depts IS DISTINCT FROM z.depts",
+            placed("a.insee")
+        );
+        Ok(self.conn.execute(&sql, &[&from, &to]).await?)
+    }
+
+    /// Counts again the acts not gone per départements and nature; how many groups.
+    #[tracing::instrument(name = "db.local_act_count_refresh", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_count_refresh(&self) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "WITH cleared AS (DELETE FROM local_act_count) \
+                 INSERT INTO local_act_count (depts, nature, n) \
+                 SELECT depts, nature, count(*) FROM local_act WHERE state <> 'gone' \
+                 GROUP BY depts, nature",
+                &[],
+            )
+            .await?)
+    }
+
+    /// The acts read, each with its date, for the sitemap.
+    #[tracing::instrument(name = "db.local_act_sitemap", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_sitemap(&self) -> Result<Vec<(i64, Option<NaiveDate>)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT id, act_date FROM local_act WHERE state = 'read'",
                 &[],
             )
             .await?;

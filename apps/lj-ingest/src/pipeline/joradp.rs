@@ -40,7 +40,7 @@ const TEXT_PER_PAGE: usize = 200;
 /// a layer whose font maps its letters to other codes carries none.
 const COMMON: [&str; 6] = ["de", "la", "le", "les", "et", "des"];
 const LETTERS_PER_COMMON: usize = 500;
-/// Issues read at once; the pool's window spaces their pages among its accounts.
+/// Issues read at once.
 const IN_FLIGHT: usize = 8;
 
 pub struct JoradpArgs {
@@ -390,7 +390,7 @@ pub async fn sync_joradp(a: JoradpArgs) -> Result<()> {
         _ => {
             let ocr = Ocr::tenants(&repo, &a.ocr_tenant).await?;
             if ocr.is_none() {
-                tracing::warn!(tenants = %a.ocr_tenant, "joradp: no Vibe key in the pool, the scans left for a later run");
+                tracing::warn!(tenants = %a.ocr_tenant, "joradp: no OCR key in the pool, the scans left for a later run");
             }
             ocr
         }
@@ -448,11 +448,11 @@ pub async fn sync_joradp(a: JoradpArgs) -> Result<()> {
                 continue;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::spent) => {
-                tracing::warn!(year, number, error = %e, "joradp: every Vibe key refused, stopping");
+                tracing::warn!(year, number, error = %e, "joradp: every OCR key refused, stopping");
                 break;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::refused) => {
-                tracing::warn!(year, number, error = %e, "joradp: a Vibe key refused, the issue left for a later run");
+                tracing::warn!(year, number, error = %e, "joradp: an OCR key refused, the issue left for a later run");
                 unread += 1;
                 continue;
             }
@@ -783,11 +783,11 @@ async fn arabic(
                 continue;
             }
             Err(e) if ocr.is_some_and(Ocr::spent) => {
-                tracing::warn!(year, number, error = %e, "joradp: every Vibe key refused, stopping");
+                tracing::warn!(year, number, error = %e, "joradp: every OCR key refused, stopping");
                 break;
             }
             Err(e) if ocr.is_some_and(Ocr::refused) => {
-                tracing::warn!(year, number, error = %e, "joradp: a Vibe key refused, the issue left for a later run");
+                tracing::warn!(year, number, error = %e, "joradp: an OCR key refused, the issue left for a later run");
                 unread += 1;
                 continue;
             }

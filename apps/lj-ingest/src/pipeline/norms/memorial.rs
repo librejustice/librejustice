@@ -18,7 +18,7 @@ use super::{refused, Run, Tally, LUXEMBOURG};
 use crate::ocr::{self, Ocr};
 
 pub(super) const SOURCE: &str = "legilux-memorial";
-/// Issues read at once, one for each of the three `Ocr` accounts.
+/// Issues read at once.
 const READERS: usize = 3;
 /// A year in a title: an act names its date, a notice (« Santé - Pharmaciens. ») does not.
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b1[789]\d\d\b|\b20\d\d\b").unwrap());
@@ -276,13 +276,14 @@ impl Run<'_> {
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
-        let ocr =
-            match &self.ocr_tenant {
-                Some(tenant) => Some(Ocr::tenants(&repo, tenant).await?.ok_or_else(|| {
-                    anyhow!("no Vibe key in the pool for the tenants {tenant:?}")
-                })?),
-                None => None,
-            };
+        let ocr = match &self.ocr_tenant {
+            Some(tenant) => Some(
+                Ocr::tenants(&repo, tenant)
+                    .await?
+                    .ok_or_else(|| anyhow!("no OCR key in the pool for the tenants {tenant:?}"))?,
+            ),
+            None => None,
+        };
         let bucket = crate::config::Settings::from_env()?.bucket()?;
         let mut reads = futures::stream::iter(issues)
             .map(|(issue, acts)| {

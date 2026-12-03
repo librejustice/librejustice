@@ -33,9 +33,8 @@ const PAR_DOMAINE: [(&str, &str); 18] = [
     ("aws", r"(^|\.)(marches-publics\.info|aws-achat\.info)$"),
     ("achatpublic", r"(^|\.)achatpublic\.com$"),
     ("atline", r"(^|\.)marches-securises\.fr$"),
-    // `centreofficielles.com` est une marque blanche Dematis (le portail sert
-    // `centremarchespublics.fr`), derrière Cloudflare, qui ferme la porte au
-    // client HTTP : le domaine tranche là où l'empreinte ne peut pas.
+    // `centreofficielles.com` is a Dematis white label (the portal serves
+    // `centremarchespublics.fr`): the domain classifies it.
     (
         "dematis",
         r"(^|\.)(e-marchespublics\.com|centreofficielles\.com)$",

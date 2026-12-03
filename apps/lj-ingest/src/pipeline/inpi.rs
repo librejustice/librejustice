@@ -483,7 +483,7 @@ pub async fn inpi_deeds(calls: u64) -> Result<()> {
                 tracing::warn!(
                     calls = run.client.spent.calls(),
                     budget = calls,
-                    "inpi deeds: the account's day ran out before the budget"
+                    "inpi deeds: the INPI answered 429, the run stops before its budget"
                 );
                 Ok(())
             }

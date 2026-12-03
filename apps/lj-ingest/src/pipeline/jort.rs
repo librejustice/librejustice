@@ -64,7 +64,7 @@ pub struct JortArgs {
     pub dry_run: bool,
     /// Where the run writes one line per act.
     pub report: Option<PathBuf>,
-    /// The Arabic edition reads on the Vibe keys whose tenant starts with this.
+    /// The Arabic edition reads on the OCR keys whose tenant starts with this.
     pub ocr_tenant: String,
 }
 
@@ -355,11 +355,11 @@ pub async fn sync_jort(a: JortArgs) -> Result<()> {
                 continue;
             }
             Err(e) if reader.as_ref().is_some_and(Ocr::spent) => {
-                tracing::warn!(issue = uid_of_issue, error = %e, "jort: every Vibe key refused, stopping");
+                tracing::warn!(issue = uid_of_issue, error = %e, "jort: every OCR key refused, stopping");
                 break;
             }
             Err(e) if reader.as_ref().is_some_and(Ocr::refused) => {
-                tracing::warn!(issue = uid_of_issue, error = %e, "jort: a Vibe key refused, the issue left for a later run");
+                tracing::warn!(issue = uid_of_issue, error = %e, "jort: an OCR key refused, the issue left for a later run");
                 unread += 1;
                 continue;
             }

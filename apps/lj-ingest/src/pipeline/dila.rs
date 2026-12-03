@@ -384,7 +384,7 @@ fn last_word(paths: &[std::path::PathBuf]) -> Result<HashMap<String, usize>> {
 }
 
 /// IDs of a `.dat` deletion list: one tar path or bare DILA id per line.
-fn dat_ids(raw: &[u8]) -> Vec<String> {
+pub(super) fn dat_ids(raw: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(raw)
         .lines()
         .map(str::trim)
@@ -643,7 +643,7 @@ pub async fn sync_dila(fond: Fond) -> Result<()> {
     // d'un worker tokio. Il doit donc tourner sur un thread bloquant dédié.
     let (cache_dir, src) = (settings.cache_dir(), fond.source());
     let mut batch =
-        tokio::task::spawn_blocking(move || lj_sources::dila::sync_dila(&cache_dir, src))
+        tokio::task::spawn_blocking(move || lj_sources::dila::sync_dila(&cache_dir, src, None))
             .await
             .map_err(|e| anyhow!("sync_dila join {:?}: {e}", fond))?
             .map_err(|e| anyhow!("sync_dila {:?}: {e}", fond))?;

@@ -26,7 +26,7 @@ use super::{
     IngestMode, WriteMode, BATCH_SIZE,
 };
 
-/// The daily run sends no request past this, 200 pages at the site's pace.
+/// The daily run sends no request past this.
 const BUDGET: Duration = Duration::from_secs(600);
 
 /// A slug's state when its page was last fetched.
@@ -156,8 +156,7 @@ fn initials(name: &[String]) -> bool {
 }
 
 /// What the redaction rules find that Legalis left: a name a civility carries, out of the bench
-/// and counsel lines, an address, an email, a phone, a birth. On 27 pages read, every name with
-/// no civility was a heading, an acronym or a company, every identifier a company's or a mark's.
+/// and counsel lines, an address, an email, a phone, a birth.
 fn unmasked(text: &str, feed: &[(char, Anchor)]) -> Vec<(String, Kind)> {
     let body = words(text);
     let named: Vec<String> = text

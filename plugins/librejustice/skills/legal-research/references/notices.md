@@ -2,7 +2,7 @@
 
 Read with the five rules of [SKILL.md](../SKILL.md): a publication is cited only once `get_notice` has returned it, quoted as printed, linked on its `url`.
 
-`search_notices` searches six funds, chosen with `fund`:
+`search_notices` searches seven funds, chosen with `fund`:
 
 - `jo`: 24 official journals and bulletins. The French Journal officiel (`FR.JORF`) and the ministries' bulletins (`FR.BO-…`), the Swiss Recueil officiel (`CH`), the federal, regional and community editions of the Moniteur belge (`BE`, `BE.MB-VLG`…), the journals of Djibouti, Senegal and Tunisia. `jurisdiction` narrows to a country or to one journal.
 - `bodacc`: the French companies' notices: creations, sales and transfers, changes, removals, accounts filed, collective proceedings.
@@ -10,6 +10,7 @@ Read with the five rules of [SKILL.md](../SKILL.md): a publication is cited only
 - `joafe`: the French associations' and corporate foundations' notices: creation, change of name, object or seat, dissolution.
 - `marche`: public tenders open for bids (BOAMP, TED, buyers' platforms), filtered by `zone` (a département, `fr`, `eu`), `cpv` division, `nature` and `closing_within_days`. What is open changes every day: say the date you searched.
 - `raa`: the French prefectures' recueils des actes administratifs (arrêtés, signature delegations, individual measures), filtered by `zone`, the département of the prefecture's seat (a regional prefecture sits in its seat's: `13`, `69`, `75`). A hit lands on the act holding the query's words, at its page, and an act's number in `query` finds its act. Without a `query`, name the fund.
+- `actes`: the acts French communes, intercommunalities, départements and régions publish (délibérations, arrêtés, minutes), filtered by `zone`, the authority's département.
 
 ## Search by words, not by meaning
 

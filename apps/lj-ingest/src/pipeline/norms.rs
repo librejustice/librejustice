@@ -2027,7 +2027,7 @@ struct Run<'a> {
     cache: std::path::PathBuf,
     /// Past it, an act never visited is left to the next run.
     deadline: Option<std::time::Instant>,
-    /// The Vibe keys a lane that reads scans by the OCR draws on, by tenant prefix.
+    /// The OCR keys a lane that reads scans draws on, by tenant prefix.
     ocr_tenant: Option<String>,
     /// Records another source owns, which a read gives its articles alone.
     kept: HashSet<String>,

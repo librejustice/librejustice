@@ -1,11 +1,6 @@
 //! Device authorisation against an OpenAI account, and the refresh that follows.
-//!
-//! OpenAI does not advertise this grant in its OIDC discovery document, which
-//! lists `authorization_code` and `refresh_token` only. The contract below is the
-//! one `codex` 0.154.0 speaks, read off its source
-//! (`login/src/device_code_auth.rs`, `login/src/oauth/client.rs`): the device poll
-//! hands back an authorization code carrying its own PKCE pair, which a second
-//! call trades for tokens, and it answers 403 or 404 until a browser approves.
+//! The device poll hands back an authorization code with its own PKCE verifier, which
+//! a second call trades for tokens; it answers 403 or 404 until a browser approves.
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
@@ -15,12 +10,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const ISSUER: &str = "https://auth.openai.com";
 
-/// Public PKCE client of the Codex CLI. Not a secret, and the only client this
-/// grant accepts unless the account registers its own.
+/// The public PKCE client the device grant runs under.
 pub const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
-/// Where the human types the `user_code`, read off `codex login --device-auth`
-/// 0.154.0: the same path on `chatgpt.com` answers 404.
+/// Where the `user_code` is typed.
 pub const VERIFICATION_URL: &str = "https://auth.openai.com/codex/device";
 
 /// An open device authorisation, waiting on a browser.
@@ -61,7 +54,7 @@ impl Tokens {
             body.get(name)
                 .and_then(Value::as_str)
                 .map(str::to_string)
-                .ok_or_else(|| anyhow!("réponse de jeton sans {name}"))
+                .ok_or_else(|| anyhow!("token answer without {name}"))
         };
         let id_token = field("id_token")?;
         let access_token = field("access_token")?;
@@ -78,32 +71,31 @@ impl Tokens {
     }
 }
 
-/// Workspace the token speaks for, read from the id token. It names the account in
-/// the `ChatGPT-Account-Id` header, and several seats share it.
+/// Workspace the token speaks for, read from the id token and sent as the
+/// `ChatGPT-Account-Id` header.
 pub fn account_id(id_token: &str) -> Result<String> {
     auth_claims(id_token)?["chatgpt_account_id"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow!("id_token sans chatgpt_account_id"))
+        .ok_or_else(|| anyhow!("id_token without chatgpt_account_id"))
 }
 
-/// Seat the token speaks for, which with the workspace identifies a credential: each
-/// pair carries its own window.
+/// User the token speaks for, which with the workspace identifies a credential.
 pub fn user_id(id_token: &str) -> Result<String> {
     auth_claims(id_token)?["chatgpt_user_id"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| anyhow!("id_token sans chatgpt_user_id"))
+        .ok_or_else(|| anyhow!("id_token without chatgpt_user_id"))
 }
 
-/// Address of the approving seat, which labels the row without a hand.
+/// Address of the approving user, which labels the row.
 pub fn email(id_token: &str) -> Option<String> {
     jwt_claims(id_token).ok()?["email"]
         .as_str()
         .map(str::to_string)
 }
 
-/// Plan of the workspace the approving browser sat in, `team` for ChatGPT Business.
+/// Plan of the approving workspace.
 pub fn plan_type(id_token: &str) -> Option<String> {
     auth_claims(id_token).ok()?["chatgpt_plan_type"]
         .as_str()
@@ -125,7 +117,7 @@ pub async fn start_device_auth(http: &reqwest::Client, client_id: &str) -> Resul
         body.get(name)
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| anyhow!("ouverture du device sans {name}"))
+            .ok_or_else(|| anyhow!("device authorisation opened without {name}"))
     };
     let interval = body
         .get("interval")
@@ -165,12 +157,12 @@ pub async fn poll_device_token(
     }
     let body: Value = response.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        bail!("device refusé ({status}): {body}");
+        bail!("device authorisation refused ({status}): {body}");
     }
     let field = |name: &str| -> Result<&str> {
         body.get(name)
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("approbation sans {name}"))
+            .ok_or_else(|| anyhow!("approval without {name}"))
     };
     exchange_code(
         http,
@@ -254,9 +246,9 @@ fn jwt_claims(token: &str) -> Result<Value> {
     let payload = token
         .split('.')
         .nth(1)
-        .ok_or_else(|| anyhow!("jeton sans charge utile"))?;
+        .ok_or_else(|| anyhow!("token without payload"))?;
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(payload)
-        .context("charge utile du jeton illisible")?;
+        .context("token payload unreadable")?;
     Ok(serde_json::from_slice(&raw)?)
 }

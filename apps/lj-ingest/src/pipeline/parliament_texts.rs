@@ -1,6 +1,7 @@
-//! Parliamentary documents cut into passages, each page read from the bucket, else fetched once and kept there.
+//! Parliamentary documents cut into passages, each page read from the bucket, else fetched once and
+//! kept there, a document's passages rewritten when its cut changed.
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use lj_bucket::key;
 use lj_parse::parliament_text::{self, Passage};
 use lj_sources::parliament::ParliamentClient;
@@ -60,7 +61,12 @@ impl TextKind {
 
 const WRITE_CHUNK: usize = 50;
 
-pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) -> Result<()> {
+pub async fn sync_parliament_texts(
+    kind: TextKind,
+    recut_before: Option<chrono::DateTime<chrono::Utc>>,
+    limit: usize,
+    dry_run: bool,
+) -> Result<()> {
     let settings = Settings::from_env()?;
     let client = ParliamentClient::new(&settings.egress_proxy)
         .map_err(|e| anyhow!("parliament client: {e}"))?;
@@ -74,17 +80,19 @@ pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) 
     let repo = DecisionRepository::new(&conn);
     let id_of = regex::Regex::new(kind.url())?;
     let queue = repo
-        .parliament_texts_to_read(kind.chamber(), kind.url(), limit as i64)
+        .parliament_texts_to_read(kind.chamber(), kind.url(), recut_before, limit as i64)
         .await
         .map_err(|e| anyhow!("parliament_texts_to_read: {e}"))?;
     tracing::info!(
         ?kind,
+        ?recut_before,
         queued = queue.len(),
         "parliament texts: documents to read"
     );
 
-    let (mut from_bucket, mut fetched, mut absent, mut passages, mut articles) = (0, 0, 0, 0, 0);
-    let mut pending: Vec<(String, Option<i64>, Vec<ParliamentPassageRow>)> = Vec::new();
+    let (mut from_bucket, mut fetched, mut absent, mut unchanged) = (0, 0, 0, 0);
+    let (mut passages, mut articles) = (0, 0);
+    let mut pending: Vec<Visit> = Vec::new();
     for (uid, url) in &queue {
         let id = id_of
             .captures(url)
@@ -96,6 +104,7 @@ pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) 
                 from_bucket += 1;
                 Some(page)
             }
+            None if recut_before.is_some() => bail!("{uid}: {object} is not in the bucket"),
             None => {
                 let address = kind.page(&id);
                 let page = client
@@ -112,7 +121,7 @@ pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) 
         let Some(page) = page else {
             absent += 1;
             if !dry_run {
-                pending.push((uid.clone(), None, Vec::new()));
+                pending.push((uid.clone(), None, Some(Vec::new())));
             }
             continue;
         };
@@ -120,15 +129,21 @@ pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) 
         let cut = kind.cut(&html);
         passages += cut.len();
         articles += cut.iter().filter(|p| p.bill_article.is_some()).count();
+        let rows: Vec<_> = cut.into_iter().map(|p| row(p, None)).collect();
+        let stored = repo
+            .parliament_passage_shape(uid)
+            .await
+            .map_err(|e| anyhow!("parliament_passage_shape {uid}: {e}"))?;
+        let same = stored.len() == rows.len()
+            && stored.iter().zip(&rows).all(|((heading, checksum), r)| {
+                *heading == r.heading && *checksum == r.content_checksum
+            });
+        unchanged += usize::from(same);
         if dry_run {
             continue;
         }
         let checksum = xxhash_rust::xxh3::xxh3_64(&page) as i64;
-        pending.push((
-            uid.clone(),
-            Some(checksum),
-            cut.into_iter().map(|p| row(p, None)).collect(),
-        ));
+        pending.push((uid.clone(), Some(checksum), (!same).then_some(rows)));
         if pending.len() >= WRITE_CHUNK {
             write(&conn, &repo, std::mem::take(&mut pending)).await?;
         }
@@ -142,6 +157,7 @@ pub async fn sync_parliament_texts(kind: TextKind, limit: usize, dry_run: bool) 
         from_bucket,
         fetched,
         absent,
+        unchanged,
         passages,
         articles,
         dry_run,
@@ -169,16 +185,23 @@ pub(super) fn row(p: Passage, dossier_uid: Option<String>) -> ParliamentPassageR
     }
 }
 
+/// A document visited: its uid, its page's checksum, its passages unless its cut is unchanged.
+type Visit = (String, Option<i64>, Option<Vec<ParliamentPassageRow>>);
+
 async fn write(
     conn: &lj_pg::db::Connection,
     repo: &DecisionRepository<'_>,
-    documents: Vec<(String, Option<i64>, Vec<ParliamentPassageRow>)>,
+    documents: Vec<Visit>,
 ) -> Result<()> {
     conn.batch_execute("BEGIN").await?;
     for (uid, checksum, rows) in &documents {
-        if let Err(e) = repo.write_parliament_passages(uid, *checksum, rows).await {
+        let written = match rows {
+            Some(rows) => repo.write_parliament_passages(uid, *checksum, rows).await,
+            None => repo.stamp_parliament_text_visit(uid, *checksum).await,
+        };
+        if let Err(e) = written {
             conn.batch_execute("ROLLBACK").await?;
-            return Err(anyhow!("write_parliament_passages {uid}: {e}"));
+            return Err(anyhow!("parliament passages {uid}: {e}"));
         }
     }
     conn.batch_execute("COMMIT").await?;

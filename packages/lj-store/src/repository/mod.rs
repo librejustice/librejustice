@@ -21,6 +21,8 @@ mod cedh_application;
 mod chunks;
 mod citations;
 mod cluster;
+mod company_agreements;
+pub use company_agreements::CompanyAgreementRow;
 mod conclusions;
 mod corpus_counts;
 mod court_summaries;
@@ -45,11 +47,13 @@ mod legal_toc;
 mod links;
 mod llm_keys;
 mod local_act;
+mod local_act_search;
 pub use llm_keys::{Credential, NewCredential};
 mod norm_hubs;
 mod norm_passages;
 mod norm_visit;
 mod parliament;
+mod parliament_vectors;
 mod parties;
 pub mod pick;
 mod quantum;
@@ -100,6 +104,7 @@ pub use derive_country::{CountryArticle, CountryText, DerivedStateWrite};
 pub use derive_replay::{ReplayAct, ReplayArticle, ReplayEdge, ReplayStep, ReplayVersion};
 pub use entities::{
     AffiliationEdge, CnbEntityState, CnbEntityUpdate, EntityHistoryWriteItem, EntityWriteItem,
+    StageApplied,
 };
 pub use gazette::{BodaccNoticeRow, GazetteFacets, GazetteFilter, GazetteQuery, JoafeNoticeRow};
 pub use identity::{
@@ -118,12 +123,15 @@ pub use links::{CedhCandidateRow, CedhVisit, DecisionLinkWriteItem, PendingCedhL
 pub use local_act::{
     LocalActFeed, LocalActFeedRow, LocalActListed, LocalActLock, LocalActQueued, LocalActRead,
 };
-pub use norm_passages::{NormPassageInput, NormPassageWrite, NormQueued};
+pub use local_act_search::{LocalActFilter, LocalActHitRow, LocalActNotice};
+pub use norm_passages::{NormPassageInput, NormPassageWrite, NormQueued, NormVectors};
 pub use norm_visit::{NormVisit, StoredArticleVersion};
 pub use parliament::{
-    ParliamentDocumentRow, ParliamentDocumentView, ParliamentDossierRow, ParliamentPassageHit,
+    ParliamentDocumentRow, ParliamentDocumentView, ParliamentDossierAmendments,
+    ParliamentDossierDocument, ParliamentDossierRow, ParliamentDossierView, ParliamentPassageHit,
     ParliamentPassageRow, ParliamentPassageView, ParliamentSlugSource,
 };
+pub use parliament_vectors::{ParliamentQueued, ParliamentVectorInput, ParliamentVectorWrite};
 pub use parties::DecisionActorWriteItem;
 pub use quantum::{QuantumObservationRow, QuantumPointRow, QuantumWriteItem};
 pub use raa::{

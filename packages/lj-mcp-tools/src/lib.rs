@@ -17,7 +17,7 @@ others, the CNDA, the Conseil constitutionnel, the CNIL, the \
 Défenseur des droits, the CEDH, the CJUE and OHADA's CCJA; and read legal texts at any date: codes, laws, \
 Journal officiel, collective agreements, EU law, treaties, other countries' \
 codes, Service-Public sheets; and search the official journals: Journal officiel, \
-ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, company deeds; and find French companies, public bodies and \
+ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, local authorities' acts, company deeds; and find French companies, public bodies and \
 associations by name or SIREN. The engine understands meaning, not just keywords: \
 phrase the query as a natural question or a list of descriptive terms; \
 synonyms and reformulations are handled. Typical workflow: \
@@ -121,12 +121,13 @@ pub fn tool_definitions() -> Vec<Value> {
 pub const DEED_FUND: &str = "rne";
 
 /// The funds `search_notices` offers: the Journaux search's fonds, and the deeds.
-pub const NOTICE_FUNDS: [&str; 6] = [
+pub const NOTICE_FUNDS: [&str; 7] = [
     lj_vocab::JOURNAL_FOND_MARCHE,
     lj_vocab::JOURNAL_FOND_BODACC,
     lj_vocab::JOURNAL_FOND_JOAFE,
     lj_vocab::JOURNAL_FOND_JO,
     lj_vocab::JOURNAL_FOND_RAA,
+    lj_vocab::JOURNAL_FOND_ACTES,
     DEED_FUND,
 ];
 
@@ -337,7 +338,7 @@ fn search_norms_schema() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": lj_dtos::QUERY_MAX_CHARS,
-                "description": "Query over legal articles, in their language. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
+                "description": "Query over legal articles, in their language; alias expansion handles acronyms and usual names.",
             },
             "code": nullable(
                 json!({"type": "string"}),
@@ -349,7 +350,7 @@ fn search_norms_schema() -> Value {
             ),
             "scope": nullable(
                 json!({"type": "string", "enum": enum_values(&lj_vocab::NORM_CATEGORIES)}),
-                json!({"description": "Omitted: every category but travaux_parlementaires (parliamentary questions and their answers), which facets.scope counts."}),
+                json!({"description": "Omitted: every category but travaux_parlementaires (parliamentary questions, reports, debates and amendments) and accords_entreprise (company agreements), which facets.scope counts."}),
             ),
             "valid_from": nullable(
                 json!({"type": "string"}),
@@ -525,6 +526,13 @@ fn linked_text_ref_schema() -> Value {
     })
 }
 
+/// Mirrors `McpLegislativeRef`.
+fn legislative_ref_schema() -> Value {
+    let mut schema = linked_text_ref_schema();
+    schema["properties"]["source_url"] = nullable(json!({"type": "string"}), json!({}));
+    schema
+}
+
 /// Mirrors `McpLawArticle`.
 pub fn get_norm_output_schema() -> Value {
     json!({
@@ -580,7 +588,7 @@ pub fn get_norm_output_schema() -> Value {
             },
             "legislative_history": {
                 "type": "array",
-                "items": linked_text_ref_schema(),
+                "items": legislative_ref_schema(),
             },
             "versions": {
                 "type": "array",
@@ -653,12 +661,12 @@ fn search_notices_schema() -> Value {
         "properties": {
             "query": nullable(
                 json!({"type": "string", "maxLength": lj_dtos::QUERY_MAX_CHARS}),
-                json!({"description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo` and `raa` answer only when `fund` names them."}),
+                json!({"description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo`, `raa` and `actes` answer only when `fund` names them."}),
             ),
             "fund": {
                 "type": "array",
                 "items": {"type": "string", "enum": enum_values(&NOTICE_FUNDS)},
-                "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils. All when absent.",
+                "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils; actes: communes', intercommunalities', départements' and régions' acts. All when absent.",
             },
             "zone": {
                 "type": "array",
@@ -1069,7 +1077,7 @@ verbatim to refine. Chain a hit into get_norm with its \
 
 const SEARCH_NOTICES_DESC: &str = "Search the official journals: the Journal officiel (JORF), \
 ministry bulletins and other countries' journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and deeds (RNE), \
-association notices (JOAFE) and the acts of prefectures' recueils (RAA). Open a hit's `url` with get_notice.";
+association notices (JOAFE), the acts of prefectures' recueils (RAA) and local authorities' acts. Open a hit's `url` with get_notice.";
 
 const GET_NOTICE_DESC: &str =
     "Read one notice as its journal printed it: an official journal's text \

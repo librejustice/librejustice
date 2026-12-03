@@ -1,5 +1,5 @@
 //! The sites African courts publish their decisions on: a listing page, then each decision's
-//! PDF, one request at a time through the egress gateway.
+//! PDF, one request at a time.
 
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ impl CourtSiteClient {
     pub fn new(proxy: &str, pace: Duration) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "a court site is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()
@@ -50,8 +50,7 @@ impl CourtSiteClient {
         })
     }
 
-    /// A client whose first refusal ends the request: the site's firewall refuses the gateway's
-    /// exit, which no pause lifts.
+    /// A client whose first refusal ends the request.
     pub fn walled(self) -> Self {
         Self {
             walled: true,
@@ -167,7 +166,7 @@ impl CourtSiteClient {
     }
 }
 
-/// The page of the ruling cassation.tn keys `id`: its search, which lists them, refuses robots.
+/// The page of the ruling cassation.tn keys `id`.
 pub fn cassation_tn_ruling_url(id: usize) -> String {
     format!(
         "{}/%D9%81%D9%82%D9%87-%D8%A7%D9%84%D9%82%D8%B6%D8%A7%D8%A1/?tx_uploadexample_piexample%5Bexample%5D={id}&tx_uploadexample_piexample%5Baction%5D=show&tx_uploadexample_piexample%5Bcontroller%5D=Example",

@@ -22,7 +22,7 @@ use super::{
     BATCH_SIZE,
 };
 
-/// The sitemap dated about ten pages a day in November 2026; two weeks of them cover a missed run.
+/// Two weeks of sitemap dates cover a missed run.
 const DAILY_DAYS: i64 = 14;
 
 /// Pages visited between two writes of the visits, about four minutes of reading.

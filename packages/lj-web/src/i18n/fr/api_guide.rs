@@ -33,6 +33,10 @@ pub const API_GUIDE: ApiGuideUi = ApiGuideUi {
             "Recherche d'articles dans le référentiel de normes. `query`, `code` pour borner à un texte, `as_of` pour chercher dans les versions en vigueur ce jour-là.",
         ),
         (
+            "POST /api/search, /api/search-textes",
+            "Les mêmes recherches, avec leurs paramètres dans un corps JSON.",
+        ),
+        (
             "GET /api/decision/{id}",
             "Une décision entière, avec son texte et ses métadonnées.",
         ),
@@ -91,6 +95,8 @@ fn heading_law(adjective: Option<&str>) -> String {
 fn example(base: &str) -> String {
     format!(
         "curl -H 'Authorization: Bearer ljk_votre_cle' \\\n  \
-         '{base}/api/search?query=trouble+anormal+de+voisinage&limit=3'"
+         -H 'Content-Type: application/json' \\\n  \
+         -d '{{\"query\": \"trouble anormal de voisinage\", \"limit\": 3}}' \\\n  \
+         '{base}/api/search'"
     )
 }

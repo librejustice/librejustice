@@ -54,7 +54,7 @@ pub fn fetch_bofip_vigueur(dir: &Path) -> Result<PathBuf> {
         .build()?;
     let (status, _, octets) =
         crate::dila::with_stall_watchdog("GET bofip-vigueur", Duration::from_secs(600), || {
-            get_to_file_retrying(BOFIP_EXPORT_URL, &tmp, || {
+            get_to_file_retrying(BOFIP_EXPORT_URL, &tmp, None, || {
                 client.get(BOFIP_EXPORT_URL).send()
             })
         })?;
@@ -132,8 +132,8 @@ pub struct BofipNews {
     pub body: String,
 }
 
-/// The lines of the export to read: one per identifier. The export repeats 23
-/// identifiers on 30/11/2026, sometimes over two different documents; the record valid
+/// The lines of the export to read: one per identifier. The export repeats some
+/// identifiers, sometimes over two different documents; the record valid
 /// from the latest date is the one in force, the longer page breaking a tie. A line
 /// without an identifier is kept, for its parse to fail.
 pub fn current_lines(path: &Path) -> Result<Vec<bool>> {
@@ -286,7 +286,7 @@ pub fn site_document(page: &str) -> Option<(String, Vec<Paragraph>)> {
     Some((strip_html(body).trim().to_string(), paragraphs))
 }
 
-/// bofip.impots.gouv.fr through the egress proxy.
+/// bofip.impots.gouv.fr.
 pub struct BofipSiteClient {
     paced: PacedClient,
 }

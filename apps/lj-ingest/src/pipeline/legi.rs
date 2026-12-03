@@ -1464,9 +1464,12 @@ async fn backfill_textes_tarball(repo: &DecisionRepository<'_>, path: &Path) -> 
 /// tarball isolé depuis le disque, sans toucher au filigrane.
 pub async fn sync_legi() -> Result<()> {
     let settings = Settings::from_env()?;
-    let mut batch =
-        lj_sources::dila::sync_dila(&settings.cache_dir(), lj_sources::dila::DilaFond::Legi)
-            .map_err(|e| anyhow!("sync_dila legi: {e}"))?;
+    let mut batch = lj_sources::dila::sync_dila(
+        &settings.cache_dir(),
+        lj_sources::dila::DilaFond::Legi,
+        None,
+    )
+    .map_err(|e| anyhow!("sync_dila legi: {e}"))?;
 
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 4).map_err(|e| anyhow!("build_pool: {e}"))?;

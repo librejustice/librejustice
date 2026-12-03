@@ -36,8 +36,7 @@ const MAX_REFUSALS: u32 = 4;
 const MAX_TRANSPORT_ERRORS: u32 = 10;
 const OCR_PAUSE: Duration = Duration::from_secs(10 * 60);
 const OCR_IDLE: Duration = Duration::from_secs(60);
-/// Recueils the OCR reads at once: one at a time sent a call every 5 to 9 s, ~100 pages a
-/// minute, under the 50 each account takes.
+/// Recueils the OCR reads at once.
 const OCR_WIDTH: usize = 8;
 
 #[derive(Debug, Default)]
@@ -68,7 +67,7 @@ pub async fn sync_raa(
 ) -> Result<()> {
     let settings = Settings::from_env()?;
     if settings.egress_proxy.is_empty() {
-        bail!("LIBREJUSTICE_EGRESS_PROXY is empty: the recueils are read through the egress proxy");
+        bail!("LIBREJUSTICE_EGRESS_PROXY is empty");
     }
     let client = RaaClient::new(
         &settings.egress_proxy,
@@ -95,7 +94,7 @@ pub async fn sync_raa(
         let bucket = settings.bucket()?;
         let ocr = Ocr::from_pool(&repo).await?;
         if ocr.is_none() {
-            tracing::warn!("raa: the mistral-vibe pool is empty, scanned pages wait");
+            tracing::warn!("raa: the OCR pool is empty, scanned pages wait");
         }
         let deadline = minutes.map(|m| Instant::now() + Duration::from_secs(m * 60));
         let fetching = AtomicBool::new(true);
@@ -181,8 +180,8 @@ async fn list(
     Ok(())
 }
 
-/// Reads the queue at one request per `pace` across every prefecture. A refusal pauses
-/// and slows the front its host sits behind, the other fronts reading on.
+/// Reads the queue at one request per `pace` across every prefecture. A refusal pauses and slows
+/// the hosts sharing the refused one's address, the others reading on.
 async fn fetch(
     repo: &DecisionRepository<'_>,
     client: &RaaClient,
@@ -220,7 +219,7 @@ async fn fetch(
                 continue;
             }
             if front.calmed(now) {
-                tracing::info!(front = %key, "raa: an hour without refusal, the front's pace reset");
+                tracing::info!(front = %key, "raa: an hour without refusal, the pace reset");
             }
             if let Some(at) = front.ready_at().filter(|at| *at > now) {
                 wake = Some(wake.map_or(at, |w| w.min(at)));
@@ -297,7 +296,7 @@ pub(super) async fn wait_until(at: Instant, deadline: Option<Instant>) -> bool {
     deadline.is_none_or(|d| at < d)
 }
 
-/// The fronts the prefectures' hosts sit behind, keyed by the address they resolve to.
+/// The prefectures' hosts grouped by the address they resolve to, each group paced alone.
 #[derive(Default)]
 struct Fronts {
     of_host: HashMap<String, String>,
@@ -362,7 +361,8 @@ fn url_host(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or_default()
 }
 
-/// One front: its refusals pause it and widen its own spacing, within the shared clock.
+/// Hosts sharing an address: their refusals pause them and widen their own spacing, within the
+/// shared clock.
 #[derive(Debug, Default)]
 struct Front {
     hosts: BTreeSet<String>,

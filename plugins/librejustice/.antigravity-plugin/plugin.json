@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "librejustice",
+  "displayName": "LibreJustice",
+  "version": "2.0.0",
+  "description": "Case law, legal texts at any date and official journals of France, Switzerland, Belgium, Canada, Senegal, Morocco and 30+ more, the EU and OHADA.",
+  "logo": "assets/icon.png",
+  "suggestedPrompts": [
+    "Trouve des décisions du tribunal administratif de Paris annulant une OQTF pour atteinte à l'intérêt supérieur de l'enfant.",
+    "Finde Urteile des Bundesgerichts zur fristlosen Entlassung wegen privater Internetnutzung am Arbeitsplatz.",
+    "How much compensation for length of service does British Columbia's Employment Standards Act owe after five years?"
+  ],
+  "author": {
+    "name": "LibreJustice",
+    "url": "https://librejustice.fr"
+  },
+  "homepage": "https://librejustice.fr",
+  "repository": "https://github.com/librejustice/librejustice",
+  "license": "Apache-2.0",
+  "keywords": [
+    "case-law",
+    "legal-research",
+    "legislation",
+    "official-journals",
+    "justice",
+    "mcp"
+  ]
+}

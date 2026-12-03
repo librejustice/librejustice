@@ -175,7 +175,7 @@ async fn bing_pages(settings: &Settings, origin: &str) -> Result<Vec<String>> {
         "LIBREJUSTICE_BING_WEBMASTER_KEY absent: the first run reads Bing's pages, from the host",
     )?;
     if settings.egress_proxy.is_empty() {
-        bail!("Bing Webmaster is read through LIBREJUSTICE_EGRESS_PROXY, which is empty");
+        bail!("LIBREJUSTICE_EGRESS_PROXY is empty");
     }
     let client = reqwest::Client::builder()
         .proxy(reqwest::Proxy::all(&settings.egress_proxy).context("egress proxy")?)

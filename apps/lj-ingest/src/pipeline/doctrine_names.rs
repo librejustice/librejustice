@@ -22,7 +22,7 @@ const RULE: NameRule = NameRule {
     text_confirms: true,
 };
 
-/// Consecutive transfer errors that stop the run: past them, the way out is down.
+/// Consecutive transfer errors that stop the run.
 const ERRORS_IN_A_ROW: usize = 10;
 
 #[derive(Copy, Clone, Debug, Default, ValueEnum)]
@@ -41,7 +41,7 @@ pub async fn sync_doctrine_names(
 ) -> Result<()> {
     let settings = Settings::from_env()?;
     if settings.egress_proxy.is_empty() {
-        bail!("LIBREJUSTICE_EGRESS_PROXY is empty: HAL is read through the egress proxy");
+        bail!("LIBREJUSTICE_EGRESS_PROXY is empty");
     }
     let client = hal::http_client_via(&settings.egress_proxy)?;
     let pool = lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("pool: {e}"))?;

@@ -190,8 +190,7 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// Two posts of one day under one number are one text when their titles read alike at 0.8 and
-/// their contents at 0.7, word for word. On the eJO's 615 groups of 22/11/2026, no two texts
-/// passed both.
+/// their contents at 0.7, word for word.
 fn alike(a: &EjoText, b: &EjoText, contents: &HashMap<u64, Vec<String>>) -> bool {
     let (Some(x), Some(y)) = (contents.get(&a.id), contents.get(&b.id)) else {
         return false;

@@ -101,6 +101,57 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
+    /// Every decision named by hand, with its provenance row's uid and fields.
+    pub async fn manual_names(&self) -> Result<Vec<(i64, String, serde_json::Value)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT decision_id, source_uid, source_fields FROM decision_sources
+                 WHERE source = 'manual' AND deleted_at IS NULL",
+                &[],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
+    }
+
+    /// A decision's hand-written names, as a provenance row without text; `None` deletes it.
+    pub async fn put_manual_names(
+        &self,
+        decision_id: i64,
+        source_uid: &str,
+        fields: Option<(&serde_json::Value, &str)>,
+    ) -> Result<()> {
+        match fields {
+            Some((fields, checksum)) => {
+                self.conn
+                    .execute(
+                        "INSERT INTO decision_sources
+                             (decision_id, source, source_uid, content_checksum, payload_format,
+                              ingested_at, source_fields)
+                         VALUES ($1, 'manual', $2, $3, 'json', now(), $4)
+                         ON CONFLICT (source_uid) DO UPDATE
+                         SET source_fields = EXCLUDED.source_fields,
+                             content_checksum = EXCLUDED.content_checksum,
+                             ingested_at = now()",
+                        &[&decision_id, &source_uid, &checksum, fields],
+                    )
+                    .await?
+            }
+            None => {
+                self.conn
+                    .execute(
+                        "DELETE FROM decision_sources WHERE source_uid = $1",
+                        &[&source_uid],
+                    )
+                    .await?
+            }
+        };
+        Ok(())
+    }
+
     /// The HAL deposits already read, whatever they gave.
     pub async fn doctrine_visited(&self) -> Result<Vec<String>> {
         let rows = self
@@ -357,26 +408,26 @@ impl DecisionRepository<'_> {
     /// spaces, so quoting it cannot inject anything.
     ///
     /// The `LIMIT` makes the question binary, and that is what keeps it
-    /// tractable: stopping at the threshold is far cheaper than counting. In
-    /// batches of 60, under the pool's `statement_timeout`.
+    /// tractable: stopping at the threshold is far cheaper than counting. One
+    /// statement per key: a key at the threshold costs up to 6 s, 60 of them 30 s.
     pub async fn frequent_names(&self, cles: &[&str], seuil: i64) -> Result<Vec<String>> {
+        let statement = self
+            .conn
+            .prepare(
+                "SELECT count(*) >= $2 FROM
+                   (SELECT 1 FROM decision_text d
+                    WHERE d.full_text @@@ CASE
+                            WHEN $1::text LIKE '% %' THEN '\"' || $1::text || '\"~2'
+                            ELSE $1::text END
+                    LIMIT $2) x",
+            )
+            .await?;
         let mut courants = Vec::new();
-        for lot in cles.chunks(60) {
-            let rows = self
-                .conn
-                .query(
-                    "SELECT t.cle
-                     FROM unnest($1::text[]) AS t(cle)
-                     WHERE (SELECT count(*) FROM
-                              (SELECT 1 FROM decision_text d
-                               WHERE d.full_text @@@ CASE
-                                       WHEN t.cle LIKE '% %' THEN '\"' || t.cle || '\"~2'
-                                       ELSE t.cle END
-                               LIMIT $2) x) >= $2",
-                    &[&lot, &seuil],
-                )
-                .await?;
-            courants.extend(rows.iter().map(|r| r.get::<_, String>(0)));
+        for cle in cles {
+            let row = self.conn.query_one(&statement, &[cle, &seuil]).await?;
+            if row.get::<_, bool>(0) {
+                courants.push(cle.to_string());
+            }
         }
         Ok(courants)
     }

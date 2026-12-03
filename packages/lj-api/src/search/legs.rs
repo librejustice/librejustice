@@ -223,6 +223,8 @@ pub(crate) struct ReferenceKeys {
     pub(crate) numbers: Vec<QueryNumber>,
     pub(crate) eclis: Vec<String>,
     pub(crate) bearers: Vec<i64>,
+    /// Each one held by the title or the text of every decision admitted.
+    pub(crate) words: Vec<String>,
 }
 
 /// A number or an ECLI the query writes admits its bearers, and so does a
@@ -275,6 +277,24 @@ fn reference_query(
             ids.join(", ")
         );
     }
+    if !reference.words.is_empty() {
+        let mut held = Vec::new();
+        for w in &reference.words {
+            params.push(Box::new(w.clone()) as Box<dyn ToSql + Sync + Send>);
+            held.push(format!(
+                "paradedb.boolean(should => ARRAY[paradedb.match('search_title', ${idx}), \
+                 paradedb.match('full_text', ${idx})])"
+            ));
+            *idx += 1;
+        }
+        params.push(Box::new(reference.words.join(" ")) as Box<dyn ToSql + Sync + Send>);
+        let text = format!("paradedb.match('full_text', ${idx})");
+        *idx += 1;
+        return format!(
+            "paradedb.boolean(must => ARRAY[{}], should => ARRAY[{title}, {text}])",
+            held.join(", ")
+        );
+    }
     let admits = match keys.len() {
         0 => return title,
         1 => keys.remove(0),
@@ -320,16 +340,19 @@ pub(crate) async fn reference_leg(
     let citations = "(SELECT count(*) FROM case_citation cc WHERE cc.target_decision_id = h.id) \
                      + (SELECT count(*) FROM decision_renvoi r WHERE r.target_decision_id = h.id) DESC";
     // Every bearer of a name matches the title, whose score then measures only its length.
-    let order = match reference.bearers.is_empty() {
-        true => format!("h.score DESC, {citations}"),
-        false => format!("{citations}, h.score DESC"),
+    let order = match (reference.bearers.is_empty(), lj_core::citation::query_year(&req.query)) {
+        (true, _) => format!("h.score DESC, {citations}"),
+        (false, None) => format!("{citations}, h.score DESC"),
+        (false, Some(year)) => format!(
+            "(extract(year FROM h.date_lecture) = {year}) DESC NULLS LAST, {citations}, h.score DESC"
+        ),
     };
     let sql = format!(
         "WITH hits AS MATERIALIZED ( \
            SELECT d.decision_id AS id, d.date_lecture, paradedb.score(d.id) AS score \
            FROM decision_text d \
            WHERE d.id @@@ {query_expr} AND d.deleted_at IS NULL{ff} \
-           ORDER BY score DESC LIMIT {limit} \
+           ORDER BY score DESC, d.id DESC LIMIT {limit} \
          ) \
          SELECT h.id, h.score FROM hits h \
          ORDER BY {order}, h.date_lecture DESC NULLS LAST, h.id DESC",
@@ -838,7 +861,7 @@ mod tests {
         let reference = ReferenceKeys {
             numbers: numbers.to_vec(),
             eclis: eclis.to_vec(),
-            bearers: Vec::new(),
+            ..Default::default()
         };
         let mut idx = 1usize;
         let mut params: Params = Vec::new();
@@ -960,6 +983,29 @@ mod tests {
             "paradedb.boolean(must => ARRAY[paradedb.term_set(terms => ARRAY[\
              paradedb.term('decision_id', 17::bigint), paradedb.term('decision_id', 42::bigint)])], \
              should => ARRAY[paradedb.match('search_title', $1)])"
+        );
+    }
+
+    /// The words beside a written court and day each have to be in the title or
+    /// the text: « Delvaux Lenoir » admits only the decisions of the day that write both.
+    #[test]
+    fn the_words_beside_a_day_are_each_held_by_title_or_text() {
+        let req: SearchRequest = serde_json::from_value(
+            serde_json::json!({ "query": "Tribunal des conflits 2 mai 2011 Delvaux Lenoir" }),
+        )
+        .unwrap();
+        let reference = ReferenceKeys {
+            words: vec!["delvaux".into(), "lenoir".into()],
+            ..Default::default()
+        };
+        let mut idx = 1usize;
+        let mut params: Params = Vec::new();
+        assert_eq!(
+            reference_query(&req, &reference, &Written::default(), &mut idx, &mut params),
+            "paradedb.boolean(must => ARRAY[\
+             paradedb.boolean(should => ARRAY[paradedb.match('search_title', $2), paradedb.match('full_text', $2)]), \
+             paradedb.boolean(should => ARRAY[paradedb.match('search_title', $3), paradedb.match('full_text', $3)])], \
+             should => ARRAY[paradedb.match('search_title', $1), paradedb.match('full_text', $4)])"
         );
     }
 

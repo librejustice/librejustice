@@ -17,8 +17,8 @@ use lj_dtos::{
     CorpusGroup, CorpusJournal, CorpusText, FacetChoice, JurisdictionType, LawArticleResponse,
     LawArticleVersion, LawCodeSummary, LawCompareOp, LawCompareResponse, LawCompareRow,
     LawCompareRowKind, LawCompareSegment, LawSectionItem, LawSectionRef, LawSectionResponse,
-    LinkedTextRef, ModificationItem, PlaceCorpusResponse, PlaceGroup, PlaceNode, PlaceRef,
-    PlacesResponse, ReadablePlace, SectionCitingText, StateElsewhere, TocEntry, TocNode,
+    LegislativeRef, LinkedTextRef, ModificationItem, PlaceCorpusResponse, PlaceGroup, PlaceNode,
+    PlaceRef, PlacesResponse, ReadablePlace, SectionCitingText, StateElsewhere, TocEntry, TocNode,
     TopCitedArticle, UndeterminedReason, DEFAULT_READER_PLACE,
 };
 use lj_llm::backend::{cut_dims, NORM_EMBEDDING_DIM, NORM_QUERY_INSTRUCTION};
@@ -75,10 +75,16 @@ fn date_debut_display(date_debut: Option<NaiveDate>) -> String {
 /// articles **modificatifs** sans date propre. L'URL Légifrance garde 2999 (elle
 /// la résout) via la `consult_date`, calculée à part par [`date_debut_display`].
 fn display_start_date(date_debut: Option<NaiveDate>) -> String {
-    match date_debut {
-        Some(d) if d.year() != 1 && d.year() < 2999 => d.to_string(),
-        _ => String::new(),
-    }
+    date_debut
+        .and_then(legi_date)
+        .map(|d| d.to_string())
+        .unwrap_or_default()
+}
+
+/// A LEGI date as a reader is shown it: none for DILA's year-1 open bound
+/// and for its 2999-01-01, a date of its own the act does not carry.
+pub(crate) fn legi_date(d: NaiveDate) -> Option<NaiveDate> {
+    (d.year() != 1 && d.year() < 2999).then_some(d)
 }
 
 /// Partie « nom du texte » d'un libellé de lien DILA (« Code civil - art. 1302
@@ -558,11 +564,6 @@ fn place_ref(uid: &str, labels: &std::collections::HashMap<String, String>) -> P
     }
 }
 
-/// A start the source does not know is stored at the sentinel and shown absent.
-fn bound_display(d: NaiveDate) -> Option<String> {
-    (d.year() != 1).then(|| d.to_string())
-}
-
 fn to_jiff(d: NaiveDate) -> jiff::civil::Date {
     jiff::civil::Date::new(d.year() as i16, d.month() as i8, d.day() as i8).expect("valid date")
 }
@@ -787,7 +788,9 @@ async fn applicability(
     let labels = repo.place_labels(&uids).await?;
     let state_ref = |a: &&AssertionRow| StateElsewhere {
         places: a.places.iter().map(|p| place_ref(p, &labels)).collect(),
-        starts_on: bound_display(a.starts_on).unwrap_or_default(),
+        starts_on: legi_date(a.starts_on)
+            .map(|d| d.to_string())
+            .unwrap_or_default(),
         version: a.version_start.to_string(),
     };
     let mut readable: Vec<ReadablePlace> = readable
@@ -806,9 +809,14 @@ async fn applicability(
         places: served
             .map(|a| a.places.iter().map(|p| place_ref(p, &labels)).collect())
             .unwrap_or_default(),
-        starts_on: served.and_then(|a| bound_display(a.starts_on)),
+        starts_on: served
+            .and_then(|a| legi_date(a.starts_on))
+            .map(|d| d.to_string()),
         starts_on_source: served.and_then(|a| a.start_source.clone()),
-        ends_on: served.and_then(|a| a.ends_on.map(|d| d.to_string())),
+        ends_on: served
+            .and_then(|a| a.ends_on)
+            .and_then(legi_date)
+            .map(|d| d.to_string()),
         ends_on_origin: served.and_then(|a| a.end_origin.clone()),
         ends_on_source: served.and_then(|a| a.end_source.clone()),
         competing: states.competing.iter().map(state_ref).collect(),
@@ -1006,7 +1014,24 @@ async fn article_response(
         .into_iter()
         .filter_map(|s| citation_span(s, href_date, |h| rd.href(h)))
         .collect();
-    let travaux_parlementaires = travaux_refs(&links);
+    let travaux = travaux_refs(&links);
+    let laws: Vec<String> = travaux.iter().map(|(uid, _)| uid.clone()).collect();
+    let dossiers: HashMap<String, String> = repo
+        .parliament_dossier_of_laws(&laws)
+        .await?
+        .into_iter()
+        .collect();
+    let travaux_parlementaires = travaux
+        .into_iter()
+        .map(|(uid, law)| match dossiers.get(&uid) {
+            Some(slug) => LegislativeRef {
+                href: lj_vocab::norm_path("FR", slug),
+                source_url: Some(law.href),
+                ..law
+            },
+            None => law,
+        })
+        .collect();
     let (modifications, modified_by, cited_by) = link_blocks(links);
     let with_place = |r: LinkedTextRef| LinkedTextRef {
         href: r.href.map(|h| rd.href(h)),
@@ -1159,14 +1184,11 @@ async fn article_response(
     })
 }
 
-/// Travaux parlementaires : une ligne par **loi** modificatrice de l'article
-/// (arêtes entrantes modifie/crée/abroge, nature LOI, texte JORFTEXT),
-/// dédupliquée par texte, triée par date décroissante. `href` composé vers la
-/// page Légifrance de la loi au JO, qui porte le bloc « Travaux préparatoires »
-/// et les liens de dossiers législatifs.
-fn travaux_refs(links: &[ResolvedLegalLink]) -> Vec<LinkedTextRef> {
+/// Each law that created, modified or repealed the article, with its uid, newest
+/// first, linked to its page in the JO on Légifrance.
+fn travaux_refs(links: &[ResolvedLegalLink]) -> Vec<(String, LegislativeRef)> {
     let mut seen = std::collections::HashSet::new();
-    let mut refs: Vec<LinkedTextRef> = links
+    let mut refs: Vec<(String, LegislativeRef)> = links
         .iter()
         .filter(|l| {
             l.direction == "incoming"
@@ -1178,16 +1200,20 @@ fn travaux_refs(links: &[ResolvedLegalLink]) -> Vec<LinkedTextRef> {
             if !uid.starts_with("JORFTEXT") || !seen.insert(uid.to_string()) {
                 return None;
             }
-            Some(LinkedTextRef {
-                // Le libellé DILA pointe l'article de la loi (« LOI n°2018-287
-                // du 20 avril 2018 - art. 16 ») ; la ligne vise la loi.
-                label: tidy_label(label_prefix(&l.target_label)),
-                href: Some(format!("https://www.legifrance.gouv.fr/jorf/id/{uid}")),
-                date: l.target_date.map(|d| d.to_string()),
-            })
+            Some((
+                uid.to_string(),
+                LegislativeRef {
+                    // Le libellé DILA pointe l'article de la loi (« LOI n°2018-287
+                    // du 20 avril 2018 - art. 16 ») ; la ligne vise la loi.
+                    label: tidy_label(label_prefix(&l.target_label)),
+                    href: format!("https://www.legifrance.gouv.fr/jorf/id/{uid}"),
+                    date: l.target_date.map(|d| d.to_string()),
+                    source_url: None,
+                },
+            ))
         })
         .collect();
-    refs.sort_by(|a, b| b.date.cmp(&a.date));
+    refs.sort_by(|(_, a), (_, b)| b.date.cmp(&a.date));
     refs
 }
 
@@ -2201,6 +2227,16 @@ pub async fn code_summary(
             date: None,
         })
         .collect();
+    let dossiers = repo
+        .parliament_dossiers_of_law(&row.text_uid)
+        .await?
+        .into_iter()
+        .map(|(slug, title)| LinkedTextRef {
+            label: title,
+            href: Some(lj_vocab::norm_path("FR", &slug)),
+            date: None,
+        })
+        .collect();
     Ok(LawCodeSummary {
         legitext: row.text_uid,
         code: slug,
@@ -2214,7 +2250,7 @@ pub async fn code_summary(
         lang,
         status: row.status,
         nor: row.nor,
-        date_texte: row.date_texte,
+        date_texte: row.date_texte.and_then(legi_date).map(|d| d.to_string()),
         scope,
         fond,
         fond_label,
@@ -2224,6 +2260,7 @@ pub async fn code_summary(
         publication,
         notice,
         companions,
+        dossiers,
     })
 }
 
@@ -2544,10 +2581,9 @@ struct TextesCounting {
     text_uid: Option<String>,
     stated: Vec<String>,
     source: Option<String>,
-    /// A category kept (`true`) or dropped.
-    category: Option<(String, bool)>,
-    /// The category counted on the scope facet alone, out of the list.
-    aside: Option<&'static str>,
+    category: CategoryFilter,
+    /// The categories counted on the scope facet alone, out of the list.
+    aside: &'static [&'static str],
     at: Option<chrono::NaiveDate>,
     valid_from: Option<chrono::NaiveDate>,
     searched: Vec<String>,
@@ -2573,8 +2609,8 @@ async fn count_members(state: &AppState, c: &TextesCounting) -> Result<(i64, Art
     );
     let home: Vec<&str> = c.home.iter().map(String::as_str).collect();
     let stated: Vec<&str> = c.stated.iter().map(String::as_str).collect();
-    let category = c.category.as_ref().map(|(n, keep)| (n.as_str(), *keep));
-    let (member_art, (member_txt, aside_count)) = tokio::try_join!(
+    let category = c.category;
+    let (member_art, (member_txt, aside_counts, passages)) = tokio::try_join!(
         repo_art.article_facets_articles(
             &c.q,
             &c.expansions,
@@ -2601,75 +2637,117 @@ async fn count_members(state: &AppState, c: &TextesCounting) -> Result<(i64, Art
                     c.valid_from,
                 )
                 .await?;
-            // A question is never a container: its body piece alone counts it.
-            let aside_count = match c.aside {
-                Some(aside) => {
-                    repo_txt
-                        .article_facets_articles(
-                            &c.q,
-                            &c.expansions,
+            let passages = match category {
+                Some((categories, _))
+                    if categories.contains(&PARLIAMENT)
+                        && searches_passages(
                             &home,
-                            &c.places,
-                            c.text_uid.as_deref(),
                             &stated,
+                            c.text_uid.as_deref(),
                             c.source.as_deref(),
-                            Some((aside, true)),
-                            c.at,
-                            c.valid_from,
-                        )
-                        .await?
-                        .total
+                        ) =>
+                {
+                    repo_txt.count_parliament_passages(&c.q).await?
                 }
-                None => 0,
+                _ => 0,
             };
-            Ok::<_, lj_store::error::StoreError>((member, aside_count))
+            // A question or an agreement is never a container: its body piece alone counts it.
+            let mut aside_counts = Vec::with_capacity(c.aside.len());
+            for aside in c.aside {
+                let articles = repo_txt
+                    .article_facets_articles(
+                        &c.q,
+                        &c.expansions,
+                        &home,
+                        &c.places,
+                        c.text_uid.as_deref(),
+                        &stated,
+                        c.source.as_deref(),
+                        Some((std::slice::from_ref(aside), true)),
+                        c.at,
+                        c.valid_from,
+                    )
+                    .await?
+                    .total;
+                let passages = if *aside == PARLIAMENT { passages } else { 0 };
+                aside_counts.push((*aside, articles + passages));
+            }
+            Ok::<_, lj_store::error::StoreError>((member, aside_counts, passages))
         },
     )?;
     let stats = lj_store::repository::merge_article_facets([member_art, member_txt]);
-    let total = stats.total;
+    let parliament_kept = category == Some((&[PARLIAMENT][..], true));
+    let total = match parliament_kept {
+        true => stats.total + passages,
+        false => stats.total,
+    };
     let mut facets = facets_dto(stats, &home, &c.searched);
-    count_aside(&mut facets, aside_count);
+    for (aside, count) in aside_counts {
+        count_aside(&mut facets, aside, count);
+    }
+    if parliament_kept {
+        count_aside(&mut facets, PARLIAMENT, passages);
+    }
     Ok((total, facets))
 }
 
-/// The category a search with no scope counts on its rail and never lists.
-const ASIDE: &str = "travaux_parlementaires";
+/// The parliamentary passages, French and in no text nor source, answer a search
+/// of the French corpus that names no jurisdiction, text or source.
+fn searches_passages(
+    home: &[&str],
+    stated: &[&str],
+    text_uid: Option<&str>,
+    source: Option<&str>,
+) -> bool {
+    home.contains(&"FR") && stated.is_empty() && text_uid.is_none() && source.is_none()
+}
 
-/// A category kept (`true`) or dropped.
-type CategoryFilter<'a> = Option<(&'a str, bool)>;
+const PARLIAMENT: &str = "travaux_parlementaires";
 
-/// The category filter of `scope`, and the category counted aside: with no scope
-/// the parliamentary work is counted on the rail and never listed.
-fn scope_category(scope: Option<&str>) -> Result<(CategoryFilter<'_>, Option<&'static str>)> {
+/// The categories a search with no scope counts on its rail and never lists.
+const ASIDE: [&str; 2] = [PARLIAMENT, "accords_entreprise"];
+
+/// Categories kept (`true`) or dropped.
+type CategoryFilter = Option<(&'static [&'static str], bool)>;
+
+/// The category filter of `scope`, and the categories counted aside: with no scope
+/// the parliamentary work and the company agreements are counted on the rail and never listed.
+fn scope_category(scope: Option<&str>) -> Result<(CategoryFilter, &'static [&'static str])> {
+    let categories: &'static [&'static str] = &lj_vocab::NORM_CATEGORIES;
     match scope {
-        None => Ok((Some((ASIDE, false)), Some(ASIDE))),
-        Some(c) if lj_vocab::NORM_CATEGORIES.contains(&c) => Ok((Some((c, true)), None)),
-        Some(other) => Err(ApiError::Unprocessable(
-            crate::error::validation::enum_error(
-                &["query", "scope"],
-                other,
-                &lj_vocab::NORM_CATEGORIES,
-            ),
-        )),
+        None => Ok((Some((&ASIDE, false)), &ASIDE)),
+        Some(c) => match categories.iter().find(|k| **k == c) {
+            Some(k) => Ok((Some((std::slice::from_ref(k), true)), &[])),
+            None => Err(ApiError::Unprocessable(
+                crate::error::validation::enum_error(
+                    &["query", "scope"],
+                    c,
+                    &lj_vocab::NORM_CATEGORIES,
+                ),
+            )),
+        },
     }
 }
 
-/// Puts on the scope facet the parliamentary work a search with no scope counted
-/// aside, the other axes describing the list it served.
-fn count_aside(facets: &mut ArticleSearchFacets, count: i64) {
+/// Adds to the scope facet a category counted beside the members: all of it with
+/// no scope, the parliamentary passages under its scope, the other axes describing
+/// the list served.
+fn count_aside(facets: &mut ArticleSearchFacets, value: &str, count: i64) {
     if count == 0 {
         return;
     }
-    let value = ASIDE;
-    facets.scope.push(FacetChoice {
-        label: lj_norm::referential_labels::category_label(value)
-            .unwrap_or(value)
-            .to_string(),
-        value: value.to_string(),
-        count,
-        parent: None,
-        hint: None,
-    });
+    match facets.scope.iter_mut().find(|c| c.value == value) {
+        Some(choice) => choice.count += count,
+        None => facets.scope.push(FacetChoice {
+            label: lj_norm::referential_labels::category_label(value)
+                .unwrap_or(value)
+                .to_string(),
+            value: value.to_string(),
+            count,
+            parent: None,
+            hint: None,
+        }),
+    }
     facets
         .scope
         .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
@@ -2922,24 +3000,25 @@ async fn search_textes_uncached(
         };
         let conn_stats = checkout().await?;
         let repo_stats = DecisionRepository::new(&conn_stats);
-        let (rows, (stats, aside_count)) =
+        let (rows, (stats, aside_counts)) =
             tokio::try_join!(repo_hits.list_texts(listed, limit, offset), async {
                 let stats = repo_stats.text_list_stats(listed).await?;
-                let aside_count = match aside {
-                    Some(aside) => {
-                        let filters = lj_store::repository::ArticleBrowseFilters {
-                            category: Some((aside, true)),
-                            ..listed
-                        };
-                        repo_stats.text_list_stats(filters).await?.total
-                    }
-                    None => 0,
-                };
-                Ok::<_, lj_store::error::StoreError>((stats, aside_count))
+                let mut aside_counts = Vec::with_capacity(aside.len());
+                for category in aside {
+                    let filters = lj_store::repository::ArticleBrowseFilters {
+                        category: Some((std::slice::from_ref(category), true)),
+                        ..listed
+                    };
+                    aside_counts
+                        .push((*category, repo_stats.text_list_stats(filters).await?.total));
+                }
+                Ok::<_, lj_store::error::StoreError>((stats, aside_counts))
             },)?;
         let total = stats.total;
         let mut facets = facets_dto(stats, &home, &orders);
-        count_aside(&mut facets, aside_count);
+        for (category, count) in aside_counts {
+            count_aside(&mut facets, category, count);
+        }
         let resp = ArticleSearchResponse {
             hits: listed_hits(rows),
             served: total,
@@ -3020,7 +3099,7 @@ async fn search_textes_uncached(
         text_uid: text_uid.clone(),
         stated: stated.iter().map(|s| s.to_string()).collect(),
         source: source.map(str::to_string),
-        category: category.map(|(c, keep)| (c.to_string(), keep)),
+        category,
         aside,
         at,
         valid_from,
@@ -3092,7 +3171,26 @@ async fn search_textes_uncached(
             }
         }
     };
-    let (usage, vector) = tokio::join!(usage, vector);
+    let passages = async {
+        if category != Some((&[PARLIAMENT][..], true))
+            || !searches_passages(&home, &stated, text_uid.as_deref(), source)
+        {
+            return Ok::<_, ApiError>(Ok(Vec::new()));
+        }
+        let conn = checkout().await?;
+        Ok(DecisionRepository::new(&conn)
+            .search_parliament_passages(q, PASSAGE_LEG_LIMIT)
+            .await)
+    };
+    let (usage, vector, passages) = tokio::join!(usage, vector, passages);
+    let (passages, passages_cut) = match passages? {
+        Ok(hits) => (hits, false),
+        Err(e) if crate::error::cancelled_by_base(&e) => {
+            tracing::warn!(leg = "passages", error = %e, "search leg cancelled by the base, answered without it");
+            (Vec::new(), true)
+        }
+        Err(e) => return Err(e.into()),
+    };
     let (usage, usage_cut) = match usage {
         Ok(ids) => (ids, false),
         Err(e) if crate::error::cancelled_by_base(&e) => {
@@ -3110,7 +3208,11 @@ async fn search_textes_uncached(
         }
         Some(Err(e)) => return Err(e.into()),
     };
-    let partial = usage_cut || vector_cut;
+    let partial = usage_cut || vector_cut || passages_cut;
+    let (page_limit, page_offset) = match passages.is_empty() {
+        true => (limit, offset),
+        false => (offset + limit, 0),
+    };
     let rows = repo_hits
         .search_articles(
             q,
@@ -3126,13 +3228,14 @@ async fn search_textes_uncached(
             vector.as_deref().unwrap_or_default(),
             at,
             valid_from,
-            limit,
-            offset,
+            page_limit,
+            page_offset,
         )
         .await?;
+    let hits = hits_with_passages(rows, passages, q, snippet_chars, limit, offset);
     let resp = ArticleSearchResponse {
-        served: rows.len() as i64,
-        hits: hits_with_snippets(rows, q, snippet_chars),
+        served: hits.len() as i64,
+        hits,
         total: None,
         facets: None,
         query_mode: match vector {
@@ -3155,10 +3258,11 @@ async fn search_textes_uncached(
     })
 }
 
+/// As each of the articles' legs.
+const PASSAGE_LEG_LIMIT: i64 = 200;
 /// Articles a card shows before handing the rest to `mode=reference`.
 const PINNED_ARTICLES: usize = 3;
-/// The vector leg is answered without past this: 56 of 989 legs on 30/11/2026, most
-/// while ingest runs read the whole referential.
+/// The vector leg is answered without past this.
 const NORM_VECTOR_BUDGET: std::time::Duration = std::time::Duration::from_millis(2_000);
 
 /// What the mode makes of what the query designates.
@@ -3363,25 +3467,25 @@ pub async fn list_textes(
         at,
         valid_from,
     };
-    let (rows, (stats, aside_count)) =
+    let (rows, (stats, aside_counts)) =
         tokio::try_join!(repo_rows.list_texts(listed, limit, offset), async {
             let stats = repo_stats.text_list_stats(listed).await?;
-            let aside_count = match aside {
-                Some(aside) => {
-                    let filters = lj_store::repository::ArticleBrowseFilters {
-                        category: Some((aside, true)),
-                        ..listed
-                    };
-                    repo_stats.text_list_stats(filters).await?.total
-                }
-                None => 0,
-            };
-            Ok::<_, lj_store::error::StoreError>((stats, aside_count))
+            let mut aside_counts = Vec::with_capacity(aside.len());
+            for category in aside {
+                let filters = lj_store::repository::ArticleBrowseFilters {
+                    category: Some((std::slice::from_ref(category), true)),
+                    ..listed
+                };
+                aside_counts.push((*category, repo_stats.text_list_stats(filters).await?.total));
+            }
+            Ok::<_, lj_store::error::StoreError>((stats, aside_counts))
         })?;
     let total = stats.total;
     caller.record_outcome(ENGINE, "", shape, total);
     let mut facets = facets_dto(stats, &home, &path_orders(&stated));
-    count_aside(&mut facets, aside_count);
+    for (category, count) in aside_counts {
+        count_aside(&mut facets, category, count);
+    }
     Ok(ArticleSearchResponse {
         hits: listed_hits(rows),
         served: total,
@@ -3412,6 +3516,7 @@ fn listed_hits(rows: Vec<lj_store::repository::TextListRow>) -> Vec<ArticleSearc
             date_debut: None,
             valid_from: Some(r.valid_from.to_string()),
             valid_to: None,
+            anchor: None,
         })
         .collect()
 }
@@ -4363,9 +4468,67 @@ fn hits_with_snippets(
                     .or_else(|| r.text_date.map(|d| d.to_string())),
                 valid_to: r.date_fin.and_then(stated_bound),
                 date_debut: r.date_debut.map(|d| d.to_string()),
+                anchor: None,
             }
         })
         .collect()
+}
+
+/// The passages ranked by their RRF share beside the rows, then the page `offset..offset + limit`.
+fn hits_with_passages(
+    rows: Vec<ArticleSearchRow>,
+    passages: Vec<lj_store::repository::ParliamentPassageHit>,
+    q: &str,
+    snippet_chars: usize,
+    limit: i64,
+    offset: i64,
+) -> Vec<ArticleSearchHit> {
+    if passages.is_empty() {
+        return hits_with_snippets(rows, q, snippet_chars);
+    }
+    let mut ranked: Vec<(ArticleSearchRow, Option<String>)> =
+        rows.into_iter().map(|r| (r, None)).collect();
+    ranked.extend(passages.into_iter().map(|p| {
+        let anchor = format!("p{}", p.rank);
+        let title = lj_norm::parliament::full_title(&lj_norm::parliament::Named {
+            chamber: &p.chamber,
+            kind: &p.kind,
+            number: p.number.as_deref(),
+            session: p.session.as_deref(),
+            legislature: p.legislature,
+            title: p.title.as_deref(),
+            dossier: p.dossier_title.as_deref(),
+        });
+        let row = ArticleSearchRow {
+            text_uid: String::new(),
+            slug: Some(p.slug),
+            code_title: title,
+            jurisdiction: "FR".to_string(),
+            num: String::new(),
+            num_key: String::new(),
+            title_path: p.heading.as_deref().map(lj_norm::parliament::capitalised),
+            status: String::new(),
+            source: "parliament".to_string(),
+            date_debut: None,
+            date_fin: None,
+            text_date: p.dated,
+            texte: Some(p.text),
+            language: Some("fr".to_string()),
+            score: p.score,
+        };
+        (row, Some(anchor))
+    }));
+    ranked.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
+    let (rows, anchors): (Vec<_>, Vec<_>) = ranked
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .unzip();
+    let mut hits = hits_with_snippets(rows, q, snippet_chars);
+    for (hit, anchor) in hits.iter_mut().zip(anchors) {
+        hit.anchor = anchor;
+    }
+    hits
 }
 
 /// A version bound the source states, not one of the sentinels standing for an

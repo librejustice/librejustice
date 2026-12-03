@@ -40,6 +40,7 @@ pub const NORM: NormUi = NormUi {
     creates: "Voegt in",
     repeals: "Heft op",
     preparatory_work: ", parlementaire voorbereiding op Légifrance",
+    law_dossier: ", wetgevingsdossier",
     parliamentary_work,
     places_and_more,
     at_this_date: "op deze datum",
@@ -103,13 +104,7 @@ pub const NORM: NormUi = NormUi {
     year_n,
     undated: "zonder datum",
     data_sources: "Gegevens & bronnen",
-    n_articles,
-    last_modified_on,
-    signed_on,
-    published_in,
     journal_name: super::journal_name,
-    nor,
-    jo_text: "Tekst in het JO · Légifrance",
     text_will_change: "Deze tekst wordt gewijzigd",
     text_repealed: "Deze tekst is opgeheven.",
     text_heading: "Tekst",
@@ -163,10 +158,22 @@ pub const NORM: NormUi = NormUi {
     notice_description,
     fact_published: "Bekendmaking",
     fact_text_date: "Datum van de tekst",
+    fact_articles: "Aantal artikelen",
+    fact_last_modified: "Laatste wijziging",
     fact_nature: "Soort",
     fact_issuer: "Uitgevaardigd door",
     in_force_text: "De geldende tekst: ",
     see_official: "De officiële bekendmaking bekijken",
+    fact_authors: "Indieners",
+    fact_fate: "Uitkomst",
+    fact_dossier: "Wetgevingsdossier",
+    law_of_dossier: "Wet die uit het dossier voortkwam: ",
+    fact_state: "Stand",
+    fact_filed: "Indiening",
+    fact_period: "Zittingsperiode",
+    fact_law: "Wet die uit het dossier voortkwam",
+    dossier_documents: "Documenten van het dossier",
+    state_on: |state, day| format!("{state} op {day}"),
     action_verb,
     amends,
 };
@@ -388,26 +395,6 @@ fn code_description(title: &str, articles: i64) -> String {
 
 fn year_n(year: i32) -> String {
     format!("jaar {year}")
-}
-
-fn n_articles(n: &str) -> String {
-    format!("{n} artikelen")
-}
-
-fn last_modified_on(day: &str) -> String {
-    format!("Laatst gewijzigd op {day}")
-}
-
-fn signed_on(day: &str) -> String {
-    format!("Datum van ondertekening: {day}")
-}
-
-fn published_in(issue: &str) -> String {
-    format!("Bekendmaking: {}", super::journal_name(issue))
-}
-
-fn nor(nor: &str) -> String {
-    format!("NOR: {nor}")
 }
 
 fn toc_unavailable(error: &str) -> String {

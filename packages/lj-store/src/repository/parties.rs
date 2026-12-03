@@ -7,6 +7,7 @@
 //! Rust (`lj_extract::parties`): the SQL never folds.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use super::types::DecisionPartyRow;
 use super::DecisionRepository;
@@ -132,6 +133,359 @@ const PARTY_NAMED: &str = "(a.quality <> 'party' \
      OR (a.resolve_key !~ '^[^[:alnum:]]*([[:alnum:]][^[:alnum:]]+)*[[:alnum:]][^[:alnum:]]*$' \
          AND NOT (a.nature IS NOT DISTINCT FROM 'physique' \
                   AND a.resolve_key ~ '(^|\\s)[[:alnum:]]\\.?(\\s|,|$)')))";
+
+/// Hand-checked picks for the keys most decisions name that no rule parts: the key and
+/// the entity it names.
+const HAND_PICKS: &[(&str, &str)] = &[
+    ("actis avocats", "siren:451275747"),
+    ("bdl avocats", "siren:444791594"),
+    ("bouygues telecom", "siren:397480930"),
+    ("cofidis", "siren:325307106"),
+    ("eos france", "siren:488825217"),
+    ("gan assurances", "siren:542063797"),
+    ("gide loyrette nouel", "siren:784355505"),
+    ("la poste", "siren:356000000"),
+    ("mja", "siren:440672509"),
+    ("orange", "siren:380129866"),
+    ("pacifica", "siren:352358865"),
+    ("pole emploi", "siren:130005481"),
+    ("uggc avocats", "siren:344646237"),
+    ("unedic", "siren:775671878"),
+    ("ville de paris", "siren:217500016"),
+];
+
+/// The legal person a key names, from `bearers` (`k`, `uid`), every registry entity
+/// that bore the key: its only bearer, else a [`HAND_PICKS`] entry. The pick carries
+/// what [`GUARDS`] reads per actor ([`pick_columns`]).
+fn morales_pick_sql(bearers: &str) -> String {
+    let hand = HAND_PICKS
+        .iter()
+        .map(|(k, uid)| format!("('{}', '{uid}')", k.replace('\'', "''"))) // sql-splice-ok: HAND_PICKS constant
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{bearers}, hand (k, uid) AS (VALUES {hand}), picked AS ( \
+             SELECT b.k, h.uid IS NOT NULL AS hand, coalesce(h.uid, min(b.uid)) AS uid, \
+                    array_agg(DISTINCT b.uid) || array_remove(ARRAY[h.uid], NULL) AS bearers \
+             FROM bearers b LEFT JOIN hand h ON h.k = b.k \
+             GROUP BY b.k, h.uid \
+             HAVING h.uid IS NOT NULL OR count(DISTINCT b.uid) = 1 \
+         ) \
+         SELECT {} FROM picked p JOIN entity c ON c.uid = p.uid",
+        pick_columns()
+    )
+}
+
+/// What [`GUARDS`] reads of a pick `p` (`k`, `uid`, `hand`, `bearers`) and its
+/// entity `c`: whether it is a law firm or a public body, its [`family_of`], the first day it is known
+/// from (its creation, else its first dated name), the last day it bore the key when a
+/// company dropped it, its current names no longer holding the key's words, and, for a hand pick, the day it took the key and the periods
+/// other bearers held it, each with their family and kind.
+fn pick_columns() -> String {
+    format!(
+        "p.k, p.uid, p.hand, p.bearers, c.category = 'cabinets' AS cabinet, \
+         c.category = 'personnes_publiques' AS public, {} AS fam, \
+         coalesce(c.created, (SELECT min((n->>'du')::date) \
+                  FROM jsonb_array_elements(c.denominations) n WHERE n ? 'du')) AS since, \
+         CASE WHEN p.hand THEN coalesce( \
+              (SELECT min((n->>'du')::date) FROM jsonb_array_elements(c.denominations) n \
+               WHERE n ? 'du' AND lj_fold(n->>'d') = p.k), \
+              (SELECT max((n->>'au')::date) + 1 FROM jsonb_array_elements(c.denominations) n \
+               WHERE n ? 'au' AND lj_fold(n->>'d') <> p.k)) END AS name_since, \
+         CASE WHEN c.category <> 'personnes_publiques' \
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(c.denominations) n \
+                                   WHERE NOT n ? 'au' AND string_to_array(p.k, ' ') \
+                                         <@ string_to_array(lj_fold(n->>'d'), ' ')) \
+              THEN (SELECT max((n->>'au')::date) FROM jsonb_array_elements(c.denominations) n \
+                    WHERE n ? 'au' AND lj_fold(n->>'d') = p.k) END AS name_until, \
+         CASE WHEN p.hand THEN (SELECT jsonb_agg(jsonb_build_array(n->>'du', n->>'au', {}, \
+                                                   o.category = 'cabinets')) \
+              FROM entity o, jsonb_array_elements(o.denominations) n \
+              WHERE lj_fold_all(o.denominations) @> ARRAY[p.k] \
+                AND o.uid <> p.uid AND n ? 'du' AND lj_fold(n->>'d') = p.k) END AS held",
+        family_of("c"),
+        family_of("o")
+    )
+}
+
+/// The form family of the entity `e`, in the words of [`form_of`]: `physique` for a
+/// natural person, `group` for a joint ownership or a group without legal personality,
+/// `foreign` for a foreign company's registration, `association` for an association.
+fn family_of(e: &str) -> String {
+    format!(
+        "CASE WHEN {e}.nature = 'physique' OR {e}.forme = '1000' THEN 'physique' \
+              WHEN {e}.forme IN ('2110', '2900') THEN 'group' \
+              WHEN {e}.forme IN ('3220', '3120') THEN 'foreign' \
+              WHEN {e}.forme IN ('5485', '5385') THEN 'selarl' \
+              WHEN {e}.forme = '5785' THEN 'selas' \
+              WHEN {e}.forme LIKE '52%' THEN 'snc' \
+              WHEN {e}.forme LIKE '54%' THEN 'sarl' \
+              WHEN {e}.forme LIKE '55%' OR {e}.forme LIKE '56%' THEN 'sa' \
+              WHEN {e}.forme IN ('5710', '5720') THEN 'sas' \
+              WHEN {e}.forme BETWEEN '6561' AND '6585' THEN 'scp' \
+              WHEN {e}.forme LIKE '65%' THEN 'civile' \
+              WHEN {e}.forme IN ('9224', '2310', '2320', '2385') THEN 'aarpi' \
+              WHEN {e}.forme IN ('association', '9210', '9220', '9221', '9222', '9223', '9230') \
+                   THEN 'association' END"
+    )
+}
+
+/// The links of the legal persons a relation `rel` of [`pick_columns`] picks for the
+/// pending actors of `qualities`, matched by `on`, under [`GUARDS`], moved to the
+/// entity the text's number names. `pick` is the query of a CTE `rel`, `None` when
+/// `rel` is a table.
+fn guarded_resolve_sql(pick: Option<&str>, rel: &str, qualities: &str, on: &str) -> String {
+    let with = pick.map_or(String::new(), |q| format!("{rel} AS ({q}), "));
+    link_sql(&format!(
+        "{with}hits AS ( \
+             SELECT x.decision_id, a.ord, a.resolve_key, \
+                    CASE WHEN n.names THEN 'siren:' || w.siren ELSE r.uid END AS uid \
+             FROM {ACTORS} \
+             JOIN decisions d ON d.id = x.decision_id \
+             JOIN {rel} r ON r.k = a.resolve_key AND r.uid IS NOT NULL {on} \
+             {} \
+             WHERE public.lj_actor_terms(x.actors) \
+                   && ARRAY(SELECT DISTINCT 'k|' || k FROM {rel} WHERE uid IS NOT NULL) \
+               AND a.entity_uid IS NULL \
+               AND a.quality IN ({qualities}) \
+               AND {PARTY_NAMED} \
+               AND {} \
+         )",
+        *ACTOR_READ, *GUARDS
+    ))
+}
+
+/// Legal persons (`party`, `law_firm`) through the pick relation `rel`, in the
+/// documents of `scope`.
+fn morales_resolve_sql(pick: Option<&str>, rel: &str, scope: PartyScope) -> String {
+    guarded_resolve_sql(pick, rel, "'party', 'law_firm'", scope.fragment())
+}
+
+/// The links legal-person actors hold in the documents of decisions `$1` to `$2`
+/// (excluded), hand-set documents aside, judged by [`GUARDS`] as for a key one entity
+/// bore: a refused link is removed, one whose text gives the number of another entity
+/// holding the key's words moves to it.
+fn rejudge_sql() -> String {
+    let scope = format!(
+        "x.decision_id >= $1 AND x.decision_id < $2 \
+         AND x.extract_version <= {} \
+         AND a.quality IN ('party', 'law_firm') \
+         AND (a.entity_uid LIKE 'siren:%' OR a.entity_uid LIKE 'rna:%')",
+        lj_versions::EXTRACT_VERSION
+    );
+    let keep = format!("coalesce({PARTY_NAMED} AND {}, false)", *GUARDS);
+    link_sql(&format!(
+        "linked AS ( \
+             SELECT DISTINCT a.resolve_key AS k, a.entity_uid AS uid, \
+                    false AS hand, ARRAY[a.entity_uid] AS bearers \
+             FROM {ACTORS} WHERE {scope} \
+         ), pick AS ( \
+             SELECT {} FROM linked p JOIN entity c ON c.uid = p.uid \
+         ), hits AS ( \
+             SELECT x.decision_id, a.ord, a.resolve_key, \
+                    CASE WHEN {keep} THEN 'siren:' || w.siren END AS uid \
+             FROM {ACTORS} \
+             JOIN decisions d ON d.id = x.decision_id \
+             JOIN pick r ON r.k = a.resolve_key AND r.uid = a.entity_uid \
+             {} \
+             WHERE {scope} \
+               AND (NOT {keep} OR (n.names AND 'siren:' || w.siren <> a.entity_uid)) \
+         )",
+        pick_columns(),
+        *ACTOR_READ
+    ))
+}
+
+/// A legal form as written, folded and stripped of its dots.
+const FORM_WORDS: &str =
+    "(societe (par actions simplifiee( unipersonnelle)?|a responsabilite limitee\
+     |anonyme|en nom collectif|civile( [a-z]+)?|d.exercice liberal [a-z ]+)\
+     |selarlu|selarl|selafa|selasu|selas|sasu|sas|sarl|eurl|sa|snc|sci|scp|scm|sccv|scea|aarpi)";
+
+/// The form `v`, a folded text without dots, names, in the families of [`family_of`].
+fn form_of(v: &str) -> String {
+    format!(
+        "CASE WHEN {v} ~ '\\m(selarlu|selarl|selafa)\\M|exercice liberal a responsabilite limitee' THEN 'selarl' \
+              WHEN {v} ~ '\\m(selasu|selas)\\M|exercice liberal par actions simplifiee' THEN 'selas' \
+              WHEN {v} ~ '\\m(sarl|eurl)\\M|responsabilite limitee' THEN 'sarl' \
+              WHEN {v} ~ '\\m(sasu|sas)\\M|actions simplifiee' THEN 'sas' \
+              WHEN {v} ~ '\\msnc\\M|nom collectif' THEN 'snc' \
+              WHEN {v} ~ '\\maarpi\\M|responsabilite professionnelle individuelle' THEN 'aarpi' \
+              WHEN {v} ~ '\\mscp\\M|civile professionnelle' THEN 'scp' \
+              WHEN {v} ~ '\\m(sci|scm|sccv|scea)\\M|societe civile' THEN 'civile' \
+              WHEN {v} ~ '\\msa\\M|societe anonyme' THEN 'sa' \
+              WHEN {v} ~ '\\msociete\\M' THEN 'societe' END"
+    )
+}
+
+/// Whether a bearer of family `fam` can carry the form `named` the decision gives the
+/// actor `a`. Only what no conversion explains refuses: any form against a natural
+/// person or an association, an AARPI against anything but an AARPI, an SCP against
+/// anything but an SCP or the SEL it becomes, a civil company against a commercial one,
+/// and a form newer than the bearer's (SAS named, SARL held), companies converting from
+/// SARL or SA to SAS and law firms from SCP to SELARL or SELAS, and SELARL to SELAS.
+fn form_fits(named: &str, fam: &str) -> String {
+    format!(
+        "CASE WHEN {named} IS NULL THEN true \
+              WHEN {fam} = 'physique' THEN false \
+              WHEN {fam} IS NULL OR {fam} = 'foreign' THEN true \
+              WHEN {fam} = 'association' THEN false \
+              WHEN {named} = 'societe' THEN true \
+              WHEN {named} = 'civile' THEN {fam} IN ('civile', 'scp') \
+              WHEN {named} = 'aarpi' THEN {fam} = 'aarpi' \
+              WHEN {named} = 'scp' THEN {fam} IN ('scp', 'selarl', 'selas', 'sa') \
+              WHEN {fam} IN ('civile', 'scp', 'aarpi') THEN false \
+              ELSE {named} || '>' || {fam} NOT IN ( \
+                   'sas>sarl', 'sas>sa', 'sas>snc', 'sas>selarl', 'sa>sarl', 'sa>snc', 'sarl>snc', \
+                   'selarl>sarl', 'selarl>snc', 'selarl>sa', 'selarl>sas', \
+                   'selas>sarl', 'selas>sa', 'selas>snc', 'selas>selarl') END"
+    )
+}
+
+/// What the decision says of the actor `a` beside the pick `r`: `af.form`, the form its
+/// own words name; `w.form`, the form the text writes right before its first mention or
+/// right after it past a comma or a parenthesis (« la SELARL Pharmacie Potin », « Frans,
+/// société civile immobilière »), else a bare « société » before it; `w.siren`, a SIREN or RCS number after the mention,
+/// the window stopping at the next party (`;`, `2°/`); `n.names`, whether that number
+/// is a bearer's or an entity whose names hold every word of the key, and `n.shares`,
+/// whether that entity's names hold the key's longest word.
+/// `OFFSET 0` keeps each lateral from being inlined, which evaluated the text windows
+/// once per `form_of` branch: 31 s instead of 3.6 s over 3,079 actors.
+static ACTOR_READ: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "CROSS JOIN LATERAL (SELECT {} AS form \
+                             FROM (SELECT replace(lj_fold(a.value), '.', '') AS v OFFSET 0) t) af \
+         LEFT JOIN LATERAL ( \
+             SELECT {} AS form, \
+                    (SELECT v[2] || v[3] || v[4] FROM regexp_match(s.f, \
+                         '(rcs|siren|siret|immatricul[a-z]*).{{0,80}}?\\m([0-9]{{3}}) ?([0-9]{{3}}) ?([0-9]{{3}})( ?[0-9]{{5}})?\\M') \
+                         AS m(v)) AS siren \
+             FROM decision_text t \
+             CROSS JOIN LATERAL ( \
+                 SELECT replace(lj_fold(substr(t.full_text, greatest((a.mentions->>0)::int - 29, 1), \
+                                        least((a.mentions->>0)::int, 30))), '.', '') AS b, \
+                        regexp_replace(replace(lj_fold(substr(t.full_text, (a.mentions->>1)::int + 1, 240)), \
+                                       '.', ''), '(;|\\m[0-9]+°/).*$', '') AS f OFFSET 0) s \
+             CROSS JOIN LATERAL ( \
+                 SELECT coalesce((regexp_match(s.b, '\\m{FORM_WORDS}$'))[1], \
+                                 (regexp_match(s.f, '^\\s*[,(]\\s*{FORM_WORDS}\\M'))[1], \
+                                 (regexp_match(s.f, '^,\\s*[^,;]{{1,30}},\\s*{FORM_WORDS}\\M'))[1], \
+                                 (regexp_match(s.b, '\\m(societe)$'))[1]) AS v OFFSET 0) p \
+             WHERE t.decision_id = x.decision_id \
+             ORDER BY t.id LIMIT 1) w ON true \
+         LEFT JOIN LATERAL ( \
+             SELECT 'siren:' || w.siren = ANY (r.bearers) \
+                    OR EXISTS (SELECT 1 FROM unnest(lj_fold_all(e.denominations)) f \
+                               WHERE string_to_array(r.k, ' ') <@ string_to_array(f, ' ')) AS names, \
+                    EXISTS (SELECT 1 FROM unnest(lj_fold_all(e.denominations)) f \
+                            WHERE (SELECT t FROM unnest(string_to_array(r.k, ' ')) t \
+                                   ORDER BY length(t) DESC, t LIMIT 1) = ANY (string_to_array(f, ' '))) AS shares \
+             FROM entity e WHERE e.uid = 'siren:' || w.siren) n ON true",
+        form_of("t.v"),
+        form_of("p.v")
+    )
+});
+
+/// The oldest year the decision's docket numbers carry: a court of appeal or tribunal's
+/// `22/01767`, a pourvoi's `22-10.639`, an administrative court's `1910060` or
+/// `19NT01234`, a commercial court's `2025P00220`.
+const DOCKET_YEAR: &str = "(SELECT min(CASE WHEN g.y >= 100 THEN g.y \
+          WHEN g.y > extract(year FROM current_date)::int % 100 THEN 1900 + g.y \
+          ELSE 2000 + g.y END) \
+     FROM unnest(d.docket_numbers) dn, \
+          LATERAL (SELECT coalesce((regexp_match(dn, '^((?:19|20)[0-9]{2})[A-Z]?[0-9]{5,}$'))[1], \
+                                   (regexp_match(dn, '^[A-Za-z]{0,2}([0-9]{2})[/-][0-9]'))[1], \
+                                   (regexp_match(dn, '^([0-9]{2})[A-Z]{2}[0-9]{4,}$'))[1], \
+                                   (regexp_match(dn, '^([0-9]{2})[0-9]{5}$'))[1])::int AS y) g \
+     WHERE g.y IS NOT NULL)";
+
+/// A key that is one of these words alone names a kind of body, not one body.
+const BODY_WORDS: &[&str] = &[
+    "association",
+    "banque",
+    "cabinet",
+    "caisse",
+    "club",
+    "clinique",
+    "comite",
+    "compagnie",
+    "cooperative",
+    "federation",
+    "fondation",
+    "groupement",
+    "institut",
+    "institution",
+    "ligue",
+    "mutuelle",
+    "office",
+    "societe",
+    "syndicat",
+    "union",
+];
+
+/// Whether the actor `a` of decision `d` keeps the link to the pick `r`, read through
+/// [`ACTOR_READ`]. A court of France, outside New Caledonia, Polynesia and Wallis for
+/// a bearer other than a public body, the national register holding none of their
+/// companies, unless the bearer is a foreign company's registration; no number naming
+/// an entity that only shares the key's longest word. A number naming the actor settles
+/// the rest; otherwise: a law firm for a `law_firm` actor; a bearer with legal
+/// personality; a key the bearer did not drop three years before the case; a key that
+/// is neither digits nor a [`BODY_WORDS`] word, and the actor's own words when the key
+/// cut « société » from them naming no other entity, unless picked by hand; a bearer
+/// known by the decision, and for a party by its oldest docket year, a law firm joining
+/// a case after it starts;
+/// [`form_fits`] for the actor's words and for the text. A hand pick also asks that no
+/// other bearer of a fitting form held the key over the case.
+static GUARDS: LazyLock<String> = LazyLock::new(|| {
+    let foreign = lj_vocab::courts::FOREIGN_COURT_TYPES
+        .iter()
+        .map(|t| format!("'{t}'")) // sql-splice-ok: court types constant of lj-vocab
+        .collect::<Vec<_>>()
+        .join(", ");
+    let decided = "coalesce(d.date_lecture, d.date_audience)";
+    let known = "greatest(r.since, r.name_since)";
+    let case_lo = format!(
+        "CASE WHEN a.quality = 'law_firm' THEN {decided} \
+              ELSE coalesce(make_date({DOCKET_YEAR}, 1, 1), {decided}) END"
+    );
+    let body_words = BODY_WORDS
+        .iter()
+        .map(|w| format!("'{w}'")) // sql-splice-ok: BODY_WORDS constant
+        .collect::<Vec<_>>()
+        .join(", ");
+    // A count, not EXISTS: EXISTS plans for a first row and scans the whole table.
+    let whole = "regexp_replace(lj_fold(a.value), '^(la |le |les |l'')', '')";
+    format!(
+        "((r.fam = 'foreign' OR (d.jurisdiction_type NOT IN ({foreign}) \
+                                 AND (r.public OR coalesce(d.jurisdiction_code, '') \
+                                     !~ '(noumea|papeete|polynesie|caledonie|wallis|futuna)'))) \
+          AND NOT coalesce(NOT n.names AND n.shares, false) \
+          AND (coalesce(n.names, false) OR ( \
+              (a.quality <> 'law_firm' OR r.cabinet) \
+              AND r.fam IS DISTINCT FROM 'group' \
+              AND NOT coalesce(r.name_until + interval '3 years' < {case_lo}, false) \
+              AND (r.hand OR (r.k !~ '^[0-9]+$' AND r.k NOT IN ({body_words}) \
+                   AND ({whole} !~ '^(societe|ste) ' OR {whole} = a.resolve_key OR ( \
+                       SELECT count(*) FROM entity e \
+                       WHERE lj_fold_all(e.denominations) @> ARRAY[{whole}] \
+                         AND e.uid <> r.uid) = 0))) \
+              AND {known} IS NOT NULL \
+              AND ({decided} IS NULL OR {known} <= {decided}) \
+              AND (a.quality = 'law_firm' OR {DOCKET_YEAR} IS NULL \
+                   OR extract(year FROM {known}) <= {DOCKET_YEAR}) \
+              AND {} \
+              AND {} \
+              AND (NOT r.hand OR NOT EXISTS ( \
+                  SELECT 1 FROM jsonb_array_elements(coalesce(r.held, '[]')) h \
+                  WHERE daterange((h->>0)::date, (h->>1)::date, '[]') \
+                        && daterange(least({case_lo}, {decided}), {decided}, '[]') \
+                    AND (a.quality <> 'law_firm' OR (h->>3)::boolean) \
+                    AND {})))))",
+        form_fits("af.form", "r.fam"),
+        form_fits("w.form", "r.fam"),
+        form_fits("coalesce(af.form, w.form)", "(h->>2)")
+    )
+});
 
 /// Writes into the documents the links of the CTE `hits` (`decision_id`, `ord`,
 /// `resolve_key`, `uid`), a NULL `uid` unlinking. An actor whose key no longer
@@ -287,10 +641,11 @@ impl DecisionRepository<'_> {
         Ok(n as u64)
     }
 
-    /// At-write resolution of a batch: the same scopes and the same uniqueness as
+    /// At-write resolution of a batch: the same scopes and the same picks as
     /// [`Self::resolve_pending_parties`], bounded to the pending keys of the batch's
-    /// decisions and probing the registry by index instead of unfolding it. The
-    /// normalised-firm pass has no indexable form and stays with the full passes.
+    /// decisions and probing the registry by index instead of unfolding it; the
+    /// legal-person pass links the batch's actors only. The normalised-firm pass has
+    /// no indexable form and stays with the full passes.
     /// **The caller owns the transaction.** Returns the number of actors linked.
     #[tracing::instrument(name = "db.resolve_pending_parties_scoped", skip_all, fields(db.system = "postgresql", ids = decision_ids.len()))]
     pub async fn resolve_pending_parties_scoped(&self, decision_ids: &[i64]) -> Result<u64> {
@@ -596,7 +951,8 @@ impl DecisionRepository<'_> {
     }
 
     /// Resolves the pending keys against `entity` by UNAMBIGUOUS folded
-    /// denomination: a key matching several distinct entities stays pending.
+    /// denomination: a key matching several distinct entities stays pending, a
+    /// [`HAND_PICKS`] key aside.
     ///
     /// Two scopes: legal persons (`party`, `law_firm`) against `siren:`/`rna:`,
     /// completed for `law_firm` outside CC/CE by the normalised form restricted to
@@ -619,34 +975,30 @@ impl DecisionRepository<'_> {
             // nothing.
             self.conn
                 .batch_execute(&format!(
-                    "CREATE TEMP TABLE lj_hit_morales ON COMMIT DROP AS \
-                     WITH keys AS ( \
-                         SELECT DISTINCT a.resolve_key FROM {ACTORS} \
-                         WHERE a.entity_uid IS NULL \
-                           AND a.quality IN ('party', 'law_firm') \
-                     ), names AS ( \
-                         SELECT e.uid, f.folded \
-                         FROM entity e, \
-                              LATERAL unnest(lj_fold_all(e.denominations)) AS f(folded) \
-                         WHERE e.uid NOT LIKE 'cnb:%' \
-                           AND e.uid NOT LIKE 'oacc:%' \
-                     ) \
-                     SELECT n.folded AS k, min(n.uid) AS uid \
-                     FROM names n \
-                     JOIN keys k ON k.resolve_key = n.folded \
-                     GROUP BY n.folded \
-                     HAVING count(DISTINCT n.uid) = 1; \
-                     ANALYZE lj_hit_morales"
+                    "CREATE TEMP TABLE lj_hit_morales ON COMMIT DROP AS {}; \
+                     ANALYZE lj_hit_morales",
+                    morales_pick_sql(&format!(
+                        "WITH keys AS ( \
+                             SELECT DISTINCT a.resolve_key FROM {ACTORS} \
+                             WHERE a.entity_uid IS NULL \
+                               AND a.quality IN ('party', 'law_firm') \
+                         ), names AS ( \
+                             SELECT e.uid, f.folded \
+                             FROM entity e, \
+                                  LATERAL unnest(lj_fold_all(e.denominations)) AS f(folded) \
+                             WHERE e.uid NOT LIKE 'cnb:%' \
+                               AND e.uid NOT LIKE 'oacc:%' \
+                         ), bearers AS ( \
+                             SELECT n.folded AS k, n.uid \
+                             FROM names n \
+                             JOIN keys k ON k.resolve_key = n.folded \
+                         )"
+                    ))
                 ))
                 .await?;
             let n = self
                 .link(
-                    &resolve_sql(
-                        None,
-                        "lj_hit_morales",
-                        "'party', 'law_firm'",
-                        &format!("AND {PARTY_NAMED}"),
-                    ),
+                    &morales_resolve_sql(None, "lj_hit_morales", PartyScope::All),
                     &[],
                 )
                 .await?;
@@ -691,6 +1043,43 @@ impl DecisionRepository<'_> {
                 Err(e)
             }
         }
+    }
+
+    /// Re-judges by [`GUARDS`] the legal-person links of the documents of decisions
+    /// `from` to `to` (excluded), in one transaction ([`rejudge_sql`]). Returns the
+    /// number of actors unlinked or moved.
+    #[tracing::instrument(name = "db.rejudge_party_links", skip(self), fields(db.system = "postgresql"))]
+    pub async fn rejudge_party_links(&self, from: i64, to: i64) -> Result<u64> {
+        self.conn.batch_execute("BEGIN").await?;
+        let r: Result<u64> = async {
+            self.conn
+                .batch_execute("SET LOCAL statement_timeout = 0")
+                .await?;
+            self.link(&rejudge_sql(), &[&from, &to]).await
+        }
+        .await;
+        match r {
+            Ok(n) => {
+                self.conn.batch_execute("COMMIT").await?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+                Err(e)
+            }
+        }
+    }
+
+    /// The highest decision id holding an actors document.
+    pub async fn decision_actors_max_id(&self) -> Result<i64> {
+        let row = self
+            .conn
+            .query_one(
+                "SELECT coalesce(max(decision_id), 0)::bigint FROM decision_actors",
+                &[],
+            )
+            .await?;
+        Ok(row.get(0))
     }
 
     /// Link volumes: (actors, linked, `siren:`, `rna:`, `cnb:`, `oacc:`).
@@ -925,32 +1314,33 @@ fn resolve_sql(pick: Option<&str>, rel: &str, qualities: &str, on: &str) -> Stri
     ))
 }
 
-/// Legal persons (`party`, `law_firm`) to `siren:`/`rna:` without ambiguity, the batch's
-/// keys [`PARTY_NAMED`] lets link probed in the GIN of `entity`.
+/// Legal persons (`party`, `law_firm`) to `siren:`/`rna:` by [`morales_pick_sql`], the
+/// batch's keys [`PARTY_NAMED`] lets link probed in the GIN of `entity`. Only the batch's
+/// actors are linked: the pending actors of other documents bearing the same key are
+/// mostly ones [`GUARDS`] refused, and re-judging them on every write read their texts.
 fn morales_scoped_sql() -> String {
-    resolve_sql(
-        Some(&format!(
+    morales_resolve_sql(
+        Some(&morales_pick_sql(&format!(
             "WITH keys AS ( \
                  SELECT DISTINCT a.resolve_key FROM {ACTORS} \
                  WHERE x.decision_id = ANY($1) \
                    AND a.entity_uid IS NULL \
                    AND a.quality IN ('party', 'law_firm') \
                    AND {PARTY_NAMED} \
-             ) \
-             SELECT k.resolve_key AS k, min(h.uid) AS uid \
-             FROM keys k \
-             CROSS JOIN LATERAL ( \
-                 SELECT e.uid FROM entity e \
-                 WHERE lj_fold_all(e.denominations) @> ARRAY[k.resolve_key] \
-                   AND e.uid NOT LIKE 'cnb:%' \
-                   AND e.uid NOT LIKE 'oacc:%' \
-                 OFFSET 0) h \
-             GROUP BY k.resolve_key \
-             HAVING count(DISTINCT h.uid) = 1"
-        )),
+             ), bearers AS ( \
+                 SELECT k.resolve_key AS k, h.* \
+                 FROM keys k \
+                 CROSS JOIN LATERAL ( \
+                     SELECT e.uid \
+                     FROM entity e \
+                     WHERE lj_fold_all(e.denominations) @> ARRAY[k.resolve_key] \
+                       AND e.uid NOT LIKE 'cnb:%' \
+                       AND e.uid NOT LIKE 'oacc:%' \
+                     OFFSET 0) h \
+             )"
+        ))),
         "pick",
-        "'party', 'law_firm'",
-        &format!("AND {PARTY_NAMED}"),
+        PartyScope::ByDecision,
     )
 }
 
@@ -1087,18 +1477,23 @@ fn cabinets_pick_sql() -> String {
              WHERE length(t.tok) >= 2 AND t.tok NOT IN ({FIRM_WORDS}) \
              GROUP BY dd.entity_uid, dd.folded \
          ) \
-         SELECT h.k, min(h.entity_uid) AS uid \
-         FROM (SELECT kn.k, dn.entity_uid \
-               FROM lj_cab_keys kn JOIN dnorm dn ON dn.norm = kn.norm \
-               GROUP BY kn.k, dn.entity_uid) h \
-         GROUP BY h.k HAVING count(*) = 1; \
-         ANALYZE lj_pick_cabinets"
+         , uniq AS ( \
+             SELECT h.k, min(h.entity_uid) AS uid, false AS hand, \
+                    ARRAY[min(h.entity_uid)] AS bearers \
+             FROM (SELECT kn.k, dn.entity_uid \
+                   FROM lj_cab_keys kn JOIN dnorm dn ON dn.norm = kn.norm \
+                   GROUP BY kn.k, dn.entity_uid) h \
+             GROUP BY h.k HAVING count(*) = 1 \
+         ) \
+         SELECT {} FROM uniq p JOIN entity c ON c.uid = p.uid; \
+         ANALYZE lj_pick_cabinets",
+        pick_columns()
     )
 }
 
 /// The normalised-firm pass over `lj_pick_cabinets`.
 fn cabinets_sql() -> String {
-    resolve_sql(
+    guarded_resolve_sql(
         None,
         "lj_pick_cabinets",
         "'law_firm'",

@@ -1,6 +1,6 @@
 //! LexFind, the portal the Conference of State Chancellors runs over every Swiss systematic
 //! collection: a canton's acts in force, each act's versions since May 2006, each version the
-//! PDF its canton published, and the canton's changes, newest first, through the egress proxy.
+//! PDF its canton published, and the canton's changes, newest first.
 //! A version is handed on as the `pdftohtml -xml` rendering of its PDF.
 
 use std::collections::{BTreeMap, HashMap, HashSet};

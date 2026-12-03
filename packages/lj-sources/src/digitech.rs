@@ -415,6 +415,15 @@ pub fn webdelib_open_file(url: &str) -> Option<String> {
     Some(webdelib_file(base, path))
 }
 
+/// The open-file servlet's page for a WebDelib file.
+pub fn webdelib_servlet(file: &str) -> Option<String> {
+    let (base, path) = file.split_once("/files/unzip/")?;
+    Some(format!(
+        "{base}/servlet/WebDelibOpenFileServlet?fileName={}",
+        path.trim_start_matches('/')
+    ))
+}
+
 /// Arcade's entities search, `filter` in its specification syntax, oldest entity first.
 pub fn arcade_search(base: &str, view: &str, filter: &str, page: usize, size: usize) -> String {
     let mut url = reqwest::Url::parse(&format!(
@@ -698,6 +707,18 @@ mod tests {
             webdelib_open_file("https://h.fr/webdelib/files/unzip/seance_8/1.pdf"),
             None
         );
+    }
+
+    #[test]
+    fn a_webdelib_file_is_unzipped_by_its_open_file_servlet() {
+        let file = "https://h.fr/webdelibcitoyens/files/unzip/seance_432880/188_d1.pdf";
+        let servlet = webdelib_servlet(file).unwrap();
+        assert_eq!(
+            servlet,
+            "https://h.fr/webdelibcitoyens/servlet/WebDelibOpenFileServlet?fileName=seance_432880/188_d1.pdf"
+        );
+        assert_eq!(webdelib_open_file(&servlet).as_deref(), Some(file));
+        assert_eq!(webdelib_servlet("https://h.fr/actes/1.pdf"), None);
     }
 
     #[test]

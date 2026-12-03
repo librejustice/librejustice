@@ -7,8 +7,8 @@ use lj_store::repository::DecisionRepository;
 
 use crate::config::Settings;
 
-/// The latest commentary on 30/11/2026 was of a decision of 17/04/2026: a page without one is
-/// read again every [`AGAIN_DAYS`] while its decision is this young.
+/// A page without a commentary is read again every [`AGAIN_DAYS`] while its decision is this
+/// young.
 const RECENT_DAYS: i32 = 730;
 const AGAIN_DAYS: i32 = 7;
 

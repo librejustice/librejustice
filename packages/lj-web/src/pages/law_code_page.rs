@@ -19,9 +19,11 @@ use lj_dtos::{LawCodeSummary, LawSectionResponse, TocEntry, INLINE_READING_MAX};
 use crate::components::decision::DecisionLayout;
 use crate::components::layout::{CONTENT_COL, GRID_3COL, SHELL};
 use crate::components::own_page_description;
+use crate::components::ui::{Look, ProvenanceBlock};
 use crate::helpers::{format_article_num, format_iso_date, group_thousands};
+use crate::pages::journals_page::Fait;
 use crate::pages::law_page::data::{
-    chrono_date, code_param, fetch_code_summary, fetch_toc, sendable, PageError, TocResult,
+    chrono_date, code_param, fetch_norm_root, fetch_toc, sendable, NormRoot, PageError, TocResult,
 };
 use crate::pages::law_page::top_cited::top_cited_block;
 use crate::pages::law_page::{rail_block, rail_item, redirection_permanente, ChronoDatePicker};
@@ -38,7 +40,7 @@ pub fn LawCodePage() -> impl IntoView {
     let lang = crate::i18n::use_reader_lang().get();
     let summary = Resource::new_blocking(
         move || code.get(),
-        move |(juris, code)| sendable(fetch_code_summary(juris, code, lang)),
+        move |(juris, code)| sendable(fetch_norm_root(juris, code, lang)),
     );
     // Table des matières non bloquante (streamée via `<Suspense>`) : hors du chemin
     // critique du rendu SEO, qui n'attend que le sommaire. Datée par `?date=`
@@ -53,7 +55,18 @@ pub fn LawCodePage() -> impl IntoView {
         <Suspense fallback=CodeSkeleton>
             {move || Suspend::new(async move {
                 match summary.await {
-                    Ok(summary) => {
+                    Ok(NormRoot::Parliament(page)) => {
+                        set_cache_control(200);
+                        Either::Left(Either::Right(match *page {
+                            lj_dtos::ParliamentPage::Document(doc) => Either::Left(view! {
+                                <crate::pages::parliament_document::ParliamentDocumentView doc=doc />
+                            }),
+                            lj_dtos::ParliamentPage::Dossier(dossier) => Either::Right(view! {
+                                <crate::pages::parliament_dossier::ParliamentDossierView dossier=dossier />
+                            }),
+                        }))
+                    }
+                    Ok(NormRoot::Text(summary)) => {
                         // Slug renommé : l'API a rendu le code sous son slug
                         // d'aujourd'hui, l'URL doit suivre.
                         let cible = lj_vocab::norm_path(&summary.jurisdiction, &summary.code);
@@ -62,7 +75,7 @@ pub fn LawCodePage() -> impl IntoView {
                             redirection_permanente(&cible);
                         }
                         set_cache_control(200);
-                        Either::Left(view! { <LawCodeLoaded summary=summary toc=toc /> })
+                        Either::Left(Either::Left(view! { <LawCodeLoaded summary=*summary toc=toc /> }))
                     }
                     Err(err) => {
                         set_cache_control(err.status);
@@ -213,92 +226,107 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
         crate::pages::juridictions_page::breadcrumb_jsonld(&items)
     });
 
-    // Provenance : seuls les textes LEGI portent l'attribution DILA et leur
-    // identifiant LEGITEXT ; les textes curés (étrangers, traduits) renvoient à la
-    // page sources générale.
+    // Provenance: a LEGI or JORF text is DILA's and carries its identifier; a curated text
+    // (another country's, translated) leads to the general sources page.
     let is_legi = summary.legitext.starts_with("LEGITEXT");
-    let (source_href, source_label) = if is_legi {
-        ("/sources#dila", ui.source_legi)
-    } else {
-        ("/sources", ui.data_sources)
+    let is_jorf = summary.legitext.starts_with("JORFTEXT");
+    let (source_href, source_label) = match (is_legi, is_jorf) {
+        (true, _) => ("/sources#dila", ui.source_legi),
+        (_, true) => ("/sources#dila", ui.source_jorf),
+        _ => ("/sources", ui.data_sources),
     };
-    // Bloc méta (articles / dernière modif / source / LEGITEXT), un item par ligne.
-    // Bâti par une closure pour être rendu à deux endroits : la gouttière gauche sur
-    // desktop, l'en-tête sur mobile.
-    let article_count = summary.article_count;
-    let modif_date = summary
-        .derniere_modification
-        .as_deref()
-        .map(|d| format_iso_date(dates, Some(d)));
     let signature_date = summary
         .date_texte
         .as_deref()
         .map(|d| format_iso_date(dates, Some(d)));
-    let published_in = summary.notice.clone();
-    let nor = summary.nor.clone();
-    let legitext_uid = is_legi.then(|| summary.legitext.clone());
-    // Texte publié au JO (uid JORFTEXT) : lien composé vers sa page Légifrance
-    // d'origine — version au JO, travaux préparatoires, dossiers législatifs.
-    let jorf_url = summary.legitext.starts_with("JORFTEXT").then(|| {
+    let modif_date = summary
+        .derniere_modification
+        .as_deref()
+        .map(|d| format_iso_date(dates, Some(d)));
+    let jorf_url = is_jorf.then(|| {
         format!(
             "https://www.legifrance.gouv.fr/jorf/id/{}",
             summary.legitext
         )
     });
-    let meta_line = move || {
-        let count = has_articles.then(
-            || view! { <span>{(ui.n_articles)(&group_thousands(numbers, article_count))}</span> },
-        );
-        let modified = modif_date
-            .clone()
-            .map(|d| view! { <span>{(ui.last_modified_on)(&d)}</span> });
-        let signed = signature_date
-            .clone()
-            .map(|d| view! { <span>{(ui.signed_on)(&d)}</span> });
-        let published = published_in.clone().map(|n| {
+    let summary_label = crate::i18n::use_ui().decision.summary;
+    let notice = summary.notice.clone();
+    let prov = &crate::i18n::use_ui().provenance;
+    let provenance: Vec<(&'static str, String, Look)> = [
+        Some((prov.source, source_label.to_string(), Look::Source)),
+        (is_legi || is_jorf).then(|| (prov.identifier, summary.legitext.clone(), Look::Code)),
+        summary.nor.clone().map(|n| ("NOR", n, Look::Code)),
+        jorf_url.map(|u| (prov.official_page, u, Look::Text)),
+        Some((prov.permalink, url.clone(), Look::Text)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let article_count = summary.article_count;
+    let dossiers = summary.dossiers.clone();
+    // Built twice: open in the left rail on desktop, folded under the title on mobile so
+    // the text starts on the first screen.
+    let facts = move |folded: bool| {
+        let grid = if folded { "grid-cols-2" } else { "grid-cols-1" };
+        let body = view! {
+            <dl class=format!("mt-4 grid gap-x-8 gap-y-3 {grid}")>
+                {has_articles.then(|| view! {
+                    <Fait
+                        terme=ui.fact_articles
+                        valeur=group_thousands(numbers, article_count)
+                    />
+                })}
+                {signature_date.clone().map(|d| view! { <Fait terme=ui.fact_text_date valeur=d /> })}
+                {notice.clone().map(|n| view! {
+                    <Fait
+                        terme=ui.fact_published
+                        valeur=(ui.journal_name)(&n.label).to_string()
+                        lien=n.href.unwrap_or_default()
+                    />
+                })}
+                {modif_date.clone().map(|d| view! { <Fait terme=ui.fact_last_modified valeur=d /> })}
+                {dossiers.clone().into_iter().map(|d| view! {
+                    <div class="col-span-full">
+                        <Fait terme=ui.fact_dossier valeur=d.label lien=d.href.unwrap_or_default() />
+                    </div>
+                }).collect_view()}
+            </dl>
+        };
+        if folded {
             view! {
-                <A
-                    href=n.href.unwrap_or_default()
-                    attr:class="self-start underline-offset-4 hover:text-[var(--color-accent)] hover:underline"
-                >
-                    {(ui.published_in)(&n.label)}
-                </A>
+                <details class="rounded-lg border border-[var(--color-rule)] bg-[var(--color-vellum)]/40 px-6 py-4">
+                    <summary class="flex cursor-pointer list-none items-center gap-2.5 [&::-webkit-details-marker]:hidden">
+                        <svg
+                            aria-hidden="true"
+                            viewBox="0 0 12 12"
+                            class="toc-chevron h-3 w-3 shrink-0 text-[var(--color-ink-subtle)] transition-transform"
+                        >
+                            <path
+                                d="M4 2l4 4-4 4"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="1.5"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                        <h2 class="font-sans text-base text-[var(--color-ink)]">{summary_label}</h2>
+                    </summary>
+                    {body}
+                </details>
             }
-        });
-        let nor = nor
-            .clone()
-            .map(|n| view! { <span class="font-mono text-xs">{(ui.nor)(&n)}</span> });
-        let legitext = legitext_uid
-            .clone()
-            .map(|uid| view! { <span class="font-mono text-xs">{uid}</span> });
-        let jorf = jorf_url.clone().map(|url| {
+            .into_any()
+        } else {
             view! {
-                <a
-                    href=url
-                    rel="external noopener"
-                    target="_blank"
-                    class="self-start underline-offset-4 hover:text-[var(--color-accent)] hover:underline"
+                <section
+                    aria-label=summary_label
+                    class="rounded-lg border border-[var(--color-rule)] bg-[var(--color-vellum)]/40 p-6"
                 >
-                    {ui.jo_text}
-                </a>
+                    <h2 class="font-sans text-base text-[var(--color-ink)]">{summary_label}</h2>
+                    {body}
+                </section>
             }
-        });
-        view! {
-            <p class="flex flex-col gap-1 text-sm text-[var(--color-ink-subtle)]">
-                {count}
-                {signed}
-                {published}
-                {modified}
-                <A
-                    href=source_href
-                    attr:class="self-start underline-offset-4 hover:text-[var(--color-accent)] hover:underline"
-                >
-                    {source_label}
-                </A>
-                {jorf}
-                {nor}
-                {legitext}
-            </p>
+            .into_any()
         }
     };
     let companions = summary.companions.clone();
@@ -390,14 +418,12 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
 
         <DecisionLayout
             toc=view! {
-                <div>
-                    <div class="mb-6 flex flex-col gap-5">
-                        {meta_line()}
-                        {has_articles.then(|| view! {
-                            <ChronoDatePicker base=text.clone() date=chrono_date() />
-                        })}
-                    </div>
-                    {has_articles.then(|| view! { <CodePlanRail toc=toc /> })}
+                <div class="flex flex-col gap-6">
+                    {facts(false)}
+                    {has_articles.then(|| view! {
+                        <ChronoDatePicker base=text.clone() date=chrono_date() />
+                        <CodePlanRail toc=toc />
+                    })}
                 </div>
             }
                 .into_any()
@@ -413,12 +439,6 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
                         <h1 class="font-sans text-3xl text-[var(--color-ink)] sm:text-4xl">
                             {title}
                         </h1>
-                        <div class="flex flex-col gap-4 lg:hidden">
-                            {meta_line()}
-                            {has_articles.then(|| view! {
-                                <ChronoDatePicker base=text.clone() date=chrono_date() />
-                            })}
-                        </div>
                         {see_also}
                         {upcoming}
                         {abroge}
@@ -426,6 +446,12 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
                         {publication_note(publication.repeal.clone())}
                     </header>
 
+                    <div class="flex flex-col gap-8 lg:hidden">
+                        {facts(true)}
+                        {has_articles.then(|| view! {
+                            <ChronoDatePicker base=text.clone() date=chrono_date() />
+                        })}
+                    </div>
                     {publication_block(ui.pub_notice, publication.notice.clone())}
                     {publication_block(ui.pub_summary, publication.summary.clone())}
                     {publication_block(ui.pub_visas, publication.visas.clone())}
@@ -442,6 +468,7 @@ fn LawCodeLoaded(summary: LawCodeSummary, toc: Resource<TocResult>) -> impl Into
                     {publication_block(ui.pub_signatories, publication.signatories.clone())}
                     {publication_block(ui.pub_preparatory, publication.preparatory_work.clone())}
                     <crate::components::decision::DecisionCommentaires commentaires=commentaires />
+                    <ProvenanceBlock rows=provenance source_href=Some(source_href.to_string()) />
                 </div>
             }
                 .into_any()

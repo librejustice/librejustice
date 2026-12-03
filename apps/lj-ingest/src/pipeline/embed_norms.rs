@@ -9,7 +9,9 @@ use rayon::prelude::*;
 use lj_chunk::{norm_embedded, norm_passages, reaches_context, Chunk, EMBED_CONTEXT_TOKENS};
 use lj_llm::backend::{cut_dims, AnyEmbedder, Embedder, NORM_EMBEDDING_DIM};
 use lj_llm::openai_http::NORM_PASSAGE_PRIORITY;
-use lj_store::repository::{DecisionRepository, NormPassageInput, NormPassageWrite, NormQueued};
+use lj_store::repository::{
+    DecisionRepository, NormPassageInput, NormPassageWrite, NormQueued, NormVectors,
+};
 
 use super::embed::{build_embedder, build_local_strict, get_tokenizer};
 use crate::config::Settings;
@@ -17,21 +19,22 @@ use crate::config::Settings;
 /// Article versions a batch cuts and writes at most.
 const BATCH: usize = 128;
 /// Text bytes a batch carries at most, a longer version alone, so that its passages fit about one
-/// request: 128 Dutch articles of the queue weighed up to 36 MB on 26/11/2026.
+/// request.
 const BATCH_BYTES: usize = 384 * 1024;
 /// Passage bytes one request carries at most, about 150,000 tokens.
-const REQUEST_BYTES: usize = 512 * 1024;
+pub(super) const REQUEST_BYTES: usize = 512 * 1024;
 /// Batches in flight per host.
-const IN_FLIGHT: usize = 2;
+pub(super) const IN_FLIGHT: usize = 2;
 
-/// Embeds the queue of [`DecisionRepository::norm_embed_queue`], one transaction
+/// Embeds the queue of [`DecisionRepository::norm_embed_queue`] for `vectors`, one transaction
 /// per batch, `limit` bounding the versions visited. `stock` embeds on the local
-/// hosts alone, never on Cloudflare; `whole` takes the texts of 4 MiB or more too.
+/// hosts alone; `whole` takes the texts of 4 MiB or more too.
 /// Past `stop_after`, no batch is started and the run ends with success.
 pub async fn embed_norms(
     limit: Option<usize>,
     stock: bool,
     whole: bool,
+    vectors: NormVectors,
     stop_after: Option<Duration>,
 ) -> Result<()> {
     let settings = Settings::from_env()?;
@@ -53,9 +56,9 @@ pub async fn embed_norms(
     let repo = DecisionRepository::new(&conn);
     let reader = DecisionRepository::new(&reader);
 
-    let mut queue = repo.norm_embed_queue(whole).await?;
+    let mut queue = repo.norm_embed_queue(whole, vectors).await?;
     queue.truncate(limit.unwrap_or(usize::MAX));
-    tracing::info!(queued = queue.len(), "embed-norms: start");
+    tracing::info!(queued = queue.len(), ?vectors, "embed-norms: start");
 
     let stop_at = stop_after.map(|after| Instant::now() + after);
     let batches: Vec<Vec<i64>> = runs(&queue, |q: &NormQueued| q.bytes, BATCH, BATCH_BYTES)
@@ -87,7 +90,7 @@ pub async fn embed_norms(
                 continue;
             }
             conn.batch_execute("BEGIN").await?;
-            match repo.replace_norm_passages(&batch.writes).await {
+            match repo.replace_norm_passages(&batch.writes, vectors).await {
                 Ok(n) => {
                     conn.batch_execute("COMMIT").await?;
                     passages += n;
@@ -221,7 +224,12 @@ fn cut(inputs: Vec<NormPassageInput>) -> Result<Vec<Cut>> {
 
 /// `items` in order, in runs of at most `count` items weighing `bytes` at most, a heavier item
 /// alone.
-fn runs<T>(items: &[T], weight: impl Fn(&T) -> usize, count: usize, bytes: usize) -> Vec<&[T]> {
+pub(super) fn runs<T>(
+    items: &[T],
+    weight: impl Fn(&T) -> usize,
+    count: usize,
+    bytes: usize,
+) -> Vec<&[T]> {
     let mut parts = Vec::new();
     let (mut start, mut held) = (0, 0);
     for (i, item) in items.iter().enumerate() {

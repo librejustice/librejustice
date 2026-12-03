@@ -1,5 +1,5 @@
-//! Mistral OCR on the Vibe keys, paced on the budget each account's keys share. Mistral's answer
-//! is kept in the bucket, and the text is read from it.
+//! Mistral OCR, paced per account. Mistral's answer is kept in the bucket, and the text is read
+//! from it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::Hash;
@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
-/// The Vibe keys share one budget per account.
+/// Pages a minute one account reads.
 const PAGES_PER_MINUTE: usize = 50;
 /// Pages sent in one call, so that a call never outgrows the minute.
 pub const BATCH: usize = 16;
@@ -332,7 +332,7 @@ pub struct Ocr {
 }
 
 impl Ocr {
-    /// `None` when the `mistral-vibe` pool is empty.
+    /// `None` when the OCR pool is empty.
     pub async fn from_pool(repo: &DecisionRepository<'_>) -> Result<Option<Self>> {
         Self::tenants(repo, "").await
     }
@@ -347,7 +347,7 @@ impl Ocr {
         if ocr.is_none() {
             tracing::warn!(
                 tenants = prefix,
-                "ocr: no Vibe key in the pool, the scans left for a later run"
+                "ocr: no key in the pool, the scans left for a later run"
             );
         }
         Ok(ocr)

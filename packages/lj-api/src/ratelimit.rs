@@ -115,15 +115,13 @@ pub const SIGNALEMENTS_PER_MIN: u32 = 3;
 // directory, 25 rows at a time, past hours on one nameable account.
 pub const ANNUAIRE_PER_MIN: u32 = 20;
 pub const CONTRIBUTIONS_PER_MIN: u32 = 5;
-// Pages, measured 4-11/11/2026: a human address's busiest minute rendered 11 pages at
-// p99.9 and 18 at most, which 9/min already admits; 30 is 3.3x that. No human block
-// outran its busiest address: 60 is 6.7x, and refuses 100 addresses at 15/min in a /24.
+// Pages: 30 is 3.3x a human address's busiest minute; a /24 gets 60, which refuses
+// 100 addresses at 15/min.
 pub const PAGES_PER_MIN: u32 = 30;
 pub const BLOCK_PAGES_PER_MIN: u32 = 60;
-// Page data, measured 4-11/11/2026 over 1,172 reader addresses: 58 reads in the busiest
-// minute, and 29/min the smallest rate that refuses none of them; 60 is 2x that.
+// Page data: 60 is twice the smallest rate that refuses no reader.
 pub const PAGE_DATA_PER_MIN: u32 = 60;
-// Previews, measured 11-15/11/2026: ~450 a day, 20 in the busiest minute; 120 is 6x that.
+// Previews: 120 is 6x the busiest minute.
 pub const PREVIEWS_PER_MIN: u32 = 120;
 
 /// Burst tolerated, in minutes of allowance: only the sustained regime meets the refill.

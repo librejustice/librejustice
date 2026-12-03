@@ -115,7 +115,7 @@ pub struct Settings {
     pub watchdog_secs: u64,
     /// `http://`, `socks5://`, or empty for the host's own address.
     pub egress_proxy: String,
-    /// The header every call of a tagged Mistral pool carries, `None` when unset.
+    /// An extra header sent with every Mistral OCR and rerank call, `None` when unset.
     pub mistral_call_tag: Option<lj_llm::mistral::CallTag>,
     /// The page gateway's `http://` base, for the hosts read through it.
     pub page_gateway: String,
@@ -124,7 +124,7 @@ pub struct Settings {
     /// The INPI account the RNE API logs in with.
     pub inpi_username: String,
     pub inpi_password: String,
-    /// The key the Council of Europe's Treaty Office pages hand their visitors for its API.
+    /// The Council of Europe Treaty Office API key.
     pub coe_api_key: String,
 }
 

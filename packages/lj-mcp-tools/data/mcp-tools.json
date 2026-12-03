@@ -1,5 +1,5 @@
 {
-  "instructions": "Search European (France, Switzerland, Benelux, Monaco…), African (Senegal, Morocco, Tunisia, Mali…) and Canadian case law: all French courts plus, among others, the CNDA, the Conseil constitutionnel, the CNIL, the Défenseur des droits, the CEDH, the CJUE and OHADA's CCJA; and read legal texts at any date: codes, laws, Journal officiel, collective agreements, EU law, treaties, other countries' codes, Service-Public sheets; and search the official journals: Journal officiel, ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, company deeds; and find French companies, public bodies and associations by name or SIREN. The engine understands meaning, not just keywords: phrase the query as a natural question or a list of descriptive terms; synonyms and reformulations are handled. Typical workflow: search_decisions for a shortlist, then get_decision to read candidates in full. Previews, facets and chronologies are machine-made and only orient: never judge relevance, quote, or state what a decision holds from them. Iterate by refining the query or filters. Open any `url` with the matching tool: /decision/ links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice, /entity/ links with get_entity. When mentioning a decision, hyperlink its `title` (or a conventional citation) to its `url`.",
+  "instructions": "Search European (France, Switzerland, Benelux, Monaco…), African (Senegal, Morocco, Tunisia, Mali…) and Canadian case law: all French courts plus, among others, the CNDA, the Conseil constitutionnel, the CNIL, the Défenseur des droits, the CEDH, the CJUE and OHADA's CCJA; and read legal texts at any date: codes, laws, Journal officiel, collective agreements, EU law, treaties, other countries' codes, Service-Public sheets; and search the official journals: Journal officiel, ministry bulletins, other countries' journals, public procurement, BODACC, JOAFE, prefectures' recueils, local authorities' acts, company deeds; and find French companies, public bodies and associations by name or SIREN. The engine understands meaning, not just keywords: phrase the query as a natural question or a list of descriptive terms; synonyms and reformulations are handled. Typical workflow: search_decisions for a shortlist, then get_decision to read candidates in full. Previews, facets and chronologies are machine-made and only orient: never judge relevance, quote, or state what a decision holds from them. Iterate by refining the query or filters. Open any `url` with the matching tool: /decision/ links with get_decision, /norm/ links with get_norm, /notice/ links with get_notice, /entity/ links with get_entity. When mentioning a decision, hyperlink its `title` (or a conventional citation) to its `url`.",
   "protocolVersions": [
     "2025-11-25",
     "2025-06-18",
@@ -1131,6 +1131,17 @@
                 },
                 "label": {
                   "type": "string"
+                },
+                "source_url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null
                 }
               },
               "required": [
@@ -1373,7 +1384,7 @@
             "type": "integer"
           },
           "query": {
-            "description": "Query over legal articles, in their language. Matches article titles (boosted) and bodies; alias expansion handles acronyms and usual names.",
+            "description": "Query over legal articles, in their language; alias expansion handles acronyms and usual names.",
             "maxLength": 512,
             "minLength": 1,
             "type": "string"
@@ -1388,6 +1399,7 @@
                   "reglementation",
                   "traites",
                   "conventions_collectives",
+                  "accords_entreprise",
                   "doctrine_administrative",
                   "information_publique",
                   "travaux_parlementaires"
@@ -1399,7 +1411,7 @@
               }
             ],
             "default": null,
-            "description": "Omitted: every category but travaux_parlementaires (parliamentary questions and their answers), which facets.scope counts."
+            "description": "Omitted: every category but travaux_parlementaires (parliamentary questions, reports, debates and amendments) and accords_entreprise (company agreements), which facets.scope counts."
           },
           "valid_from": {
             "anyOf": [
@@ -1529,7 +1541,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Search the official journals: the Journal officiel (JORF), ministry bulletins and other countries' journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and deeds (RNE), association notices (JOAFE) and the acts of prefectures' recueils (RAA). Open a hit's `url` with get_notice.",
+      "description": "Search the official journals: the Journal officiel (JORF), ministry bulletins and other countries' journals, public procurement notices open for bids (BOAMP, TED, buyer platforms), company notices (BODACC) and deeds (RNE), association notices (JOAFE), the acts of prefectures' recueils (RAA) and local authorities' acts. Open a hit's `url` with get_notice.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1579,7 +1591,7 @@
             "description": "Latest publication date, inclusive (YYYY-MM-DD)."
           },
           "fund": {
-            "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils. All when absent.",
+            "description": "jo: official journals and bulletins; marche: public procurement; bodacc: companies; rne: company deeds; joafe: associations; raa: prefectures' recueils; actes: communes', intercommunalities', départements' and régions' acts. All when absent.",
             "items": {
               "enum": [
                 "marche",
@@ -1587,6 +1599,7 @@
                 "joafe",
                 "jo",
                 "raa",
+                "actes",
                 "rne"
               ],
               "type": "string"
@@ -1636,7 +1649,7 @@
               }
             ],
             "default": null,
-            "description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo` and `raa` answer only when `fund` names them."
+            "description": "Words the notice must contain, not a semantic search. A SIREN or SIRET finds a company's BODACC notices and deeds, an RNA an association's JOAFE notices, an act's number its RAA act. Without it, `jo`, `raa` and `actes` answer only when `fund` names them."
           },
           "zone": {
             "description": "Département code (\"75\", \"2A\", \"973\"); \"fr\" and \"eu\" for nationwide and Europe-wide tenders. Not `jo`.",

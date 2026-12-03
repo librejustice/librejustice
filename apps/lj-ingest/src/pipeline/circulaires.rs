@@ -332,9 +332,7 @@ enum PdfMsg {
     Unreadable,
 }
 
-/// Mistral OCR calls in flight at once. A doc key lives a fixed time from its first
-/// use whatever the volume, so the window is saturated rather than left to
-/// drain between two calls. [`Ocr`] paces the pages they send.
+/// Mistral OCR calls in flight at once; [`Ocr`] paces the pages they send.
 const OCR_CONCURRENCY: usize = 8;
 
 /// `legal_article.source` of a circulaire's body.
@@ -355,10 +353,9 @@ enum PdfOutcome {
     Unreadable,
 }
 
-/// Rejoue un tarball PDF : chaque membre `cir_N.pdf` → corps → UPDATE `body`.
-/// Les replis OCR tournent à [`OCR_CONCURRENCY`] appels en vol (spike : on
-/// tire le maximum de la fenêtre de vie de la clé) ; les écritures DB restent
-/// séquentielles sur la connexion unique.
+/// Replays a PDF tarball: each `cir_N.pdf` member becomes a body, then an UPDATE of `body`. The
+/// OCR fallbacks run [`OCR_CONCURRENCY`] calls in flight; the writes stay sequential on the one
+/// connection.
 async fn ingest_circulaire_pdfs(
     repo: &DecisionRepository<'_>,
     scans: &Scans<'_>,

@@ -35,7 +35,7 @@ pub(super) async fn list(client: &BulletinClient, since: NaiveDate) -> Result<Ve
         }
     }
     let mut found = BTreeMap::new();
-    // Three issue pages failing in a row is the gateway gone, not one issue: the run ends.
+    // Three issue pages failing in a row end the run.
     let mut failed_in_a_row = 0;
     for url in issues {
         let html = match client.get_text(&url).await {
@@ -206,6 +206,25 @@ pub fn cut_by_nor(plain: &str) -> BTreeMap<String, (usize, String)> {
     out
 }
 
+/// A text its issue's PDF does not give, or whose issue has none, is read from its own page.
+pub(super) async fn enrich(client: &BulletinClient, n: &mut BulletinNotice) -> Result<()> {
+    if n.body.is_some() {
+        return Ok(());
+    }
+    let html = client.get_text(&n.notice_url).await?;
+    n.body = Some(read_page(&html).ok_or_else(|| {
+        SourceError::Invalid(format!("esr: page layout changed {}", n.notice_url))
+    })?);
+    Ok(())
+}
+
+/// The page's text, from its NOR block to its signature.
+pub fn read_page(html: &str) -> Option<String> {
+    let start = html.find(r#"<div class="bo-content-info"#)?;
+    let end = start + html[start..].find("</article>")?;
+    Some(strip_html(&html[start..end]))
+}
+
 fn clean(s: &str) -> String {
     decode_entities(&strip_html(s))
         .split_whitespace()
@@ -281,5 +300,24 @@ esr.gouv.fr\nBO n° 41\n3\n\nII. Fin des termes.\n\nTitres et diplômes\nAccréd
         assert_eq!(*page, 3);
         assert!(body.starts_with("Titres et diplômes\nAccréditation de Rouen"));
         assert!(body.ends_with("Article 1 - Accréditée."));
+    }
+
+    #[test]
+    fn a_page_gives_its_text_from_the_nor_block_to_the_signature() {
+        let html = r#"<nav>Sommaire du bulletin</nav><article>
+      <div class="bo-content-info fr-grid-row fr-callout">
+        <div class="field-html-string-item"><span class="label">NOR :</span>
+<span class="content">MENA0901002A</span></div>
+        <br>Vu loi n° 83-634 du 13-7-1983 modifiée<br></div>
+      <div class="wysiwyg">
+        <div><span class="Article">Article 1</span> - La liste est fix&eacute;e ainsi qu'il suit :</div>
+        <div>Fait à Paris, le 5 novembre 2009</div></div>
+      <div class="signature">Le secrétaire général<br><br>Pierre-Yves Duwoye<br></div>
+    </article><div class="fr-follow">Abonnez-vous</div>"#;
+        let body = read_page(html).expect("text block");
+        assert!(body.starts_with("NOR : MENA0901002A"), "{body}");
+        assert!(body.contains("Article 1 - La liste est fixée"));
+        assert!(body.ends_with("Pierre-Yves Duwoye"));
+        assert_eq!(read_page("<article>Sommaire</article>"), None);
     }
 }

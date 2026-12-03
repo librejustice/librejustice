@@ -425,7 +425,7 @@ pub async fn sync_jorf() -> Result<()> {
     let settings = Settings::from_env()?;
     let cache_dir = settings.cache_dir();
     let mut batch = tokio::task::spawn_blocking(move || {
-        lj_sources::dila::sync_dila(&cache_dir, lj_sources::dila::DilaFond::Jorf)
+        lj_sources::dila::sync_dila(&cache_dir, lj_sources::dila::DilaFond::Jorf, None)
     })
     .await
     .map_err(|e| anyhow!("sync_dila join (jorf): {e}"))?

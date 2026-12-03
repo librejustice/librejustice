@@ -77,7 +77,7 @@ fn day_flipped(slug: &str) -> Option<String> {
 const BATCH: usize = 100;
 /// The daily sync starts no batch past this, the pages left waiting for the next run.
 const BUDGET: Duration = Duration::from_secs(1_200);
-/// A listing costs the site about 30 ms a decision, 21 s for 686: a slice lists 500 at most.
+/// A slice lists 500 at most.
 const SLICE: usize = 500;
 /// The imports page counts the 30 days before the day it is asked for, that day included.
 const WINDOW: Days = Days::new(30);
@@ -630,8 +630,7 @@ async fn imported_since(
         }
     }
     imports.retain(|i| cursor.is_none_or(|c| i.day >= c));
-    // The statistics page takes 30 s to over 60 s to render, past which the egress gateway cuts
-    // the connection: it is read only for a country listed court by court.
+    // The statistics page is read only for a country listed court by court.
     let courts = if imports.iter().any(|i| by_court(&i.country)) {
         client.courts().await?
     } else {

@@ -34,7 +34,7 @@ const SEEDS: [&str; 4] = [
     "/fr/modeles/courrier",
     "/fr/glossaire",
 ];
-/// A page took about 4 s through the gateway on 30/11/2026, the pace included.
+/// The time a daily run spends reading pages.
 const DAILY_BUDGET: Duration = Duration::from_secs(600);
 /// A page outside the sitemap, whose change nothing announces, is read again after this many days.
 const STALE_DAYS: i64 = 30;

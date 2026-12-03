@@ -244,6 +244,8 @@ pub trait Backend: Send + Sync {
 
     async fn fetch_legi_code_summary(&self, code: &str, juris: &str) -> ApiResult<LawCodeSummary>;
 
+    async fn fetch_parliament_page(&self, slug: &str) -> ApiResult<lj_dtos::ParliamentPage>;
+
     /// Recherche plein-texte d'articles (page `/textes`). `code` borne la recherche
     /// à un texte ; `jurisdiction`/`nature`/`source` filtrent le corpus. Chaque
     /// filtre `None`/vide est ignoré côté service. Le `context` qualifie le signal
@@ -759,6 +761,12 @@ impl ApiClient {
     ) -> ApiResult<LawCodeSummary> {
         let builder = self.request(Method::GET, &lj_vocab::norm_path(juris, code));
         self.send_json(builder, "legi code fetch failed", Some(Missing::Code))
+            .await
+    }
+
+    pub async fn fetch_parliament_page(&self, slug: &str) -> ApiResult<lj_dtos::ParliamentPage> {
+        let builder = self.request(Method::GET, &format!("/parliament/{}", url_encode(slug)));
+        self.send_json(builder, "parliament page fetch failed", Some(Missing::Code))
             .await
     }
 

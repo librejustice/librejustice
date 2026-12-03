@@ -495,13 +495,14 @@ impl Run<'_> {
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
-        let ocr =
-            match &self.ocr_tenant {
-                Some(tenant) => Some(Ocr::tenants(&repo, tenant).await?.ok_or_else(|| {
-                    anyhow!("no Vibe key in the pool for the tenants {tenant:?}")
-                })?),
-                None => None,
-            };
+        let ocr = match &self.ocr_tenant {
+            Some(tenant) => Some(
+                Ocr::tenants(&repo, tenant)
+                    .await?
+                    .ok_or_else(|| anyhow!("no OCR key in the pool for the tenants {tenant:?}"))?,
+            ),
+            None => None,
+        };
         let bucket = crate::config::Settings::from_env()?.bucket()?;
         let (mut left, mut rows, mut unread, mut scans) = (0usize, 0usize, 0usize, 0usize);
         let mut no_text: HashMap<&str, usize> = HashMap::new();

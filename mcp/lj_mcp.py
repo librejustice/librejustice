@@ -35,43 +35,12 @@ class MethodNotFound(Exception):
 class UnknownTool(Exception):
     pass
 
-# The query keys are the tool argument names; a list is sent once per value.
-SEARCH_LISTS = (
-    "jurisdiction_type",
-    "jurisdiction_code",
-    "legal_domain",
-    "legal_instrument",
-    "legal_article",
-    "solution",
-    "seat",
-    "formation",
-    "publication",
-    "search_in",
-)
-SEARCH_SCALARS = ("query", "date_from", "date_to", "mode", "sort", "limit", "ai_rerank")
-TEXTS_SCALARS = ("query", "code", "jurisdiction", "scope", "valid_from", "as_of", "limit")
-
-
-def as_text(value):
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    return str(value)
-
-
-def scalars(args, names):
-    return [(name, as_text(args[name])) for name in names if args.get(name) not in (None, "")]
-
-
 def search_decisions(args):
-    params = scalars(args, SEARCH_SCALARS)
-    for name in SEARCH_LISTS:
-        for value in args.get(name) or []:
-            params.append((name, as_text(value)))
-    return "/api/search", params
+    return "/api/search", [], args
 
 
 def search_norms(args):
-    return "/api/search-textes", scalars(args, TEXTS_SCALARS)
+    return "/api/search-textes", [], args
 
 
 def get_decision(args):
@@ -82,12 +51,12 @@ def get_decision(args):
         raise ValueError(
             f"not a decision url (expected …/decision/{{jurisdiction}}/{{id}}): {url or '(missing)'}"
         )
-    return f"/api/decision/{urllib.parse.quote(key, safe='')}", []
+    return f"/api/decision/{urllib.parse.quote(key, safe='')}", [], None
 
 
 def get_norm(args):
     as_of = [("as_of", args["as_of"])] if args.get("as_of") else []
-    return legal_text_path(args), as_of
+    return legal_text_path(args), as_of, None
 
 
 # Today's prefix first; the two older ones still name a text.
@@ -154,8 +123,8 @@ def call(params, settings):
     route = ROUTES.get(name)
     if route is None:
         raise UnknownTool(f"Unknown tool: {name}")
-    path, query = route(params.get("arguments") or {})
-    payload = fetch(path, query, settings)
+    path, query, body = route(params.get("arguments") or {})
+    payload = fetch(path, query, body, settings)
     return {
         "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
         "structuredContent": payload,
@@ -174,7 +143,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(NoRedirect)
 
 
-def fetch(path, query, settings):
+def fetch(path, query, body, settings):
     if not settings["api_key"]:
         raise ValueError(
             "no API key: set LIBREJUSTICE_API_KEY, created from https://librejustice.fr/profile"
@@ -182,14 +151,16 @@ def fetch(path, query, settings):
     url = settings["base_url"] + path
     if query:
         url += "?" + urllib.parse.urlencode(query)
-    asked = urllib.request.Request(
-        url,
-        headers={
-            "authorization": f"Bearer {settings['api_key']}",
-            "accept": "application/json",
-            "user-agent": f"lj-mcp/{VERSION}",
-        },
-    )
+    headers = {
+        "authorization": f"Bearer {settings['api_key']}",
+        "accept": "application/json",
+        "user-agent": f"lj-mcp/{VERSION}",
+    }
+    data = None
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["content-type"] = "application/json"
+    asked = urllib.request.Request(url, data=data, headers=headers)
     try:
         with OPENER.open(asked, timeout=120) as response:
             return json.load(response)

@@ -33,6 +33,10 @@ pub const API_GUIDE: ApiGuideUi = ApiGuideUi {
             "Suche nach Artikeln im Bestand der Erlasse. `query`, `code`, um auf einen Erlass einzugrenzen, `as_of`, um in den an diesem Tag geltenden Fassungen zu suchen.",
         ),
         (
+            "POST /api/search, /api/search-textes",
+            "Dieselben Suchen, mit ihren Parametern in einem JSON-Body.",
+        ),
+        (
             "GET /api/decision/{id}",
             "Ein vollständiger Entscheid mit Text und Metadaten.",
         ),
@@ -91,6 +95,8 @@ fn heading_law(adjective: Option<&str>) -> String {
 fn example(base: &str) -> String {
     format!(
         "curl -H 'Authorization: Bearer ljk_ihr_schluessel' \\\n  \
-         '{base}/api/search?query=Nachbarrecht+Immissionen&limit=3'"
+         -H 'Content-Type: application/json' \\\n  \
+         -d '{{\"query\": \"Nachbarrecht Immissionen\", \"limit\": 3}}' \\\n  \
+         '{base}/api/search'"
     )
 }

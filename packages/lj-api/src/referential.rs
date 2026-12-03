@@ -276,10 +276,28 @@ impl Referential {
         &self.seat_words
     }
 
+    /// The seat words a name written beside `words` loses: none after a court that sits in no
+    /// city, so « marie » stays the name in « Conseil d'État 17 février 1995 Marie ».
+    pub fn name_seats(&self, words: &[&str]) -> &std::collections::HashSet<String> {
+        static NO_SEATS: std::sync::LazyLock<std::collections::HashSet<String>> =
+            std::sync::LazyLock::new(std::collections::HashSet::new);
+        let cityless = self
+            .written_court(words)
+            .and_then(|(_, code)| code)
+            .and_then(|code| self.jurisdictions.get(&code))
+            .is_some_and(|e| e.city.is_none());
+        match cityless {
+            true => &NO_SEATS,
+            false => &self.seat_words,
+        }
+    }
+
     /// The court of type `kind` the folded `words` seat: the only court of its
     /// type, or the one whose city they write, its first words at least
-    /// (« Saint-Denis » for « Saint-Denis de la Réunion »). `None` when two
-    /// courts of the type fit as well, or none.
+    /// (« Saint-Denis » for « Saint-Denis de la Réunion »). On a tie, a unit whose
+    /// name is no court of the type gives way (the Commission centrale d'aide
+    /// sociale, typed CAA in Paris). `None` when two courts of the type fit as
+    /// well, or none.
     pub fn court_code(&self, kind: &str, words: &[&str]) -> Option<String> {
         let of_kind: Vec<(&String, &JurisdictionEntry)> = self
             .jurisdictions
@@ -304,17 +322,50 @@ impl Referential {
             })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+        let names_a_court = |code: &String| {
+            let label = lj_core::case_names::case_name_key(&self.jurisdictions[code].label);
+            let label: Vec<&str> = label.split(' ').collect();
+            lj_core::citation::strip_court(&label).is_some_and(|(k, _)| k == kind)
+        };
         match scored[..] {
             [(best, code), (second, _), ..] if best > second => Some(code.clone()),
             [(_, code)] => Some(code.clone()),
-            _ => None,
+            [(best, _), ..] => {
+                let tied: Vec<&String> = scored
+                    .iter()
+                    .filter(|(score, code)| *score == best && names_a_court(code))
+                    .map(|(_, code)| *code)
+                    .collect();
+                match tied[..] {
+                    [code] => Some(code.clone()),
+                    _ => None,
+                }
+            }
+            [] => None,
         }
     }
 
-    /// Whether `words` write the city of the court of type `kind` they name: « paris »
-    /// after « caa », never « béziers » after « conseil d'État ».
-    pub fn seats_court(&self, kind: &str, words: &[&str]) -> bool {
-        self.court_code(kind, words)
+    /// The court type and unit the folded `words` write. « TC » before a city is a
+    /// tribunal de commerce: the Tribunal des conflits sits in none.
+    pub fn written_court(&self, words: &[&str]) -> Option<(&'static str, Option<String>)> {
+        let (kind, rest) = lj_core::citation::strip_court(words)?;
+        let tc_seated = words
+            .iter()
+            .position(|w| *w == "tc")
+            .and_then(|i| words.get(i + 1))
+            .is_some_and(|w| self.seat_words.contains(*w));
+        let kind = match kind {
+            "TC" if tc_seated => "TCOM",
+            kind => kind,
+        };
+        Some((kind, self.court_code(kind, &rest)))
+    }
+
+    /// Whether the folded `words` name a court and write its city: « caa paris »,
+    /// « tc annecy », never « conseil d'État béziers ».
+    pub fn seats_court(&self, words: &[&str]) -> bool {
+        self.written_court(words)
+            .and_then(|(_, code)| code)
             .and_then(|code| self.jurisdictions.get(&code))
             .is_some_and(|e| e.city.is_some())
     }
@@ -676,6 +727,108 @@ mod tests {
         assert_eq!(code("CAA", "23 avril 1998").as_deref(), None);
         assert!(refs.seat_words().contains("havre"));
         assert!(refs.seat_words().contains("reunion"));
+    }
+
+    #[test]
+    fn a_seat_shared_with_a_unit_that_is_no_court_of_the_type_names_the_court() {
+        let refs = Referential::new(
+            vec![],
+            vec![
+                jrv(
+                    "caa_paris",
+                    "CAA",
+                    "Paris",
+                    "Cour administrative d'appel de Paris",
+                ),
+                jrv("ccas", "CAA", "Paris", "Commission centrale d'aide sociale"),
+                jrv("tj_paris", "TJ", "Paris", "Tribunal judiciaire de Paris"),
+                jrv(
+                    "tgi_paris",
+                    "TJ",
+                    "Paris",
+                    "Tribunal de grande instance de Paris",
+                ),
+            ],
+            Vec::new(),
+        );
+        assert_eq!(
+            refs.court_code("CAA", &["paris"]).as_deref(),
+            Some("caa_paris")
+        );
+        assert_eq!(refs.court_code("TJ", &["paris"]), None);
+    }
+
+    #[test]
+    fn a_seat_word_stays_in_a_name_cited_beside_a_court_with_no_city() {
+        let refs = Referential::new(
+            vec![],
+            vec![
+                jr("ce", "CE", "Conseil d'État"),
+                jrv(
+                    "caa_paris",
+                    "CAA",
+                    "Paris",
+                    "Cour administrative d'appel de Paris",
+                ),
+                jrv(
+                    "ta_sainte_marie",
+                    "TA",
+                    "Sainte-Marie",
+                    "Tribunal administratif",
+                ),
+            ],
+            Vec::new(),
+        );
+        let name = |q: &str| {
+            let folded = lj_core::case_names::case_name_key(q);
+            let words: Vec<&str> = folded.split(' ').collect();
+            lj_core::citation::distinctive_words(&words, refs.name_seats(&words))
+                .0
+                .join(" ")
+        };
+        assert_eq!(name("Conseil d'État 17 février 1995 Marie"), "marie");
+        assert_eq!(name("Conseil d'État Commune de Paris"), "commune paris");
+        assert_eq!(name("CAA Paris 12 mars 2020 Dupont"), "dupont");
+    }
+
+    #[test]
+    fn tc_names_the_tribunal_des_conflits_unless_a_city_follows() {
+        let refs = Referential::new(
+            vec![],
+            vec![
+                jr("tc", "TC", "Tribunal des conflits"),
+                jrv(
+                    "tcom_annecy",
+                    "TCOM",
+                    "Annecy",
+                    "Tribunal de commerce d'Annecy",
+                ),
+                jrv(
+                    "tcom_paris",
+                    "TCOM",
+                    "Paris",
+                    "Tribunal des activités économiques de Paris",
+                ),
+            ],
+            Vec::new(),
+        );
+        let court = |q: &str| {
+            let folded = lj_core::case_names::case_name_key(q);
+            let words: Vec<&str> = folded.split(' ').collect();
+            (refs.written_court(&words), refs.seats_court(&words))
+        };
+        assert_eq!(
+            court("TC 6 juin 2011 Fargeot-Lenoir 3792"),
+            (Some(("TC", Some("tc".to_string()))), false)
+        );
+        assert_eq!(
+            court("TC 21 mars 1983 Union des assurances de Paris"),
+            (Some(("TC", Some("tc".to_string()))), false)
+        );
+        assert_eq!(
+            court("TC Annecy 2026F01533"),
+            (Some(("TCOM", Some("tcom_annecy".to_string()))), true)
+        );
     }
 
     #[test]

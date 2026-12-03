@@ -192,7 +192,8 @@ impl DecisionRepository<'_> {
     /// passe les relit toutes et n'écrit que ce qui bouge, ce qui rattrape des
     /// deux côtés : une ré-extraction réécrit `search_title` sans connaître le
     /// nom, un nom écarté le laisse dans le titre.
-    pub async fn case_name_title_inputs(&self) -> Result<Vec<TitleInputs>> {
+    /// `ids` narrows the read to those decisions.
+    pub async fn case_name_title_inputs(&self, ids: Option<&[i64]>) -> Result<Vec<TitleInputs>> {
         let rows = self
             .conn
             .query(
@@ -203,8 +204,9 @@ impl DecisionRepository<'_> {
                  WHERE (d.case_name IS NOT NULL
                         OR EXISTS (SELECT 1 FROM decision_renvoi r
                                    WHERE r.target_decision_id = d.id))
+                   AND ($1::int8[] IS NULL OR d.id = ANY($1))
                    AND d.deleted_at IS NULL",
-                &[],
+                &[&ids],
             )
             .await?;
         Ok(rows

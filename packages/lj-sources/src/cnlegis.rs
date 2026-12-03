@@ -8,10 +8,9 @@ use crate::error::{Result, SourceError};
 use crate::publisher::PacedClient;
 
 const SITE: &str = "https://cnlegis.gov.mg";
-/// A thousand records a request: 9.9 s and 27 MB for the laws on 19/11/2026, ten times fewer
-/// requests than pages of a hundred.
+/// A thousand records a request.
 const PAGE: usize = 1000;
-/// Two seconds apart, CNLEGIS answered 403 after about 700 requests.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(10);
 
 pub struct CnlegisClient {
@@ -114,7 +113,7 @@ impl CnlegisClient {
 }
 
 /// A record links `A%2010848-2010.pdf` where CNLEGIS keeps `A10848-2010.pdf`, and answers the
-/// link with its search page: 13 files of 13 on 22/11/2026.
+/// link with its search page.
 fn spaceless(url: &str) -> Option<String> {
     let (folder, name) = url.rsplit_once('/')?;
     name.contains("%20")
@@ -122,7 +121,7 @@ fn spaceless(url: &str) -> Option<String> {
 }
 
 /// CNLEGIS answers 403 for a copy's number, ` (1)`, and serves the same act under the name
-/// without it: four files of four on 21/11/2026.
+/// without it.
 fn first_copy(url: &str) -> Option<String> {
     let (stem, n) = url.strip_suffix(").pdf")?.rsplit_once("%20(")?;
     (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{stem}.pdf"))

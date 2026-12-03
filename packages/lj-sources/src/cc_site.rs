@@ -21,7 +21,7 @@ pub struct CcClient {
 }
 
 impl CcClient {
-    /// Goes out directly, without the egress gateway.
+    /// A client with no proxy.
     pub fn new() -> Result<Self> {
         Self::build(reqwest::Client::builder())
     }
@@ -29,8 +29,7 @@ impl CcClient {
     pub fn through(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the Conseil constitutionnel's commentaries are read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                    .into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         Self::build(reqwest::Client::builder().proxy(reqwest::Proxy::all(proxy)?))

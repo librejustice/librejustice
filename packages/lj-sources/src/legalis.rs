@@ -1,5 +1,5 @@
 //! Legalis (`www.legalis.net`): its WordPress sitemap of decisions, each post with the time it was
-//! last modified, and a decision's page, through the egress proxy, 3 s after the previous request.
+//! last modified, and a decision's page.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -42,7 +42,7 @@ impl LegalisClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "legalis.net is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

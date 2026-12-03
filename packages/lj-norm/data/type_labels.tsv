@@ -1,5 +1,6 @@
 jurisdiction	type	label
 FR	ACCORD	Accord
+FR	ACCORD_ENTREPRISE	Accord d'entreprise
 FR	ACCORD_FONCTION_PUBLIQUE	Accord de la fonction publique
 FR	ACPR	Instructions et recommandations de l'ACPR
 FR	ANNONCES	Annonces judiciaires et légales
@@ -34,7 +35,7 @@ FR	DELIBERATIONEURO	Délibération européenne
 FR	DIRECTIVE	Directive
 FR	DIRECTIVE_EURO	Directive européenne
 FR	EXEQUATUR	Exequatur
-FR	FICHE_PRATIQUE	Fiche pratique (Service-Public)
+FR	FICHE_PRATIQUE	Fiche pratique
 FR	IDCC	Convention collective
 FR	INFORMATION	Information
 FR	INFORMATIONS_CESE	Informations du CESE

@@ -34,7 +34,7 @@ pub fn fetch_service_public(dir: &Path) -> Result<Vec<PathBuf>> {
         let (status, _, octets) = crate::dila::with_stall_watchdog(
             "GET service-public",
             Duration::from_secs(300),
-            || get_to_file_retrying(&url, &tmp, || client.get(&url).send()),
+            || get_to_file_retrying(&url, &tmp, None, || client.get(&url).send()),
         )?;
         if status != 200 {
             return Err(SourceError::Invalid(format!("{url}: status {status}")));

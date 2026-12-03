@@ -22,8 +22,7 @@ use crate::ratelimit::{self, Cost, Verdict};
 use crate::state::AppState;
 use crate::typed_cache::TypedCache;
 
-// Measured 4-11/11/2026 at the edge, renders in flight per minute: PerplexityBot 3 to 12
-// on a normal day, 23 to 83 when the origin slowed; every other crawler under 2.
+// Renders the crawlers hold in flight at once, the busiest well under the shared slots.
 const ALL_CRAWLERS: usize = 24;
 // Of the shared slots, those only the crawlers of `lj_crawlers::UNCAPPED` may take.
 const RESERVED: usize = 8;

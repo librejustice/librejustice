@@ -30,35 +30,20 @@ def test_the_instructions_come_from_the_shared_surface():
     assert initialized["serverInfo"]["name"] == "librejustice"
 
 
-def test_a_search_sends_its_scalars_and_repeats_its_filters():
-    path, query = lj_mcp.search_decisions(
-        {
-            "query": "trouble de voisinage",
-            "date_from": "2020-01-01",
-            "jurisdiction_type": ["CA", "TJ"],
-            "legal_article": ["code-civil/1240"],
-            "limit": 5,
-        }
-    )
-    assert path == "/api/search"
-    assert query == [
-        ("query", "trouble de voisinage"),
-        ("date_from", "2020-01-01"),
-        ("limit", "5"),
-        ("jurisdiction_type", "CA"),
-        ("jurisdiction_type", "TJ"),
-        ("legal_article", "code-civil/1240"),
-    ]
-
-
-def test_a_refused_rerank_is_sent_since_the_route_reranks_by_default():
-    _, off = lj_mcp.search_decisions({"query": "x", "ai_rerank": False})
-    assert ("ai_rerank", "0") in off
+def test_a_search_posts_its_arguments_as_they_came():
+    args = {
+        "query": "trouble de voisinage",
+        "jurisdiction_type": ["CA", "TJ"],
+        "legal_article": ["code-civil|1240"],
+        "ai_rerank": False,
+    }
+    assert lj_mcp.search_decisions(args) == ("/api/search", [], args)
+    assert lj_mcp.search_norms({"query": "bail"}) == ("/api/search-textes", [], {"query": "bail"})
 
 
 def test_a_decision_is_addressed_by_the_url_of_a_hit():
-    path, query = lj_mcp.get_decision({"url": "https://librejustice.fr/decision/fr/HrsWxKX8KYyC"})
-    assert (path, query) == ("/api/decision/HrsWxKX8KYyC", [])
+    asked = lj_mcp.get_decision({"url": "https://librejustice.fr/decision/fr/HrsWxKX8KYyC"})
+    assert asked == ("/api/decision/HrsWxKX8KYyC", [], None)
     assert lj_mcp.get_decision({"url": "/decision/HrsWxKX8KYyC"})[0] == "/api/decision/HrsWxKX8KYyC"
     with pytest.raises(ValueError, match="not a decision url"):
         lj_mcp.get_decision({"url": "/norm/fr/code-civil/1240"})
@@ -95,7 +80,7 @@ def test_a_legal_text_needs_a_designation():
 
 def test_a_date_rides_along_whichever_door_was_used():
     asked = lj_mcp.get_norm({"code": "code-civil", "article": "1240", "as_of": "2015-06-01"})
-    assert asked == ("/api/norm/code-civil/1240", [("as_of", "2015-06-01")])
+    assert asked == ("/api/norm/code-civil/1240", [("as_of", "2015-06-01")], None)
 
 
 def test_a_call_without_a_key_names_where_to_get_one():
@@ -134,8 +119,11 @@ def test_the_rest_contract_answers_with_the_tool_output_schemas():
     assert set(paths) == set(DOCUMENTED)
     assert set(DOCUMENTED.values()) == set(lj_mcp.ROUTES)
     for path, tool in DOCUMENTED.items():
-        served = paths[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
-        assert served == schemas[tool], path
+        for method in ("get", "post"):
+            if method not in paths[path]:
+                continue
+            served = paths[path][method]["responses"]["200"]["content"]["application/json"]
+            assert served["schema"] == schemas[tool], (method, path)
 
 
 def test_the_rest_searches_take_every_tool_argument_under_its_name():
@@ -144,5 +132,5 @@ def test_the_rest_searches_take_every_tool_argument_under_its_name():
     for path, tool in [("/api/search", "search_decisions"), ("/api/search-textes", "search_norms")]:
         params = {p["name"] for p in paths[path]["get"]["parameters"] if "name" in p}
         assert set(tools[tool]) <= params, path
-    assert set(tools["search_decisions"]) <= set(lj_mcp.SEARCH_SCALARS) | set(lj_mcp.SEARCH_LISTS)
-    assert set(tools["search_norms"]) <= set(lj_mcp.TEXTS_SCALARS)
+        body = paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        assert {k: v for k, v in body["properties"].items() if k != "offset"} == tools[tool], path

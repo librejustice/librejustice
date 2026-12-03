@@ -84,6 +84,9 @@ pub trait SitemapSource {
     /// et `(code département)` pour leurs pages de catalogue
     /// (`/journal-index/fr/{code}`).
     fn iter_annonces_for_sitemap(&self) -> Result<AnnoncesSitemap>;
+
+    /// Iterates `(uid, lastmod)` over the local authorities' acts read (`/notice/fr/{uid}`).
+    fn iter_actes_for_sitemap(&self) -> Result<Vec<(String, SourceLastmod)>>;
 }
 
 /// Indexable static pages, served by SSR but absent from the tables (so not
@@ -455,6 +458,15 @@ pub fn build_sitemaps<S: SitemapSource>(
     }
     files.extend(section.finish()?);
 
+    let mut actes = SectionWriter::new("actes", today);
+    for (uid, lastmod) in repo.iter_actes_for_sitemap()? {
+        actes.push(
+            &format!("{base}{}", lj_vocab::notice_path("FR", &uid)),
+            lastmod,
+        )?;
+    }
+    files.extend(actes.finish()?);
+
     // Textes : pages TDM et articles, sous le segment de la juridiction.
     let mut textes = SectionWriter::new("textes", today);
     for (slug, juris, lastmod) in repo.iter_texts_for_sitemap()? {
@@ -595,6 +607,7 @@ mod tests {
         jurisdiction_hubs: JurisdictionHubPages,
         norm_hubs: NormHubPages,
         annonces: (Vec<(String, SourceLastmod)>, Vec<String>),
+        actes: Vec<(String, SourceLastmod)>,
     }
     impl SitemapSource for FakeSource {
         fn iter_decisions_for_sitemap(&self) -> Result<Vec<(String, SourceLastmod)>> {
@@ -619,6 +632,9 @@ mod tests {
         }
         fn iter_annonces_for_sitemap(&self) -> Result<AnnoncesSitemap> {
             Ok(self.annonces.clone())
+        }
+        fn iter_actes_for_sitemap(&self) -> Result<Vec<(String, SourceLastmod)>> {
+            Ok(self.actes.clone())
         }
     }
 

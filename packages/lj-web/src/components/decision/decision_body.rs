@@ -6,6 +6,7 @@ use leptos::prelude::*;
 use lj_dtos::DecisionDetail;
 use lj_textsearch::highlight::Highlight;
 
+use crate::components::decision::amount_marks::{self, Amount};
 use crate::components::decision::selection::{SelState, SelectionToolbar};
 use crate::components::decision_bar::use_decision_bar;
 use crate::components::search::compact_search::highlight::CitedParagraph;
@@ -15,13 +16,18 @@ use crate::pages::decision_page::sections::RenderSection;
 /// What the search matched in each paragraph of a section, in codepoints.
 pub type SectionHits = Vec<Vec<Range<usize>>>;
 
-/// The marks of the search the decision was opened from, section by section.
+/// The marks the decision was opened with, section by section: a search's terms, or
+/// the amounts a point of the bodily-injury survey was read from.
+#[derive(Clone, Copy)]
+pub struct OpenedMarks {
+    pub hits: Memo<Vec<SectionHits>>,
+    /// The rank of the mark the page scrolls to, for the amounts alone.
+    pub landing: Memo<Option<usize>>,
+}
+
 /// They come after mount, on the client alone: the server renders no mark, and
 /// hydration finds the same tree before the marks come.
-pub fn use_search_hits(
-    detail: &DecisionDetail,
-    sections: &[RenderSection],
-) -> Memo<Vec<SectionHits>> {
+pub fn use_opened_marks(detail: &DecisionDetail, sections: &[RenderSection]) -> OpenedMarks {
     let path = lj_dtos::decision_path(
         detail.jurisdiction_type,
         detail.jurisdiction_code.as_deref(),
@@ -35,25 +41,62 @@ pub fn use_search_hits(
                 .and_then(|b| b.from_search.as_ref()?.highlight.clone())
         })
     });
+    let amounts = RwSignal::new(Vec::<Amount>::new());
+    #[cfg(feature = "hydrate")]
+    Effect::new(move |_| {
+        let hash = window().location().hash().unwrap_or_default();
+        amounts.set(amount_marks::parse(&hash));
+    });
     let texts: Vec<Vec<String>> = sections.iter().map(|s| s.paragraphs.clone()).collect();
-    Memo::new(move |_| {
-        let Some(q) = query.get() else {
+    let hits = Memo::new(move |_| {
+        let highlight = query.get().map(|q| Highlight::parse(&q));
+        let amounts = amounts.get();
+        if highlight.is_none() && amounts.is_empty() {
             return Vec::new();
-        };
-        let highlight = Highlight::parse(&q);
+        }
         texts
             .iter()
-            .map(|section| section.iter().map(|p| highlight.marks(p)).collect())
+            .map(|section| {
+                section
+                    .iter()
+                    .map(|p| {
+                        let mut ranges = highlight.as_ref().map(|h| h.marks(p)).unwrap_or_default();
+                        ranges.extend(amount_marks::marks(p, &amounts));
+                        merged(ranges)
+                    })
+                    .collect()
+            })
             .collect()
-    })
+    });
+    let ids: Vec<String> = sections.iter().map(|s| s.id.clone()).collect();
+    let landing = Memo::new(move |_| {
+        if amounts.read().is_empty() {
+            return None;
+        }
+        hits.with(|h| amount_marks::landing(&ids, h))
+    });
+    OpenedMarks { hits, landing }
+}
+
+fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_by_key(|r| (r.start, r.end));
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match out.last_mut() {
+            Some(last) if r.start < last.end => last.end = last.end.max(r.end),
+            _ => out.push(r),
+        }
+    }
+    out
 }
 
 #[component]
 pub fn DecisionBody(
     detail: DecisionDetail,
     sections: Vec<RenderSection>,
-    hits: Memo<Vec<SectionHits>>,
+    marks: OpenedMarks,
 ) -> impl IntoView {
+    let OpenedMarks { hits, landing } = marks;
     let has_paragraphs = sections.iter().any(|s| !s.paragraphs.is_empty());
 
     if !has_paragraphs {
@@ -74,6 +117,10 @@ pub fn DecisionBody(
 
     #[cfg(feature = "hydrate")]
     crate::components::decision::selection::watch_selection(article_ref, selection_state);
+    #[cfg(feature = "hydrate")]
+    scroll_to_landing(article_ref, landing);
+    #[cfg(not(feature = "hydrate"))]
+    let _ = landing;
 
     let lang = detail.lang.clone();
     let dir = crate::components::ui::text_direction(lang.as_deref());
@@ -140,4 +187,34 @@ pub fn DecisionBody(
         </Show>
     }
     .into_any()
+}
+
+/// Brings the landing mark to the middle of the screen once, when its marks are drawn.
+#[cfg(feature = "hydrate")]
+fn scroll_to_landing(article: NodeRef<leptos::html::Article>, landing: Memo<Option<usize>>) {
+    let done = StoredValue::new(false);
+    Effect::new(move |_| {
+        let Some(rank) = landing.get() else {
+            return;
+        };
+        if done.get_value() {
+            return;
+        }
+        done.set_value(true);
+        request_animation_frame(move || {
+            let Some(article) = article.get_untracked() else {
+                return;
+            };
+            let marks = article.get_elements_by_tag_name("mark");
+            let mark = (0..marks.length())
+                .filter_map(|i| marks.item(i))
+                .filter(|m| m.has_attribute("data-hit"))
+                .nth(rank);
+            if let Some(mark) = mark {
+                let options = web_sys::ScrollIntoViewOptions::new();
+                options.set_block(web_sys::ScrollLogicalPosition::Center);
+                mark.scroll_into_view_with_scroll_into_view_options(&options);
+            }
+        });
+    });
 }

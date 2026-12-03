@@ -24,9 +24,7 @@ const LATENCY_SEED: f64 = 2.6;
 /// same, so that path computes the reset itself.
 const DAILY_QUOTA_TZ: &str = "America/Los_Angeles";
 
-/// What one key of the free tier may spend on one model. Every ceiling is held
-/// per project and per model, so a second model is capacity the first one does
-/// not have.
+/// What one key may spend on one model.
 ///
 /// Only `req_per_day` is a wall, a refusal naming it parking the key until the
 /// Pacific reset. The other two are seeds the bucket moves on its own outcomes.
@@ -37,10 +35,10 @@ pub struct Limits {
     pub tok_per_min: u32,
 }
 
-/// Free-tier ceilings, read off the console rate limit page and not
-/// inferred from the name: `gemini-2.5-flash-lite` carries the day of a `flash`,
-/// so a rule on the suffix gets it wrong. An unknown model takes the `flash` row,
-/// where understating a ceiling costs throughput and overstating it buys refusals.
+/// Per-model ceilings, not inferred from the name: `gemini-2.5-flash-lite` carries
+/// the day of a `flash`, so a rule on the suffix gets it wrong. An unknown model
+/// takes the `flash` row, where understating a ceiling costs throughput and
+/// overstating it buys refusals.
 pub fn limits(model: &str) -> Limits {
     match model {
         "gemini-3.1-flash-lite" | "gemini-3.5-flash-lite" => Limits {
@@ -52,11 +50,6 @@ pub fn limits(model: &str) -> Limits {
             req_per_day: 20,
             req_per_min: 10.0,
             tok_per_min: 250_000,
-        },
-        m if m.starts_with("antigravity") => Limits {
-            req_per_day: 100,
-            req_per_min: 60.0,
-            tok_per_min: 100_000,
         },
         _ => Limits {
             req_per_day: 20,
@@ -647,7 +640,6 @@ mod tests {
         assert_eq!(limits("gemini-3.1-flash-lite").req_per_day, 500);
         assert_eq!(limits("gemini-3.5-flash").req_per_day, 20);
         assert_eq!(limits("gemini-3-flash-preview").req_per_day, 20);
-        assert_eq!(limits("antigravity-preview-latest").req_per_day, 100);
     }
 
     /// The suffix is not the family: this one reads as a `flash-lite` and is

@@ -1,4 +1,4 @@
-//! The International Court of Justice's site through the egress proxy: its HTML pages only.
+//! The International Court of Justice's site: its HTML pages only.
 
 use std::time::Duration;
 

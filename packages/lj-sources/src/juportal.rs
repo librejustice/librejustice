@@ -1,6 +1,6 @@
 //! Juportal (`juportal.be`), the Belgian judiciary's portal: the ECLIs its RSS feeds list and the
 //! decision page of each, read one at a time. And the ECLIs the European ECLI search engine lists
-//! for Belgium, with the key its own page loads.
+//! for Belgium.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -26,10 +26,9 @@ pub const ECLI_SEARCH_URL: &str = "https://api.tech.ec.europa.eu/ecli/search";
 pub const ECLI_PAGE: usize = 100;
 
 /// The pauses before a request is sent again after a transport error, a dropped connection or a
-/// gateway timeout; a refusal is not sent again. The portal drops a request it has not answered in
-/// about 60 s, and 9 in 10 of those answer when sent again through a new connection.
+/// gateway timeout; a refusal is not sent again.
 const RETRY_PAUSES: [Duration; 3] = [
-    Duration::from_secs(5),
+    Duration::from_secs(30),
     Duration::from_secs(60),
     Duration::from_secs(120),
 ];
@@ -144,11 +143,11 @@ impl Pacer {
     }
 }
 
-fn http(proxy: &str, host: &str) -> Result<reqwest::ClientBuilder> {
+fn http(proxy: &str) -> Result<reqwest::ClientBuilder> {
     if proxy.is_empty() {
-        return Err(SourceError::Invalid(format!(
-            "{host} is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-        )));
+        return Err(SourceError::Invalid(
+            "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
+        ));
     }
     Ok(reqwest::Client::builder()
         .user_agent(USER_AGENT)
@@ -253,7 +252,7 @@ impl JuportalClient {
     /// A client sending a request `pace` after the previous answer at least.
     pub fn new(proxy: &str, pace: Duration) -> Result<Self> {
         Ok(Self {
-            http: http(proxy, "juportal.be")?.build()?,
+            http: http(proxy)?.build()?,
             pacer: Pacer::new(pace),
         })
     }
@@ -281,7 +280,7 @@ impl JuportalClient {
     }
 
     /// The page of a decision in `language`, `FR` or `NL`, `None` when the portal knows no such ECLI.
-    /// A page that is no decision page is a challenge or a refusal, and stops the crawl.
+    /// A page that is no decision page stops the crawl.
     pub async fn page(&self, ecli: &str, language: &str) -> Result<Option<String>> {
         let url = format!("{BASE_URL}/content/{ecli}/{language}");
         let Answer { status, body, .. } =
@@ -360,11 +359,11 @@ fn criteria(languages: &[&str], extra: Value) -> Value {
 }
 
 impl EcliClient {
-    /// Reads the key the search engine's own page loads, which turns over.
+    /// Reads the search engine's API key from its configuration.
     pub async fn new(proxy: &str) -> Result<Self> {
         // Asked for gzip, the search engine ends its answer by closing the connection without a TLS
         // close_notify, which rustls reads as a truncation; uncompressed, it answers chunked.
-        let http = http(proxy, "the ECLI search engine")?.no_gzip().build()?;
+        let http = http(proxy)?.no_gzip().build()?;
         let pacer = Pacer::new(PACE);
         let config: Value = pacer
             .send("webgate.ec.europa.eu", http.get(ECLI_CONFIG_URL))

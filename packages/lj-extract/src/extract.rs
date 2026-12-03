@@ -300,7 +300,7 @@ pub fn jurisdiction_name_scanned(
     }
     if matches!(
         d.jurisdiction_type.as_deref(),
-        Some("DDD" | "ADLC" | "AMF" | "COMEU" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF")
+        Some("DDD" | "ADLC" | "AMF" | "COMEU" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF" | "ONU")
     ) {
         return d.jurisdiction_name.clone();
     }
@@ -1069,10 +1069,9 @@ fn classe_conseil_meta(compact: String) -> (String, bool) {
     (compact, is_firm)
 }
 
-/// Ébarbe une valeur counsel de sa queue d'apposition cabinet (« Jean-Claude
-/// NEBOT de la SELASU NEBOT AVOCAT » → « Jean-Claude NEBOT ») et du titre nu
-/// final (« Julie GALLAND … Avocat »). La structure reste captée par les
-/// champs `*_law_firms` ; la valeur counsel est la personne seule.
+/// Trims a counsel value of its firm apposition ("Jean DUPONT de la SELARL DUPONT
+/// AVOCAT" gives "Jean DUPONT") and of a bare trailing title ("Marie MARTIN, Avocat").
+/// The firm stays in the `*_law_firms` fields; the counsel value is the person alone.
 pub(crate) fn trim_counsel_tail(v: String) -> String {
     static RE_FIRM_TAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static RE_TITLE_TAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

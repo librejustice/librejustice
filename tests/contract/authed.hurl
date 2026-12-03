@@ -516,7 +516,8 @@ jsonpath "$.result.isError" not == true
 jsonpath "$.result.structuredContent.modified_by" count == 2
 jsonpath "$.result.structuredContent.legislative_history" count == 2
 jsonpath "$.result.structuredContent.legislative_history[0].date" == "2015-02-16"
-jsonpath "$.result.structuredContent.legislative_history[0].href" == "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000030248562"
+jsonpath "$.result.structuredContent.legislative_history[0].href" contains "/norm/fr/dossier-legislatif-"
+jsonpath "$.result.structuredContent.legislative_history[0].source_url" == "https://www.legifrance.gouv.fr/jorf/id/JORFTEXT000030248562"
 jsonpath "$.result.structuredContent.legislative_history[1].label" == "LOI n°2008-561 du 17 juin 2008"
 
 POST {{public}}/mcp
@@ -853,6 +854,58 @@ HTTP 200
 [Asserts]
 jsonpath "$.url" contains "/norm/fr/code-civil/1240"
 jsonpath "$.code" == "code-civil"
+
+# ── 14 quater. A search filter names a text by its slug, as `openapi.json` says
+GET {{public}}/api/search?query=prescription+loyers+commerciaux+point+de+depart&legal_article=code-civil%7C2224&limit=3&ai_rerank=false
+Authorization: Bearer {{api_key}}
+HTTP 200
+[Asserts]
+jsonpath "$.total" > 0
+
+GET {{public}}/api/search?query=prescription+loyers+commerciaux+point+de+depart&legal_instrument=code-civil&limit=3&ai_rerank=false
+Authorization: Bearer {{api_key}}
+HTTP 200
+[Asserts]
+jsonpath "$.total" > 0
+
+GET {{public}}/api/search?query=prescription&legal_instrument=code-qui-n-existe-pas&limit=1&ai_rerank=false
+Authorization: Bearer {{api_key}}
+HTTP 422
+[Asserts]
+jsonpath "$.detail[0].type" == "value_error"
+jsonpath "$.detail[0].loc[1]" == "legal_instrument"
+
+# ── 14 quinquies. The POST doors take the tool's arguments in a JSON body ────
+POST {{public}}/api/search
+Authorization: Bearer {{api_key}}
+{"query": "prescription loyers commerciaux point de depart", "legal_article": ["code-civil|2224"], "seat": ["FR.CC"], "limit": 3, "offset": 3, "ai_rerank": false}
+HTTP 200
+[Asserts]
+jsonpath "$.total" > 0
+jsonpath "$.hits[0].url" contains "/decision/"
+
+POST {{public}}/api/search
+Authorization: Bearer {{api_key}}
+{"query": "prescription", "legal_instrument": ["code-qui-n-existe-pas"], "ai_rerank": false}
+HTTP 422
+[Asserts]
+jsonpath "$.detail[0].type" == "value_error"
+jsonpath "$.detail[0].loc[0]" == "body"
+
+POST {{public}}/api/search
+Authorization: Bearer {{api_key}}
+```
+query=prescription
+```
+HTTP 400
+
+POST {{public}}/api/search-textes
+Authorization: Bearer {{api_key}}
+{"query": "prescription", "code": "Code civil", "jurisdiction": "FR", "limit": 3}
+HTTP 200
+[Asserts]
+jsonpath "$.total" > 0
+jsonpath "$.hits[0].url" contains "/norm/fr/code-civil/"
 
 # ── 15. La déconnexion efface le cookie côté client ──────────────────────────
 POST {{base}}/internal/auth/logout

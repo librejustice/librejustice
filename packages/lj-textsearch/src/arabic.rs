@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 // Two clitics on one word, or a clitic before a suffix, would lift 3,918 hits to 3,968 on 20
-// queries over 2,847 Moroccan decisions (22/11/2026), for ten times the terms at ~0.8 ms each.
+// queries over 2,847 Moroccan decisions, for ten times the terms at ~0.8 ms each.
 const CLITICS: [&str; 3] = ["و", "ب", "ل"];
 const ARTICLES: [&str; 4] = ["ال", "وال", "بال", "لل"];
 const PRONOUNS: [&str; 5] = ["ه", "ها", "هم", "هما", "ي"];

@@ -295,7 +295,7 @@ pub fn icj_case(number: u32, english: &str, french: Option<&str>) -> IcjCase {
 }
 
 static CASE_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"href="(?:https://www\.icj-cij\.org)?/case/(\d+)""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"href="(?:https://www\.icj-cij\.org)?/?case/(\d+)""#).unwrap());
 
 /// The case numbers a page links, each once, in order.
 pub fn icj_case_numbers(page: &str) -> Vec<u32> {
@@ -657,6 +657,13 @@ mod tests {
             ]
         );
         assert_eq!(names("en").len(), 3);
+    }
+
+    #[test]
+    fn a_case_list_links_its_cases_relative_or_rooted() {
+        let page = r#"<a href="case/1"><p>Corfu Channel</p></a>
+<a href="/case/178">x</a><a href="https://www.icj-cij.org/case/3">x</a><a href="case/1">again</a>"#;
+        assert_eq!(icj_case_numbers(page), [1, 3, 178]);
     }
 
     #[test]

@@ -51,7 +51,16 @@ fn with_object(id: &str, kind: &str, d: &ParliamentSlugSource) -> String {
         .map(|o| lj_fold::slug(o, '-'))
         .unwrap_or_default();
     let kind = format!("{}-", lj_fold::slug(kind, '-'));
-    let object = object.strip_prefix(&kind).unwrap_or(&object);
+    joined(id, object.strip_prefix(&kind).unwrap_or(&object))
+}
+
+/// A dossier's slug: `dossier-legislatif-` and its title.
+fn dossier_slug(title: &str) -> String {
+    joined("dossier-legislatif", &lj_fold::slug(title, '-'))
+}
+
+/// `id-object`, cut on a word and never on a dangling article.
+fn joined(id: &str, object: &str) -> String {
     if object.is_empty() {
         return id.to_string();
     }
@@ -64,7 +73,8 @@ fn with_object(id: &str, kind: &str, d: &ParliamentSlugSource) -> String {
     tokens.join("-")
 }
 
-/// Fills `slug` where it is null, under the lock of the texts' slug pass, which reads these too.
+/// Fills the documents' and the dossiers' `slug` where it is null, under the lock of the texts'
+/// slug pass, which reads these too.
 pub(super) async fn assign_parliament_slugs(repo: &DecisionRepository<'_>) -> Result<u64> {
     repo.begin_slug_pass()
         .await
@@ -82,7 +92,11 @@ async fn slug_pass(repo: &DecisionRepository<'_>) -> Result<u64> {
         .parliament_documents_without_slug(&kinds)
         .await
         .map_err(|e| anyhow!("parliament_documents_without_slug: {e}"))?;
-    if pending.is_empty() {
+    let dossiers = repo
+        .parliament_dossiers_without_slug()
+        .await
+        .map_err(|e| anyhow!("parliament_dossiers_without_slug: {e}"))?;
+    if pending.is_empty() && dossiers.is_empty() {
         return Ok(0);
     }
     let mut taken: HashSet<String> = repo
@@ -93,25 +107,45 @@ async fn slug_pass(repo: &DecisionRepository<'_>) -> Result<u64> {
         .filter(|(jurisdiction, _)| jurisdiction == "FR")
         .map(|(_, slug)| slug)
         .collect();
-    let mut assign = Vec::with_capacity(pending.len());
-    for d in pending {
-        let base = slug_base(&d);
+    let mut free = |base: String| {
         let slug = std::iter::once(base.clone())
             .chain((2..).map(|i| format!("{base}-{i}")))
             .find(|s| !taken.contains(s))
             .expect("an ordinal is free");
         taken.insert(slug.clone());
-        assign.push((d.uid, slug));
-    }
+        slug
+    };
+    let documents: Vec<(String, String)> = pending
+        .into_iter()
+        .map(|d| {
+            let slug = free(slug_base(&d));
+            (d.uid, slug)
+        })
+        .collect();
+    let dossiers: Vec<(String, String)> = dossiers
+        .into_iter()
+        .map(|(uid, title)| (uid, free(dossier_slug(&title))))
+        .collect();
     let mut written = 0;
-    for chunk in assign.chunks(10_000) {
+    for chunk in documents.chunks(10_000) {
         written += repo
             .set_parliament_slugs(chunk)
             .await
             .map_err(|e| anyhow!("set_parliament_slugs: {e}"))?;
     }
-    tracing::info!(written, "parliament: slugs minted");
-    Ok(written)
+    let mut dossiers_written = 0;
+    for chunk in dossiers.chunks(10_000) {
+        dossiers_written += repo
+            .set_parliament_dossier_slugs(chunk)
+            .await
+            .map_err(|e| anyhow!("set_parliament_dossier_slugs: {e}"))?;
+    }
+    tracing::info!(
+        documents = written,
+        dossiers = dossiers_written,
+        "parliament: slugs minted"
+    );
+    Ok(written + dossiers_written)
 }
 
 #[cfg(test)]
