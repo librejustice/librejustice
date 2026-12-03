@@ -42,7 +42,7 @@ for line in Path("/usr/local/bin/hash.txt").read_text().splitlines():
 for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "redactor/htr/models/laia.onnx"):
     with urlopen(base + "/" + asset) as response:
         assert response.read(1)
-request = Request(base + "/internal/overlay/answer", data=json.dumps({"question":"Lei 99999?"}).encode(),
+request = Request(base + "/api/overlay/answer", data=json.dumps({"question":"Lei 99999?"}).encode(),
                   headers={"Content-Type":"application/json"})
 assert json.load(urlopen(request))["refusal"] is True
 PY

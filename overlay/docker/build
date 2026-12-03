@@ -9,7 +9,7 @@ scratch=$(mktemp -d)
 container=$(docker create -i -v jl-brazil-build-cache:/cache -v jl-brazil-rustup:/root/.rustup -v jl-brazil-cargo:/root/.cargo/registry -v jl-brazil-target:/src/target "$builder" bash -ec '
     tar -xf -
     git init -q
-    git add -f .
+    git add -- .
     git -c user.name=builder -c user.email=builder@localhost commit -qm source
     overlay/docker/prepare-build
 ')
