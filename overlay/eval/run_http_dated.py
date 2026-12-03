@@ -3,6 +3,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode, urlsplit
@@ -65,6 +66,8 @@ def validate_unavailable(row, case, source_url, observed):
         if field not in row or row[field] != expected:
             raise ValueError(f"Native unavailable history: {field} must be {expected!r}")
     note = (row.get("note") or "").casefold()
+    if not re.search(r"histórico[^.]*\b(?:indisponível|desconhecido|incompleto|incerto)\b", note):
+        raise ValueError("Native note fails to disclose that prior history is unavailable")
     if case["expected_text_contains"].casefold() not in note:
         raise ValueError("Native unavailable-history note omits the subject of the observed provision")
 
