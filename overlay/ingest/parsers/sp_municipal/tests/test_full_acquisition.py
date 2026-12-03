@@ -57,3 +57,25 @@ def test_wrong_official_pdf_edition_is_rejected():
     text = "LEI Nº 13.392 DE 17 DE JULHO DE 2001\nArt. 1º Fica instituído o exemplo."
     with pytest.raises(ValueError, match="identity"):
         pdf_document(ROW, MANIFEST, [text], "https://www.saopaulo.sp.leg.br/iah/fulltext/leis/L13392.pdf", b"%PDF-")
+
+
+def test_historical_decree_law_uses_official_number_from_catalogue_heading():
+    from overlay.ingest.parsers.sp_municipal import full_text
+    row = {**ROW, "id": "urn:jl:sp_municipal:decreto.lei:1939-09-14;gabinete-do-prefeito-1",
+           "doc_type": "decreto.lei", "number": "gabinete-do-prefeito-1", "date": "1939-09-14",
+           "title": "DECRETO LEI PREFEITO - PREF Nº 1 de 14 de Setembro de 1939"}
+    assert hasattr(full_text, "archive_url")
+    url = full_text.archive_url(row)
+    assert url.endswith("/decretoslei/DLEI0001-1939.pdf")
+    document = full_text.pdf_document(row, MANIFEST, [
+        "DECRETO-LEI N.º 1 DE 14 DE SETEMBRO DE 1939\nArtigo 1.º Texto do decreto."
+    ], url, b"%PDF-")
+    assert document["id"] == row["id"] and document["number"] == "1"
+
+
+def test_scan_watermark_alone_is_not_full_text():
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    good = "LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. 1º Fica instituído o exemplo."
+    watermark = "Câmara Municipal de São Paulo/SGP/Secretaria de Documentação/Disponibilizado pela Equipe"
+    with pytest.raises(ValueError, match="page"):
+        pdf_document(ROW, MANIFEST, [good, watermark], SOURCE, b"%PDF-")
