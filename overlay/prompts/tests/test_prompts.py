@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import socket
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -428,12 +429,27 @@ def test_zero_runtime_dependency_on_locales_and_offline(
     assert imported <= allowed_modules, f"Unexpected imports: {imported - allowed_modules}"
     assert "locales" not in source
 
-    import overlay.prompts as prompts
+    # Measure imports in an interpreter unaffected by other pytest modules.
+    probe = """
+import json
+import socket
+import sys
+import urllib.request
 
-    assert "overlay.locales" not in sys.modules
-    manifest = prompts.load_manifest()
-    assert manifest["language"] == "pt-BR"
-    for prompt_id in EXPECTED_PROMPT_IDS:
-        prompts.load_prompt(prompt_id)
-        prompts.render_prompt(prompt_id, **SHARED_CONTEXT)
-    assert "overlay.locales" not in sys.modules
+def block_network(*args, **kwargs):
+    raise AssertionError("Network access during offline prompt rendering")
+
+socket.socket = socket.create_connection = urllib.request.urlopen = block_network
+from overlay import prompts
+context, prompt_ids = json.loads(sys.argv[1])
+assert prompts.load_manifest()["language"] == "pt-BR"
+for prompt_id in prompt_ids:
+    prompts.load_prompt(prompt_id)
+    prompts.render_prompt(prompt_id, **context)
+assert "overlay.locales" not in sys.modules
+"""
+    subprocess.run(
+        [sys.executable, "-c", probe, json.dumps([SHARED_CONTEXT, EXPECTED_PROMPT_IDS])],
+        cwd=PROMPTS_ROOT.parents[1],
+        check=True,
+    )
