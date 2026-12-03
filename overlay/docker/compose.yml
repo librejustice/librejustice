@@ -13,7 +13,7 @@ services:
       LIBREJUSTICE_API_VERSION: ${JL_BUILD_COMMIT}
       LIBREJUSTICE_API_PUBLIC_BASE_URL: ${LIBREJUSTICE_API_PUBLIC_BASE_URL:-https://librejustice.fr}
       LIBREJUSTICE_STATE_DIR: /var/lib/jl-snapshot
-      JL_OVERLAY_STORE_DIR: /data/store
+      JL_OVERLAY_STORE_DIR: ${JL_CONTAINER_STORE:-/data/store}
     volumes:
       - jl-snapshot:/var/lib/jl-snapshot
       - type: bind
@@ -23,6 +23,8 @@ services:
         bind:
           create_host_path: false
   cron:
+    environment:
+      JL_OVERLAY_STORE_DIR: ${JL_CONTAINER_STORE:-/data/store}
     build: *overlay-build
     image: jl-brazil:${JL_BUILD_COMMIT}
     volumes:

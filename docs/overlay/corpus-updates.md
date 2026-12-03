@@ -58,3 +58,15 @@ text or evidence. The `latest` symlink exposes the newest assembled store.
 Only a run passing all four audits and worker checks advances `complete`.
 Incomplete snapshots return exit status 1. Failed acquisition commands and
 per-source step receipts remain under `OUTPUT/workers` for retry.
+
+
+### Serving successive publications in Docker
+
+Set `JL_STORE_PATH` to the absolute path of `OUTPUT` and `JL_CONTAINER_STORE`
+to `/data/store/complete`. Recreate the app and cron services once with these
+settings. Docker then mounts the publication directory and both services can
+follow pointer changes inside it. The first complete generation must exist
+before the app starts. For an explicitly partial local preview use
+`/data/store/latest`. Native cron pins the selected generation while it imports
+and checks the pointer again on the next invocation. Deployments with a fixed
+JSONL directory can keep their existing `JL_STORE_PATH` setting.

@@ -8,4 +8,4 @@ services:
       args:
         PACKAGED_IMAGE: jl-brazil:${JL_BUILD_COMMIT}
     environment:
-      JL_OVERLAY_STORE_DIR: /data/store
+      JL_OVERLAY_STORE_DIR: ${JL_CONTAINER_STORE:-/data/store}

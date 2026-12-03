@@ -93,6 +93,8 @@ def verify_pending(db, corpus):
 def synchronize(db, store, state, run=subprocess.run):
     db.execute("SELECT pg_advisory_lock(hashtextextended('overlay.native.sync',0))")
     db.execute(SETUP)
+    # Pin one published generation for the duration of this import.
+    store = store.resolve(strict=True)
     files = inputs(store)
     if not files:
         raise ValueError("no published JSONL files")
