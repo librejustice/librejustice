@@ -1,6 +1,6 @@
 """Resume acquisition of the official ALESP/Baleg inventory and linked source bytes."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 import gzip
 import http.client
@@ -224,19 +224,28 @@ def retrieve(root, row, fetch):
 
 
 def acquire(root, db, *, workers=6, fetch=fetch_bytes, limit=None):
-    count = 0
+    submitted = 0
+    cursor = 0
+    exhausted = False
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        while limit is None or count < limit:
-            size = workers * 4 if limit is None else min(workers * 4, limit - count)
-            # Release the read transaction before concurrent asset writers commit.
-            batch = db.execute("SELECT id,listing FROM acts WHERE state='pending' ORDER BY rowid LIMIT ?",
-                               (size,)).fetchall()
-            if not batch:
+        pending = set()
+        while True:
+            allowance = workers * 2 - len(pending)
+            if limit is not None:
+                allowance = min(allowance, limit - submitted)
+            if not exhausted and allowance:
+                rows = db.execute("""SELECT rowid,id,listing FROM acts
+                    WHERE state='pending' AND rowid>? ORDER BY rowid LIMIT ?""", (cursor, allowance)).fetchall()
+                for cursor, id_, listing in rows:
+                    pending.add(pool.submit(retrieve, root, (id_, listing), fetch))
+                submitted += len(rows)
+                exhausted = len(rows) < allowance
+            if not pending:
                 break
-            for result in pool.map(lambda row: retrieve(root, row, fetch), batch):
-                with db:
-                    db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=?", result)
-            count += len(batch)
+            ready, pending = wait(pending, return_when=FIRST_COMPLETED)
+            with db:
+                for future in ready:
+                    db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=?", future.result())
     return dict(db.execute("SELECT state,COUNT(*) FROM acts GROUP BY state"))
 
 

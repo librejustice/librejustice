@@ -66,3 +66,20 @@ def test_misdirected_link_can_use_a_corrected_date_only_with_reciprocal_ficha(tm
         return json.dumps({"idNorma": "205843", "data": "07/11/2022", "urlIntegraOriginal": wrong}).encode()
     assert retrieve(tmp_path, ("205843", json.dumps({"urlIntegraListaPesquisa": wrong})), fetch)[:2] == (
         "captured", correct)
+
+
+def test_slow_first_record_does_not_block_following_work(tmp_path):
+    import threading
+    origin = "https://www.al.sp.gov.br/repositorio/legislacao/"
+    rows = [{"idNorma": str(i), "urlIntegraListaPesquisa": origin + str(i)} for i in range(12)]
+    db = discover(tmp_path, lambda _: json.dumps({"number": 0, "totalPages": 1, "totalElements": 12,
+                                                   "content": rows}).encode())
+    last = threading.Event()
+    def fetch(url):
+        id_ = int(url.rsplit("/", 1)[1])
+        if id_ == 0:
+            assert last.wait(30), "later sources were held behind the slow first response"
+        if id_ == 11:
+            last.set()
+        return b"<html>body</html>"
+    assert acquire(tmp_path, db, workers=2, fetch=fetch) == {"captured": 12}

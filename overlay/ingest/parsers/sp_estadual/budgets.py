@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import quote, urljoin
+from urllib.error import HTTPError
 import xml.etree.ElementTree as ET
 
 from .acquire import atomic_gzip, database_path, fetch_bytes
@@ -21,11 +22,13 @@ HOST = "https://portal.fazenda.sp.gov.br"
 
 def catalogs(root):
     found = {}
-    for kind in ("LOA", "LDO"):
+    folders = {"LOA": ("orcamento", "LOA"), "LDO": ("orcamento", "LDO"),
+               "PPA": ("planejamento", "Arquivos PPA - Site Planejamento")}
+    for kind, (service, folder) in folders.items():
         path = root / "finance" / (kind + ".xml.gz")
         if not path.exists():
-            base = f"/servicos/orcamento/Documents/{kind}"
-            url = HOST + "/servicos/orcamento/_api/web/GetFolderByServerRelativeUrl('" + base + "')/Files?$select=Name,ServerRelativeUrl"
+            base = f"/servicos/{service}/Documents/{folder}"
+            url = HOST + f"/servicos/{service}/_api/web/GetFolderByServerRelativeUrl('" + base + "')/Files?$select=Name,ServerRelativeUrl"
             atomic_gzip(path, fetch_bytes(url))
         with gzip.open(path) as raw:
             entries = ET.parse(raw)
@@ -44,10 +47,12 @@ def candidates(record, catalogs):
     match = re.search(r"exercicio (?:financeiro )?de (\d{4})", summary)
     fiscal = match[1] if match else str(int(record["data"][-4:]) + 1)
     kind = "LDO" if "diretrizes orcamentarias" in summary else "LOA"
+    if "plano plurianual" in summary:
+        kind = "PPA"
     if kind == "LOA" and not ("receita" in summary and "despesa" in summary):
         return []
     scored = []
-    for name, url in catalogs[kind]:
+    for name, url in catalogs.get(kind, []):
         title = fold(name).replace(".", "")
         if not name.lower().endswith(".pdf") or any(word in title for word in ("projeto", "pldo", "ploa", "grafico")):
             continue
@@ -55,6 +60,9 @@ def candidates(record, catalogs):
             scored.append((0, url))
         elif fiscal in title:
             scored.append((1, url))
+    if kind == "PPA":
+        dd, mm, yyyy = record["data"].split("/")
+        scored.append((2, f"https://www.al.sp.gov.br/repositorio/legislacao/lei/{yyyy}/lei-{number}-{dd}.{mm}.{yyyy}.pdf"))
     return [url for _, url in sorted(scored)]
 
 
@@ -75,15 +83,22 @@ def check_identity(raw, record):
 def recover(root, follow=False):
     db = sqlite3.connect(database_path(root), timeout=60)
     db.execute("CREATE TABLE IF NOT EXISTS finance_review(id TEXT PRIMARY KEY, status TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS finance_revision(id TEXT PRIMARY KEY, revision INTEGER)")
     archive = catalogs(root)
     while True:
         rows = db.execute("""SELECT a.id,a.listing FROM acts a LEFT JOIN finance_review f ON a.id=f.id
-                             WHERE a.state IN ('no_link','unavailable') AND f.id IS NULL""").fetchall()
+                             LEFT JOIN finance_revision v ON a.id=v.id
+                             WHERE a.state IN ('no_link','unavailable') AND (f.id IS NULL OR v.revision IS NULL OR v.revision!=2)""").fetchall()
         for id_, listed in rows:
             record = json.loads(listed)
             status = "no_matching_budget"
             for url in candidates(record, archive):
-                raw = fetch_bytes(url)
+                try:
+                    raw = fetch_bytes(url)
+                except HTTPError as exc:
+                    if exc.code in (404, 410):
+                        continue
+                    raise
                 if not check_identity(raw, record):
                     status = "budget_identity_unverified"
                     continue
@@ -97,6 +112,7 @@ def recover(root, follow=False):
                 break
             with db:
                 db.execute("INSERT OR REPLACE INTO finance_review VALUES(?,?)", (id_, status))
+                db.execute("INSERT OR REPLACE INTO finance_revision VALUES(?,2)", (id_,))
         if not follow:
             return
         time.sleep(30)
