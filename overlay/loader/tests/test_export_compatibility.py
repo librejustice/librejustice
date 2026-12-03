@@ -1,0 +1,38 @@
+import json
+
+from overlay.loader import answer, export_corpus
+from overlay.loader.corpus import OVERLAY
+
+
+def seed(tmp_path, **changes):
+    record = json.loads((OVERLAY / "fixtures/raw/fixture_stub/sample.json").read_text())["records"][0]
+    record.update(changes)
+    (tmp_path / "fixture_stub.jsonl").write_text(json.dumps(record) + "\n")
+    return record
+
+
+def test_export_fixture_docs_to_index(tmp_path):
+    record = seed(tmp_path, articles=["Art. 1º Texto da lei.", "Art. 52-A. Outro texto."])
+    files = export_corpus(tmp_path, tmp_path / "state")
+    corpus = json.loads(files[0].read_text())
+    assert corpus["text_uid"] == record["id"]
+    assert [(a["num"], a["texte"]) for a in corpus["articles"]] == [
+        ("1", record["articles"][0]), ("52-A", record["articles"][1]),
+    ]
+    reply = answer("Leia o art. 52-A da lei 100.", store_dir=tmp_path)
+    assert reply["citation_details"][0]["article"] == "52-A"
+
+
+def test_unknown_article_suffix_cannot_match_base_article(tmp_path):
+    seed(tmp_path)
+    assert answer("Leia o art. 1-A da lei 100.", store_dir=tmp_path)["citations"] == []
+
+
+def test_revoked_without_dated_history_is_never_current(tmp_path):
+    seed(tmp_path, status="revoked")
+    [path] = export_corpus(tmp_path, tmp_path / "state")
+    [article] = json.loads(path.read_text())["articles"]
+    assert article["versions"][0]["status"] == "revoked"
+    reply = answer("Leia o art. 1 da lei 100.", store_dir=tmp_path)
+    assert reply["quotes"] == []
+    assert reply["citation_details"][0]["status"] == "revoked"
