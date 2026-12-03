@@ -6,21 +6,29 @@ tag="jl-brazil-upstream:$commit"
 builder="jl-brazil-builder:$commit"
 docker build -t "$builder" -f overlay/docker/Dockerfile.builder overlay/docker
 scratch=$(mktemp -d)
-container=$(docker create -i -v jl-brazil-build-cache:/cache -v jl-brazil-rustup:/root/.rustup -v jl-brazil-cargo:/root/.cargo/registry -v jl-brazil-target:/src/target "$builder" bash -ec '
-    tar -xf -
+container=$(docker create -i \
+    -v jl-brazil-build-cache:/cache \
+    -v jl-brazil-rustup:/root/.rustup \
+    -v jl-brazil-cargo:/root/.cargo/registry \
+    -v jl-brazil-target:/src/target \
+    -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}" \
+    "$builder" bash -ec '
+    exec 9>/cache/build.lock
+    flock 9
+    # Fresh timestamps invalidate changed sources even on a rollback.
+    tar -mxf -
     git init -q
     git add -f -- . ":!target"
     git -c user.name=builder -c user.email=builder@localhost commit -qm source
     overlay/docker/prepare-build
+    mkdir -p /package/release
+    cp target/release/{lj-server,lj-ingest,hash.txt} /package/release/
+    cp -a target/site /package/site
 ')
 trap 'docker rm -v "$container" >/dev/null; rm -rf "$scratch"' EXIT
 git archive "$commit" | docker start -ai "$container"
 test "$(docker inspect -f '{{.State.ExitCode}}' "$container")" = 0
-mkdir -p "$scratch/target/release"
-for file in lj-server lj-ingest hash.txt; do
-    docker cp "$container:/src/target/release/$file" "$scratch/target/release/"
-done
-docker cp "$container:/src/target/site" "$scratch/target/"
+docker cp "$container:/package" "$scratch/target"
 git archive "$commit" infra | tar -xf - -C "$scratch"
 docker build -f "$scratch/infra/Dockerfile.app" -t "$tag" "$scratch"
 echo "Built $tag"
