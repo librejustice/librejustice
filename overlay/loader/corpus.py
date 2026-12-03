@@ -1,0 +1,89 @@
+"""Publish Brazilian store records in the upstream load-legal-corpus wire format."""
+
+import fcntl
+import hashlib
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from jsonschema import Draft202012Validator, FormatChecker
+
+from overlay.ingest.core.store import JsonlStore, resolve_store_dir
+
+OVERLAY = Path(__file__).resolve().parents[1]
+CONFIG = json.loads((OVERLAY / "config/defaults.json").read_text())
+SCHEMA = json.loads((OVERLAY / "contracts/normalized-document.schema.json").read_text())
+VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
+
+
+def documents(store_dir=None):
+    root = resolve_store_dir(store_dir)
+    for path in sorted(root.glob("*.jsonl")):
+        for doc in JsonlStore(path.stem, root).records():
+            VALIDATOR.validate(doc)
+            if doc.get("availability", "full_text") == "full_text":
+                yield doc
+
+
+def export_versions(versions):
+    if sum(v["effective_from"] is None for v in versions) > 1:
+        raise ValueError("multiple versions with an open start")
+    return [
+        dict(
+            date_debut=v["effective_from"],
+            date_fin=v.get("effective_to"),
+            status=v["status"],
+            texte=v["text"],
+        )
+        for v in versions
+    ]
+
+
+def articles(doc):
+    return doc["articles"] or [{"number": "body", "text": doc["text"]}]
+
+
+def corpus_document(doc):
+    output = []
+    for article in articles(doc):
+        entry = {"num": article["number"], "title_path": article.get("title_path", "")}
+        if article.get("versions"):
+            entry["versions"] = export_versions(article["versions"])
+        else:
+            entry["texte"] = article["text"]
+        output.append(entry)
+    return dict(
+        text_uid=doc["id"],
+        title=doc["title"],
+        nature=doc["doc_type"],
+        jurisdiction=CONFIG["jurisdiction"],
+        source=doc["source_id"],
+        language=CONFIG["locale"].split("-")[0],
+        articles=output,
+        date_texte=doc["date"],
+        source_url=doc["source_url"],
+        source_asof=doc["fetched_at"][:10],
+    )
+
+
+def export_corpus(store_dir=None, state_dir=None):
+    """Validate the full snapshot before replacing any published documents."""
+    state = Path(state_dir or os.environ["LIBREJUSTICE_STATE_DIR"])
+    dest = state / "ingest/corpus"
+    dest.mkdir(parents=True, exist_ok=True)
+    with (dest.parent / ".jl-export.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            staged = Path(temp)
+            for doc in documents(store_dir):
+                name = "jl-" + hashlib.sha256(doc["id"].encode()).hexdigest() + ".json"
+                (staged / name).write_text(
+                    json.dumps(corpus_document(doc), ensure_ascii=False)
+                )
+            names = sorted(p.name for p in staged.iterdir())
+            for name in names:
+                (staged / name).replace(dest / name)
+            for stale in set(dest.glob("jl-*.json")) - {dest / name for name in names}:
+                stale.unlink()
+    return [dest / name for name in names]
