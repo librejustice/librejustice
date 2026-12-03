@@ -21,9 +21,20 @@ struct Record {
     member_sha256: String,
 }
 
+fn document_id(value: &Value) -> Option<String> {
+    if let Some(id) = value.as_u64() {
+        return Some(id.to_string());
+    }
+    let id = value.as_str()?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(id.to_owned())
+}
+
 fn candidate(record: Record) -> Result<Candidate> {
     let metadata = &record.metadata;
-    let id = metadata["SeqDocumento"].as_u64().context("SeqDocumento")?;
+    let id = document_id(&metadata["SeqDocumento"]).context("SeqDocumento")?;
     let docket = metadata["processo"].as_str().context("processo")?;
     let published = metadata["dataPublicacao"]
         .as_str()
@@ -91,4 +102,22 @@ pub async fn load_stj(path: &Path, dry_run: bool) -> Result<()> {
     ensure!(counts.errors == 0, "STJ import errors: {counts:?}");
     tracing::info!(read, dry_run, ?counts, "STJ delivery processed");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_stj_archive_identifiers_across_publication_formats() {
+        assert_eq!(
+            document_id(&json!("119739763")).as_deref(),
+            Some("119739763")
+        );
+        assert_eq!(document_id(&json!(408859667)).as_deref(), Some("408859667"));
+        assert_eq!(document_id(&json!("003")).as_deref(), Some("003"));
+        for invalid in [json!(""), json!("12a"), json!(1.25), json!(-4), Value::Null] {
+            assert!(document_id(&invalid).is_none());
+        }
+    }
 }
