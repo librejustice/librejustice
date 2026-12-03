@@ -79,3 +79,12 @@ def test_inspection_retains_duplicate_images_in_source_order_even_before_ocr(tmp
     assert [r["sequence"] for r in report["files"]] == [0, 1, 2]
     assert report["files"][1]["status"] == "awaiting_transcription"
     assert (tmp_path / "reader/0002.png").read_bytes() == image
+
+
+def test_fazenda_budget_candidates_exclude_proposals_and_require_budget_subject():
+    from overlay.ingest.parsers.sp_estadual.budgets import candidates
+    law = {"tipo": "Lei", "nuNorma": "17990", "data": "23/07/2024",
+           "dsEmenta": "Dispõe sobre as Diretrizes Orçamentárias para o exercício de 2025"}
+    catalogs = {"LDO": [("LDO_2025.pdf", "final"), ("PLDO_2025.pdf", "proposal")], "LOA": []}
+    assert candidates(law, catalogs) == ["final"]
+    assert candidates({**law, "dsEmenta": "Orienta a educação estadual."}, catalogs) == []

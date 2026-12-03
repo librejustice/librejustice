@@ -7,8 +7,6 @@ import shutil
 import subprocess
 import tempfile
 
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
 
 
 def ocr(image):
@@ -46,6 +44,9 @@ def extract(raw):
             image = root / "scan"
             image.write_bytes(raw)
             return ocr(image), "ocr_por"
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+
         try:
             reader = PdfReader(io.BytesIO(raw))
             pages = [page.extract_text() or "" for page in reader.pages]
