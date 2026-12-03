@@ -31,6 +31,13 @@ allowed_core_files:
   - apps/lj-ingest/src/pipeline/slugs.rs
   - mcp/lj_mcp.py
   - mcp/test_lj_mcp.py
+  - apps/lj-ingest/src/main.rs
+  - apps/lj-ingest/src/pipeline/mod.rs
+  - apps/lj-ingest/src/pipeline/court_sites.rs
+  - apps/lj-ingest/src/pipeline/stj.rs
+  - packages/lj-parse/src/court_sites.rs
+  - packages/lj-norm/src/applicability.rs
+  - packages/lj-store/src/repository/similar.rs
 ```
 
 *(Note: `.github/workflows/ci.yml` is owned by Session S9 and created outside core crates; `overlay/` and `docs/overlay/` are overlay paths.)*
@@ -46,6 +53,10 @@ The approved seventeenth path registers Brazil in the native importer’s alpha-
 ## Stdio MCP reader dates (2026-12-03, #108)
 
 The approved client and test paths preserve the consultation date when the original stdio MCP client links to a Brazilian article. A dated search result must open the same historical version in the reader.
+
+## Original judicial features (2026-12-03, #108)
+
+The seven approved paths connect the STJ importer to native decision extraction and storage, route the judicial gazette to Brazil, and exercise the original similar-decision index test against its consolidated migration.
 
 ## Rationale (Go/No-Go Analysis)
 
