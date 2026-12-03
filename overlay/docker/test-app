@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+export JL_BUILD_COMMIT=${JL_BUILD_COMMIT:-$(git rev-parse HEAD)}
+state=$(mktemp -d)
+export LIBREJUSTICE_STATE_DIR="$state"
+export JL_STORE_PATH="$state/store"
+export COMPOSE_PROJECT_NAME="jl112-$(basename "$state" | tr -dc '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
+export LIBREJUSTICE_PG_PASSWORD="$(openssl rand -hex 16)"
+compose=(docker compose --env-file /dev/null -f infra/docker-compose.yml -f overlay/docker/compose.yml -f overlay/docker/test-compose.yml --profile staging)
+trap '"${compose[@]}" down -v; rm -rf "$state"' EXIT
+mkdir -p "$JL_STORE_PATH" "$state"/{pgdata,pgwal,pgtext,ingest,pkg-keep}
+cp -R infra/pg-conf "$state/pg-conf"
+"${compose[@]}" build app postgres
+"${compose[@]}" up -d --wait postgres
+"${compose[@]}" run --rm --no-deps cron lj-ingest migrate
+"${compose[@]}" up -d --no-deps app
+"${compose[@]}" exec -T app check-runtime
+"${compose[@]}" exec -T app python3 - <<'PY'
+import json
+import time
+from pathlib import Path
+from urllib.request import urlopen, Request
+from urllib.error import URLError
+base = "http://127.0.0.1:8300"
+for attempt in range(90):
+    try:
+        with urlopen(base + "/admin/health", timeout=3):
+            break
+    except URLError:
+        if attempt == 89:
+            raise
+        time.sleep(1)
+html = urlopen(base + "/redact").read().decode()
+for line in Path("/usr/local/bin/hash.txt").read_text().splitlines():
+    kind, digest = line.split()
+    name = f"lj-web.{digest}.{kind.rstrip(':')}"
+    if name not in html:
+        raise ValueError(f"SSR missing {name}")
+    with urlopen(base + "/pkg/" + name) as response:
+        assert response.read(1)
+for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "redactor/htr/models/laia.onnx"):
+    with urlopen(base + "/" + asset) as response:
+        assert response.read(1)
+request = Request(base + "/internal/overlay/answer", data=json.dumps({"question":"Lei 99999?"}).encode(),
+                  headers={"Content-Type":"application/json"})
+assert json.load(urlopen(request))["refusal"] is True
+PY
