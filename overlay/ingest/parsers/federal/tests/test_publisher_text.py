@@ -31,3 +31,10 @@ def test_senado_rejects_publication_of_a_different_norm(monkeypatch, tmp_path):
     monkeypatch.setattr(sources, "fetch_senado_urn_xml", lambda *a, **kw: xml.encode())
     with pytest.raises(ValueError, match="identity"):
         sources.fetch_and_parse_urn(urn, {}, tmp_path)
+
+
+def test_original_publication_bytes_preserved_when_decoding_legacy_accents(monkeypatch, tmp_path):
+    raw = "<html><p>Art. 1º Educação.</p></html>".encode("cp1252")
+    monkeypatch.setattr(sources, "_fetch_bytes_with_retry", lambda url: raw)
+    assert sources.fetch_senado_publication_html("123", "456", tmp_path) == raw.decode("cp1252")
+    assert (tmp_path / "senado_pub_123_456.html").read_bytes() == raw
