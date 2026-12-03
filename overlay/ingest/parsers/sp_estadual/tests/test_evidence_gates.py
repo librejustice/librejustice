@@ -100,3 +100,14 @@ def test_a_pdf_cited_as_a_different_law_is_not_an_operative_annex():
     with pytest.raises(ValueError, match="scope"):
         normalize(BASE, raw, SOURCE, hashlib.sha256(raw).hexdigest(), "2026-12-03",
                   attachment_text="Outra lei com artigos diferentes.")
+
+
+def test_historic_publisher_heading_can_identify_numbered_act_without_ficha():
+    html = ('<html><body><img src="logo.gif"><p class="TITULO"><font id="TITULO">'
+            'LEI N. 21, DE 1 DE FEVEREIRO DE 2026</font></p><p class="CORPO">'
+            'Artigo 1.º - Fica instituído o programa de proteção dos rios estaduais.</p></body></html>')
+    assert run(html)["availability"] == "full_text"
+    with pytest.raises(ValueError):
+        run(html.replace("N. 21", "N. 22"))
+    with pytest.raises(ValueError):
+        run(html.replace('<img', '<a href="/norma/99">Ficha informativa</a><img'))

@@ -70,6 +70,7 @@ class ActBody(HTMLParser):
         self.heading = []
         self.body = []
         self.in_heading = False
+        self.heading_tag = None
         self.started = False
         self.complete = False
         self.skip = None
@@ -77,7 +78,8 @@ class ActBody(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
-        if tag == "h1" and not self.started:
+        if not self.started and (tag == "h1" or (tag == "p" and "titulo" in attr.get("class", "").lower().split())):
+            self.heading_tag = tag
             self.in_heading = self.started = True
         if tag in {"script", "style"}:
             self.skip = tag
@@ -108,7 +110,7 @@ class ActBody(HTMLParser):
             self.in_prose = False
         if tag == self.skip:
             self.skip = None
-        if tag == "h1":
+        if tag == self.heading_tag:
             self.in_heading = False
         if tag in {"body", "html"}:
             self.complete = True
@@ -147,7 +149,11 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
             html = raw.decode("windows-1252")
         body = ActBody()
         body.feed(html)
-        if not body.complete or linked_ficha(raw) != base["id_norma"] or not body.heading:
+        ficha = linked_ficha(raw)
+        printed = " ".join(body.heading)
+        signed_identity = title_match(printed, base["doc_type"], base["number"], base["date"])
+        if (not body.complete or not body.heading or
+                (ficha != base["id_norma"] if ficha else not signed_identity)):
             raise ValueError("html_identity_or_completeness_unverified")
         if contradictory_heading(" ".join(body.heading), base):
             raise ValueError("html_heading_conflicts_with_inventory")
