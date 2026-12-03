@@ -935,3 +935,16 @@ def test_quoted_annex_article_does_not_replace_operative_decision():
         extracted_text=text,
     )
     assert doc["text"] == text
+
+
+def test_original_attachment_mentioning_consolidated_guidance_remains_original():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    doc = sources.build_normalized_document(
+        raw_bytes=b"original", capture_media_type="application/pdf", capture_role="original_text",
+        manifest=_load_manifest(), source_url=sources.CVM_BASE_URL+"deliberacoes/deli0001/deli012.html",
+        extracted_text="DELIBERAÇÃO CVM Nº 12, DE 19 DE MAIO DE 1981.\n"
+                       "Considerando a orientação já consolidada pelo Colegiado, DELIBEROU: definir o procedimento.",
+    )
+    assert doc["availability"] == "full_text"
+    assert doc["consolidated"] is False

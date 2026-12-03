@@ -1045,7 +1045,7 @@ def build_normalized_document(
         # An annex can quote articles after the enacting decision. Keep the
         # complete extracted instrument alongside the navigable article list.
         text_val = extracted_text.strip() or full_text
-        consolidated = _is_consolidated_doc(
+        consolidated = capture_role != "original_text" and _is_consolidated_doc(
             url=source_url,
             titles=titles,
             extracted_text=extracted_text or text_val,
