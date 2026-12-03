@@ -68,3 +68,32 @@ def test_spelled_out_artigo_in_budget_decree():
     html = b'<html><body><div class="col s12 customStyle"><p>Artigo 1o - Fica aberto o credito.</p></div></body></html>'
     doc = parser._parse_html_document(html, {}, source_url="https://legislacao.prefeitura.sp.gov.br/decreto-65762-de-30-de-novembro-de-2026/consolidado")
     assert doc["articles"][0]["number"] == "1"
+
+
+def test_custom_catalogue_fails_on_empty_continuation(monkeypatch):
+    first = b'<html><div class="search-results"><a href="/leis/lei-1">Act</a></div><a rel="next" href="/page2">Next</a></html>'
+    def fetch(url):
+        if url.endswith("page1"):
+            return first
+        return b'<html><body><div class="search-results"></div></body></html>'
+
+    monkeypatch.setattr(parser, "_fetch_bytes", fetch)
+    with pytest.raises(IncompleteInventoryError, match="without result rows"):
+        parser.parse_inventory("https://example.org/page1", {})
+
+
+def test_catalogue_metadata_records_are_grounded_in_index_page(monkeypatch):
+    manifest = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+    html = page("1", ["/leis/decreto-65762-de-30-de-novembro-de-2026"])
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return html
+    monkeypatch.setattr(parser, "_fetch_bytes", fetch)
+    result = parser.parse_inventory(manifest["url"], manifest)
+    assert len(calls) == 1
+    row, = result.documents
+    assert row["availability"] == "metadata_only"
+    assert row["articles"] == []
+    assert row["capture"]["role"] == "inventory"
+    assert row["capture"]["sha256"] == __import__("hashlib").sha256(html).hexdigest()
