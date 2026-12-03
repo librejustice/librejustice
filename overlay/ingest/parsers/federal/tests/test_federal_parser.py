@@ -889,6 +889,7 @@ def test_buckets_accounting_and_incomplete_inventory(
 
     manifest = _load_manifest()
     manifest["url"] = f"file://{tarball}"
+    manifest["index_count_query"]["hydrate_discovered"] = False  # exercise metadata-only discovery
     manifest["core_set"] = [lgpd_urn]
     manifest["invalid_ratio_threshold"] = 0.5
     manifest_path = tmp_path / "federal_am1.yaml"
@@ -1067,7 +1068,7 @@ def test_parse_inventory_validates_tarball_before_core_set_and_dedupes_core_set(
     # Duplicate core_set URNs must be deduplicated so parse_inventory and count_inventory agree
     inv = parser.parse_inventory(valid_tar, manifest)
     cnt = parser.count_inventory(valid_tar, manifest)
-    assert fetch_calls == [lgpd_urn]
+    assert fetch_calls == [lgpd_urn, "urn:lex:br:federal:decreto:1988-04-28;95985"]
     assert inv.inventory_count == 2
     assert cnt == 2
 

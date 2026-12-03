@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,30 @@ def _parse_path(path: Path, manifest: dict[str, Any]) -> Iterable[dict[str, Any]
     raise ValueError(f"Unsupported file format for federal parser: {path}")
 
 
+def _discovered_documents(tar_path, manifest, skip_ids):
+    discovery = legalize_br.iter_tarball_records(tar_path, manifest, skip_ids=skip_ids)
+    query = manifest.get("index_count_query") or {}
+    if not _should_gap_fill(manifest) or not query.get("hydrate_discovered"):
+        yield from discovery
+        return
+
+    def hydrate(record):
+        try:
+            doc = official_sources.fetch_and_parse_urn(record["id"], manifest)
+            if doc["availability"] != "full_text" or not doc["articles"]:
+                raise ValueError("No official article text in the selected publication")
+        except (OSError, ValueError) as exc:
+            return {**record, "text_acquisition_error": str(exc)}
+        doc["discovery"] = {
+            "id": record["id"], "source_url": record["source_url"], "capture": record["capture"],
+        }
+        return doc
+
+    # Keep the archive's stable output order and bound requests to the publisher.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        yield from pool.map(hydrate, discovery)
+
+
 def _parse_tarball(tar_path: Path, manifest: dict[str, Any]) -> Iterable[dict[str, Any]]:
     legalize_br._validate_tar_gz(tar_path)
     emitted_ids: set[str] = set()
@@ -98,7 +123,7 @@ def _parse_tarball(tar_path: Path, manifest: dict[str, Any]) -> Iterable[dict[st
             emitted_ids.add(doc["id"])
             yield doc
 
-    yield from legalize_br.iter_tarball_records(tar_path, manifest, skip_ids=emitted_ids)
+    yield from _discovered_documents(tar_path, manifest, emitted_ids)
 
 
 def parse(
@@ -234,8 +259,7 @@ def parse_inventory(
                     )
                 )
 
-    for doc in legalize_br.iter_tarball_records(tar_path, manifest, skip_ids=skip_ids):
-        documents.append(doc)
+    documents.extend(_discovered_documents(tar_path, manifest, skip_ids))
 
     return InventoryResult(
         inventory_count=len(documents) + len(failures),

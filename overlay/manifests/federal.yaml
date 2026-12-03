@@ -43,4 +43,5 @@ index_count_query:
     - REQ
     - PLV
   official_gap_fill: true
+  hydrate_discovered: true
 schema_version: "1.1.0"
