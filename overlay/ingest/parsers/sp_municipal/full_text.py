@@ -55,7 +55,7 @@ def archive_url(row):
     return f"https://www.saopaulo.sp.leg.br/iah/fulltext/{path}" if path else None
 
 
-def pdf_document(row, manifest, pages, url, data):
+def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     watermark = re.compile(r"(?im)^.*?Câmara Municipal de São Paulo\s*/\s*SGP\s*/.*$")
     readable = [watermark.sub("", text).strip() for text in pages]
     if not readable or any(len(re.findall(r"\w+", page)) < 4 for page in readable):
@@ -64,7 +64,7 @@ def pdf_document(row, manifest, pages, url, data):
     header = parser._clean_text(source_text[:1200])
     header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
     identity = parser._metadata_from_heading(header)
-    if identity != (row["doc_type"], published_number(row), row["date"]):
+    if identity != (row["doc_type"], published_number(row), row["date"]) and (identity or not catalogue):
         raise ValueError("PDF heading does not establish inventory identity")
     article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°]))(?=[\s.º°o-])")
     marks = list(article.finditer(source_text))
@@ -115,10 +115,19 @@ def resolve(row, manifest, captures):
             data = captures.read(url)
             if not data.startswith(b"%PDF-"):
                 raise ValueError("response is not a PDF")
+            catalogue = None
             for method, extract in (("embedded_text", pdf_text.embedded), ("Portuguese OCR", pdf_text.scanned)):
                 try:
+                    if method == "Portuguese OCR":
+                        from overlay.ingest.parsers.sp_municipal import archive
+                        try:
+                            catalogue = archive.prove(row, published_number(row), url, data, captures)
+                        except Exception as exc:
+                            errors.append(f"Câmara identity: {exc}")
                     pages = extract(data)
-                    doc = pdf_document(row, manifest, pages, url, data)
+                    doc = pdf_document(row, manifest, pages, url, data, catalogue=catalogue)
+                    if catalogue:
+                        doc["original_facsimile"] = catalogue
                     doc["transcription"] = {"method": method, "pages": len(pages)}
                     return doc
                 except Exception as exc:

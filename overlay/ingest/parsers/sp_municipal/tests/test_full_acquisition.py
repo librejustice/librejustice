@@ -79,3 +79,23 @@ def test_scan_watermark_alone_is_not_full_text():
     watermark = "Câmara Municipal de São Paulo/SGP/Secretaria de Documentação/Disponibilizado pela Equipe"
     with pytest.raises(ValueError, match="page"):
         pdf_document(ROW, MANIFEST, [good, watermark], SOURCE, b"%PDF-")
+
+
+def test_dated_original_catalogue_retains_full_facsimile_without_transcription(tmp_path):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import archive, full_text
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buffer = BytesIO()
+    writer.write(buffer)
+    pdf = buffer.getvalue()
+    url = full_text.archive_url(ROW)
+    index = f'<td>LEI Nº 13.392&#160;17/07/2002 (<a href="{url}">texto original</a>)</td>'.encode()
+    captures = full_text.Captures(tmp_path / "captures", lambda key: pdf if key == url else index)
+    receipt = archive.prove(ROW, "13392", url, captures.read(url), captures)
+    assert receipt["pages"] == 1
+    assert receipt["sha256"] == hashlib.sha256(pdf).hexdigest()
+    assert list((tmp_path / "facsimiles").rglob("*.json"))
+    with pytest.raises(ValueError, match="confirm"):
+        archive.prove({**ROW, "date": "2002-07-18"}, "13392", url, pdf, captures)
