@@ -58,3 +58,38 @@ def test_facsimile_needs_matching_publisher_bytes(tmp_path):
     compressed.write_bytes(gzip.compress(b"different"))
     with pytest.raises(ValueError, match="digest"):
         update.verify_facsimile(tmp_path, receipt, "law")
+
+
+def test_incomplete_snapshot_retains_prior_complete_pointer_and_census(tmp_path, monkeypatch):
+    manifests = tmp_path / "manifests"
+    manifests.mkdir()
+    monkeypatch.setattr(update, "MANIFESTS", manifests)
+    census = tmp_path / "baseline"
+    accepted = tmp_path / "accepted"
+    for directory in (census, accepted):
+        (directory / "reports").mkdir(parents=True)
+    for source in update.SOURCES:
+        (manifests / f"{source}.yaml").write_text("core_set: []\n")
+        doc = dict(id=f"urn:{source}", source_id=source, availability="full_text", text="Art. 1º",
+                   source_url="https://example.org/law", capture={"role": "original_text", "sha256": "a" * 64})
+        report = dict(source_id=source, status="ok", inventory_count=1)
+        for directory in (census, accepted):
+            (directory / f"{source}.jsonl").write_text(json.dumps(doc) + "\n")
+            (directory / "reports" / f"{source}.json").write_text(json.dumps(report))
+    root = tmp_path / "output"
+    args = ["snapshot", "--root", str(root), "--baseline", str(census), "--accepted", str(accepted),
+            "--city", str(tmp_path / "city"), "--state", str(tmp_path / "state")]
+    assert update.main(args) == 0
+    original = (root / "complete").resolve()
+    municipal = accepted / "sp_municipal.jsonl"
+    doc = json.loads(municipal.read_text())
+    doc.update(availability="metadata_only", text="summary")
+    municipal.write_text(json.dumps(doc) + "\n")
+    assert update.main(args) == 1
+    assert (root / "complete").resolve() == original
+    latest = (root / "latest").resolve()
+    assert latest != original
+    assert json.loads((latest / "sp_municipal.jsonl").read_text())["id"] == doc["id"]
+    report = json.loads((latest / "reports/sp_municipal.json").read_text())
+    assert report["inventory_count"] == 1 and report["full_text"] == 0
+    assert report["metadata_only"] == 1 and report["snapshot_sha256"] == update.digest(latest / "sp_municipal.jsonl")
