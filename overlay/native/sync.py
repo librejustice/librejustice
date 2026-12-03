@@ -11,6 +11,7 @@ from pathlib import Path
 import psycopg
 
 from overlay.native.export import VALIDATOR, native_document
+from overlay.native.verify import version_hashes
 
 SETUP = """
 INSERT INTO facet_value(uid,facet,label,sort) VALUES('geo:BR','geo','Brasil',0)
@@ -68,6 +69,27 @@ def observe(db, files, store):
                       ON CONFLICT(uid,digest) DO NOTHING""")
 
 
+def verify_pending(db, corpus):
+    db.execute(
+        "CREATE TEMP TABLE expected(uid text,pos int,day date,digest text, PRIMARY KEY(uid,pos,day))"
+    )
+    with db.cursor().copy("COPY expected FROM STDIN") as copy:
+        for file in corpus.glob("*.json"):
+            for version in version_hashes(json.loads(file.read_bytes())):
+                copy.write_row(version)
+    mismatch = db.execute("""
+        WITH indexed AS (
+            SELECT a.text_uid, a.position, a.date_debut, encode(sha256(convert_to(a.texte,'UTF8')),'hex')
+            FROM legal_article a JOIN pending p ON p.uid=a.text_uid
+            WHERE a.searchable AND a.id @@@ paradedb.all()
+        ), missing AS (TABLE expected EXCEPT ALL TABLE indexed),
+           extra AS (TABLE indexed EXCEPT ALL TABLE expected)
+        SELECT uid FROM missing UNION ALL SELECT text_uid FROM extra LIMIT 1
+        """).fetchone()
+    if mismatch:
+        raise ValueError(f"native rows do not match exported content for {mismatch[0]}")
+
+
 def synchronize(db, store, state, run=subprocess.run):
     db.execute("SELECT pg_advisory_lock(hashtextextended('overlay.native.sync',0))")
     db.execute(SETUP)
@@ -107,8 +129,9 @@ def synchronize(db, store, state, run=subprocess.run):
                         json.dumps(native_document(record), ensure_ascii=False)
                     )
             env = dict(os.environ, LIBREJUSTICE_STATE_DIR=stage)
-            for command in ["load-legal-corpus", "precompute"]:
-                run(["lj-ingest", command], env=env, check=True)
+            run(["lj-ingest", "load-legal-corpus"], env=env, check=True)
+            verify_pending(db, corpus)
+            run(["lj-ingest", "precompute"], env=env, check=True)
     with db.transaction():
         db.execute("""INSERT INTO jl_native_applied SELECT * FROM pending ON CONFLICT(uid)
                       DO UPDATE SET digest=EXCLUDED.digest""")

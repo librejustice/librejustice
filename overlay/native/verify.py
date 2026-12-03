@@ -12,7 +12,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -27,6 +27,20 @@ def native_hash(value):
     value = re.sub(r"[ \t\xa0\u202f]+", " ", value)
     lines = "\n".join(line.strip() for line in value.split("\n"))
     return sha(re.sub(r"\n{3,}", "\n\n", lines).strip())
+
+
+def version_hashes(native):
+    for pos, article in enumerate(native["articles"]):
+        versions = article.get("versions") or [
+            {"texte": article["texte"], "date_debut": native["effect_date"]}
+        ]
+        for version in versions:
+            yield (
+                native["text_uid"],
+                pos,
+                version["date_debut"] or "0001-01-01",
+                native_hash(version["texte"]),
+            )
 
 
 def check_inputs(conn, state, paths):
@@ -88,45 +102,40 @@ def check_inputs(conn, state, paths):
                         term[0] if term else "",
                     ),
                 )
-                for pos, article in enumerate(native["articles"]):
-                    versions = article.get("versions") or [
-                        {"texte": article["texte"], "date_debut": day}
-                    ]
-                    for v in versions:
-                        conn.execute(
-                            "INSERT OR IGNORE INTO expected VALUES(?,?,?,?)",
-                            (
-                                uid,
-                                pos,
-                                v["date_debut"] or "0001-01-01",
-                                native_hash(v["texte"]),
-                            ),
-                        )
+                conn.executemany(
+                    "INSERT OR IGNORE INTO expected VALUES(?,?,?,?)",
+                    version_hashes(native),
+                )
     conn.commit()
 
 
 def verify_lexical(conn, psql):
     """Look up a word from every original body in the native text index."""
-    for (term,) in conn.execute("SELECT DISTINCT term FROM bodies"):
-        if not term:
-            raise ValueError("no indexable source term")
-        # SQL literal constructed from UTF-8 hex, including for non-ASCII terms.
-        encoded = term.encode().hex()
-        query = f"""SELECT text_uid FROM legal_article
-                    WHERE texte @@@ convert_from(decode('{encoded}','hex'),'UTF8')
-                    AND searchable AND num_key IN ('body','jl-source-body')"""
-        hits = subprocess.check_output(psql, input=query, text=True).splitlines()
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS hits(uid PRIMARY KEY)")
-        conn.execute("DELETE FROM hits")
-        conn.executemany(
-            "INSERT OR IGNORE INTO hits VALUES(?)", ((uid,) for uid in hits)
-        )
-        missing = conn.execute(
-            "SELECT uid FROM bodies WHERE term=? AND uid NOT IN (SELECT uid FROM hits) LIMIT 1",
-            (term,),
-        ).fetchone()
-        if missing:
-            raise ValueError(f"native search missed {missing[0]} for {term!r}")
+    # A single database session keeps large hit lists and their intersection
+    # on the PostgreSQL side. Share each term lookup across matching probes.
+    with tempfile.TemporaryFile(mode="w+") as script:
+        script.write("CREATE TEMP TABLE probes(uid text PRIMARY KEY, term text);\n")
+        script.write("COPY probes FROM STDIN WITH CSV;\n")
+        writer = csv.writer(script)
+        writer.writerows(conn.execute("SELECT uid,term FROM bodies"))
+        script.write("\\.\nCREATE INDEX ON probes(term); ANALYZE probes;\n")
+        script.write("""
+            DO $$ DECLARE word text; missing text; BEGIN
+              FOR word IN SELECT DISTINCT term FROM probes LOOP
+                SELECT uid INTO missing FROM (
+                  SELECT uid FROM probes WHERE term = word
+                  EXCEPT
+                  SELECT text_uid FROM legal_article WHERE searchable
+                    AND num_key IN ('body','jl-source-body') AND texte @@@ word
+                ) difference LIMIT 1;
+                IF missing IS NOT NULL THEN
+                  RAISE EXCEPTION 'native lexical search missed % for %',missing,word;
+                END IF;
+              END LOOP;
+            END $$;
+        """)
+        script.seek(0)
+        subprocess.run(psql, stdin=script, stdout=subprocess.DEVNULL, check=True)
 
 
 def http_verify():
@@ -145,6 +154,11 @@ def http_verify():
                 if error.code != 429 or attempt == 4:
                     raise
                 time.sleep(int(error.headers.get("Retry-After", "60")))
+
+            except URLError:
+                if attempt == 4:
+                    raise
+                time.sleep(2**attempt)
 
     counts = Counter()
     searched = set()
@@ -195,6 +209,18 @@ def verify(db, api, state, paths):
         sqlite3.connect(Path(temp) / "audit") as conn,
     ):
         check_inputs(conn, state, paths)
+        docs = conn.execute("SELECT count(*) FROM bodies").fetchone()[0]
+        setup = subprocess.check_output(
+            psql,
+            text=True,
+            input="""
+            SELECT n FROM corpus_counts WHERE dimension='legal_text_total'
+            AND EXISTS (SELECT 1 FROM facet_value WHERE uid='geo:BR' AND facet='geo')""",
+        ).strip()
+        if setup != str(docs):
+            raise ValueError(
+                f"missing Brazil facet or incorrect precomputed document count: {setup!r}"
+            )
         verify_lexical(conn, psql)
         count = conn.execute("SELECT count(*) FROM expected").fetchone()[0]
         if not count:

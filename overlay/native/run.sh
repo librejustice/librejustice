@@ -20,7 +20,7 @@ for input in "$@"; do
     mounts+=(-v "$(cd "$(dirname "$input")" && pwd -P)/$(basename "$input"):$path:ro")
     inputs+=("$path")
 done
-docker run --rm "${mounts[@]}" -v "$state:/state" "$image" python -m overlay.native.export /state "${inputs[@]}"
+docker run --rm "${mounts[@]}" -v "$state:/state" "$image" python -m overlay.native.export /state "${inputs[@]}" | tee "$state/inventory.json"
 generation=jl-native-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:16])')
 db=$generation-db
 api=$generation-api
@@ -42,4 +42,4 @@ docker run --rm "${opts[@]}" "$image" lj-ingest precompute
 docker run -d --name "$api" "${opts[@]}" -e LEPTOS_SITE_ADDR=0.0.0.0:3000 -e LEPTOS_OUTPUT_NAME=lj-web \
     -e LEPTOS_SITE_ROOT=/tmp/site -e LIBREJUSTICE_API_VERSION=native -e LIBREJUSTICE_EMBED_BACKEND=dummy \
     "$image" lj-server >/dev/null
-python3 "$repo/overlay/native/verify.py" "$db" "$api" "$state" "$@"
+python3 "$repo/overlay/native/verify.py" "$db" "$api" "$state" "$@" | tee "$state/verification.log"

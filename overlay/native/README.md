@@ -32,3 +32,7 @@ The publisher atomically replaces completed JSONL files under the read-only `/da
 The database retains the full normalized JSON of each distinct timestamped observation. An older capture or a metadata-only record cannot downgrade the current full text. Newer full observations replace the served document, including all its supplied dated versions. Conflicting payloads with the same observation timestamp abort the handoff. A retry replays pending documents if loading or precomputation failed. The native loader commits per document, so readers can see completed documents before the whole batch finishes. Use an isolated generation for an all-at-once release. Back up the PostgreSQL database to retain the observation journal and native corpus together.
 
 Metadata-only inventory remains in the source stores. Native full-text search contains the supplied full documents. The native writer normalizes whitespace and characters. The isolated export and the cron observation journal retain the original body.
+
+## Regression checks
+
+Run `python3 -m pytest overlay/native/test_native.py` in the overlay test environment for export, duplicate, prose and metadata-promotion cases. To test journal recovery on a **disposable migrated database**, run `compose run --rm -e JL_NATIVE_DISPOSABLE_DB=1 cron python3 -m overlay.native.test_sync` with that database configured. The test inserts a unique fixture, interrupts the import after the native write, retries precomputation, then verifies the latest wording and both retained observations.
