@@ -20,11 +20,11 @@ services:
       - --threads
       - "6"
       - --ctx-size
-      - "4096"
+      - "32768"
       - --batch-size
-      - "4096"
+      - "8192"
       - --ubatch-size
-      - "4096"
+      - "8192"
       - --parallel
       - "1"
       - --host
