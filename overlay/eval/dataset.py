@@ -28,7 +28,7 @@ def read_questions(path, *, full=True):
     if not isinstance(rows, list) or not rows:
         raise ValueError("Empty or invalid question set")
     for q in rows:
-        tag, ids = q["jurisdiction"], q["expected_citations"]
+        tag, ids = q["jurisdiction"], q.get("expected_citations", [])
         if tag not in tags or not q["question"].strip() or q["id"] in seen:
             raise ValueError(f"Invalid or duplicate question: {q}")
         seen.add(q["id"])

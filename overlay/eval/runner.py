@@ -50,10 +50,10 @@ def _partial_evidence_store():
                     os.environ[key] = value
 
 
-def run(*, citations_only=False):
+def run(*, citations_only=False, questions_path=None):
     from overlay.loader import answer
 
-    questions = read_questions(ROOT / "eval/questions.yaml")
+    questions = read_questions(questions_path or ROOT / "eval/questions.yaml", full=questions_path is None)
     docs, jl, cases = _read_store(), load_jl("pt-BR"), dated_cases()
     fixed_day = os.environ.get("JL_FIXED_NOW", "")[:10] or None
     totals = Counter()

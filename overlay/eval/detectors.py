@@ -52,12 +52,15 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
             for passage in _passages(docs[cid], when)
         ):
             errors.append("ungrounded_quote")
-    if not expect_refusal and not quoted:
+    # Withholding a quote is correct when no operative wording can be established.
+    status_only = case and case["expected_status"] in {"not_yet_in_force", "unknown"}
+    if not expect_refusal and not quoted and not status_only:
         errors.append("missing_quote")
     if case:
         status, history = case["expected_status"], case["expected_history"]
         if case["doc_id"] not in ids or not any(
             detail.get("doc_id") == case["doc_id"] and detail.get("status") == status
+            and str(detail.get("article")) == str(case["article"])
             and detail.get("history") == history and _valid_on(detail, when)
             for detail in response["citation_details"]
         ):
@@ -67,7 +70,7 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
             if jl["temporal"][qualifier] not in text:
                 errors.append("missing_temporal_warning")
         combined = "\n".join([text, *quoted]).casefold()
-        if case["expected_text_contains"].casefold() not in combined or (
+        if ((quoted or not status_only) and case["expected_text_contains"].casefold() not in combined) or (
             case.get("expected_text_excludes") and case["expected_text_excludes"].casefold() in combined
         ):
             errors.append("wrong_wording")

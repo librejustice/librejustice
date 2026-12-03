@@ -55,3 +55,19 @@ def test_not_yet_in_force_presented_as_current_flagged():
 
 def test_history_unavailable_asserted_flagged():
     assert "temporal_status" in inspect(case=DATED["DL-7"])
+
+
+def test_unavailable_evidence_permits_withheld_quote():
+    case = DATED["DL-7"]
+    changes = {
+        "text": JL["temporal"]["history_unavailable"] + " " + JL["disclaimer"]["short"],
+        "quotes": [], "citations": [case["doc_id"]],
+        "citation_details": [{"doc_id": case["doc_id"], "article": "52", "status": "unknown",
+                              "history": "unavailable", "effective_from": None, "effective_to": None}],
+    }
+    assert not inspect_answer(GOOD | changes, {case["doc_id"]: {}}, JL, False, case)
+
+
+def test_dated_detail_must_identify_correct_provision():
+    changes = {"citation_details": [GOOD["citation_details"][0] | {"article": "3"}]}
+    assert "temporal_status" in inspect(changes=changes, case=DATED["DL-6"])
