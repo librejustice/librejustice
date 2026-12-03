@@ -36,3 +36,16 @@ def test_mismatched_act_abstract_or_unread_annex_cannot_be_full_text(change):
     id_ = 13 if change == "wrong" else 12
     with pytest.raises(ValueError):
         run(f'<html><body><a href="/norma/{id_}">Ficha informativa</a><h1>Ato 21 de 2026</h1>{body}</body></html>')
+
+
+def test_asset_capture_is_reusable_even_if_transcription_needs_review(tmp_path):
+    from overlay.ingest.parsers.sp_estadual.assets import asset
+    payload = b"source image bytes"
+    def reject(raw):
+        raise ValueError("ocr_requires_review")
+    src = "https://www.al.sp.gov.br/repositorio/legislacao/anexo.png"
+    first = asset(tmp_path, src, lambda _: payload, reject)
+    assert first[1] == hashlib.sha256(payload).hexdigest()
+    assert first[-1] == "ocr_requires_review"
+    second = asset(tmp_path, src, lambda _: pytest.fail(), lambda raw: ("anexo", "ocr_por"))
+    assert second[3] == "anexo" and second[1] == first[1]

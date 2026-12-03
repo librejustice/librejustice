@@ -59,11 +59,12 @@ def database_path(root):
 
 def discover(root, fetch=fetch_bytes):
     root.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(database_path(root))
+    db = sqlite3.connect(database_path(root), timeout=60)
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("""CREATE TABLE IF NOT EXISTS acts(
         id TEXT PRIMARY KEY, listing TEXT NOT NULL, state TEXT DEFAULT 'pending',
         url TEXT, sha TEXT, fetched TEXT, error TEXT)""")
+    db.execute("CREATE INDEX IF NOT EXISTS acts_by_state ON acts(state)")
     page = 0
     while True:
         path = root / "listing" / f"{page:04}.json.gz"
@@ -133,13 +134,19 @@ def retrieve(root, row, fetch):
 
 
 def acquire(root, db, *, workers=6, fetch=fetch_bytes, limit=None):
-    query = "SELECT id,listing FROM acts WHERE state='pending' ORDER BY rowid"
-    pending = db.execute(query + (" LIMIT ?" if limit is not None else ""), (limit,) if limit is not None else ())
+    count = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        while batch := pending.fetchmany(workers * 4):
+        while limit is None or count < limit:
+            size = workers * 4 if limit is None else min(workers * 4, limit - count)
+            # Release the read transaction before concurrent asset writers commit.
+            batch = db.execute("SELECT id,listing FROM acts WHERE state='pending' ORDER BY rowid LIMIT ?",
+                               (size,)).fetchall()
+            if not batch:
+                break
             for result in pool.map(lambda row: retrieve(root, row, fetch), batch):
                 with db:
                     db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=?", result)
+            count += len(batch)
     return dict(db.execute("SELECT state,COUNT(*) FROM acts GROUP BY state"))
 
 

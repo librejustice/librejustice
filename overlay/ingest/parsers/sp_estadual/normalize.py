@@ -118,34 +118,53 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
                         "role": "consolidated_text" if consolidated else "original_text"}}
 
 
+def recover(db, root, doc, *, has_assets):
+    if doc.get("availability") == "full_text":
+        return doc, "previously_verified"
+    row = db.execute("SELECT state,url,sha,fetched FROM acts WHERE id=?",
+                     (doc["id_norma"],)).fetchone()
+    if not row or row[0] != "captured":
+        return doc, row[0] if row else "absent_from_listing"
+    _, url, digest, stamp = row
+    with gzip.open(root / "blobs" / digest[:2] / (digest + ".gz")) as blob:
+        raw = blob.read()
+    supplement, sources = None, []
+    if has_assets:
+        from .assets import attachments
+        supplement, sources = attachments(db, doc["id_norma"])
+    try:
+        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement)
+    except (ValueError, subprocess.TimeoutExpired) as exc:
+        return doc, str(exc)
+    if sources:
+        result["attachment_captures"] = sources
+        if result["articles"]:
+            result["articles"].append({"number": "anexos", "text": supplement, "history": "unavailable"})
+    return result, "verified"
+
+
+def enriched(root, documents):
+    db = sqlite3.connect(f"{database_path(root).resolve().as_uri()}?mode=ro", uri=True, timeout=60)
+    try:
+        has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='assets'").fetchone()
+        for doc in documents:
+            updated, state = recover(db, root, doc, has_assets=bool(has_assets))
+            if state not in ("verified", "previously_verified"):
+                updated = {**updated, "acquisition_status": state}
+            yield updated, state
+    finally:
+        db.close()
+
+
 def materialize(root, inventory, destination):
-    db = sqlite3.connect(database_path(root))
-    db.execute("PRAGMA busy_timeout=60000")
     summary = Counter()
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent, mode="w", delete=False) as out:
         temporary = Path(out.name)
         try:
             with inventory.open() as source:
-                for line in source:
-                    doc = json.loads(line)
-                    row = db.execute("SELECT state,url,sha,fetched FROM acts WHERE id=?",
-                                     (doc["id_norma"],)).fetchone()
-                    state = row[0] if row else "absent_from_listing"
-                    if doc.get("availability") == "full_text":
-                        state = "previously_verified"
-                    elif row and state == "captured":
-                        _, url, digest, stamp = row
-                        with gzip.open(root / "blobs" / digest[:2] / (digest + ".gz")) as blob:
-                            raw = blob.read()
-                        try:
-                            doc = normalize(doc, raw, url, digest, stamp)
-                            state = "verified"
-                        except (ValueError, subprocess.TimeoutExpired) as exc:
-                            state = str(exc)
+                for doc, state in enriched(root, (json.loads(line) for line in source)):
                     summary[state] += 1
-                    if state not in ("verified", "previously_verified"):
-                        doc["acquisition_status"] = state
                     out.write(json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n")
             out.flush()
             os.replace(temporary, destination)

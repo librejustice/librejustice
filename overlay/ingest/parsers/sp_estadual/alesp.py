@@ -1707,6 +1707,11 @@ def parse_alesp_normas_xml(
                 f"urn:jl:sp_estadual:{doc['doc_type']}:{doc['date']};{doc['id_norma']}"
             )
 
+    capture_root = os.environ.get("JL_ALESP_ACQUISITION_DIR")
+    if capture_root:
+        from .normalize import enriched
+        documents = [doc for doc, _ in enriched(Path(capture_root), documents)]
+
     return InventoryResult(
         inventory_count=inventory_count,
         documents=documents,
