@@ -834,3 +834,23 @@ def test_warm_cache_recovers_truncated_attachment(tmp_path, monkeypatch):
     monkeypatch.setattr(sources, "fetch_bytes_with_retry", lambda _: complete)
     assert sources.fetch_binary_cached(url, cache_dir=tmp_path) == complete
     assert path.read_bytes() == complete
+
+
+def test_operative_text_without_numbered_articles_is_full_text():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    text = (
+        "DELIBERAÇÃO CVM Nº 1, DE 23 DE FEVEREIRO DE 1978.\n"
+        "A COMISSÃO DE VALORES MOBILIÁRIOS torna público que o Colegiado\n"
+        "RESOLVE:\nI - Instituir a seguinte nomenclatura de atos a serem expedidos pela Comissão."
+    )
+    doc = sources.build_normalized_document(
+        raw_bytes=b"%PDF-example", capture_media_type="application/pdf",
+        capture_role="original_text", manifest=_load_manifest(),
+        source_url="https://conteudo.cvm.gov.br/legislacao/deliberacoes/deli0001/deli001.html",
+        raw_html="<html><h2>Deliberação CVM 1 (Revogada)</h2></html>", extracted_text=text,
+    )
+    assert doc["availability"] == "full_text"
+    assert doc["articles"] == []
+    assert doc["text"] == text
+    assert doc["status"] == "revoked"

@@ -991,9 +991,15 @@ def build_normalized_document(
     elif html_parsed is not None:
         full_text, articles, _ = extract_articles_from_html(raw_html)
 
-    if articles:
+    # Several Deliberações enact decisions in prose or Roman-numbered clauses.
+    # Require operative language in the extracted attachment, never a wrapper summary.
+    operative_body = re.search(
+        r"\b(?:resolveu?|deliberou|delibera|decidiu)\s*:\s*\S",
+        extracted_text, re.IGNORECASE,
+    )
+    if articles or operative_body:
         availability = "full_text"
-        text_val = full_text or extracted_text.strip()
+        text_val = full_text if articles else extracted_text.strip()
         consolidated = _is_consolidated_doc(
             url=source_url,
             titles=titles,
