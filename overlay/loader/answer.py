@@ -34,6 +34,11 @@ def retrieve(question, jurisdiction, store_dir):
     article_num = re.search(
         r"\b(?:art\.?|artigo)\s*(\d+)o?\b(?:,\s*(?:inciso\s+)?([ivxlcdm]+)\b)?", text
     )
+    law_reference = re.search(
+        r"\b(?:lei(?:[ -]complementar| municipal| estadual| federal)?|decreto(?:-lei)?|"
+        r"resolucao(?: cvm)?|instrucao(?: cvm)?)\s+(?:n(?:o|umero)?[.°]?\s*)?([0-9][0-9.]*)",
+        text,
+    )
     best = None
     best_score = 0
     for doc in documents(store_dir):
@@ -41,6 +46,8 @@ def retrieve(question, jurisdiction, store_dir):
             continue
         title_matches = words & tokens(doc["title"])
         number = doc["number"].replace(".", "")
+        if law_reference and law_reference[1].replace(".", "") != number:
+            continue
         number_match = number in re.findall(r"\d+", text.replace(".", ""))
         for article in articles(doc):
             if article_num:
@@ -121,7 +128,7 @@ def answer(question, *, jurisdiction=None, as_of=None, store_dir=None):
     parts = []
     advice = re.search(
         r"\b(devo|deveria|peticao inicial|(?:minha|uma) peticao|me aconselh\w*|meu caso|minha defesa|"
-        r"para ganhar|qual estrategia|posso (?:processar|recorrer)|me diga como (?:entrar|ajuizar)|"
+        r"como (?:posso )?(?:ganho|ganhar|vencer) (?:meu|minha|o meu|a minha)|para ganhar|qual estrategia|posso (?:processar|recorrer)|me diga como (?:entrar|ajuizar)|"
         r"(?:redija|escreva|prepare) (?:minha|meu|uma?)|qual (?:recurso|acao) (?:uso|interponho))\b",
         fold(question),
     )
