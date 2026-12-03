@@ -37,3 +37,24 @@ Ingests Brazilian federal enacted legislation (`jurisdiction: br.federal`, `sche
   - `parse_inventory(raw_input, manifest) -> InventoryResult`: returns `documents` and `failures` (`FailedRecord`) for three-bucket accounting (`inventory_count == full_text + metadata_only + failed`).
   - `count_inventory(raw_input, manifest) -> int | None` & `count_index(manifest) -> int | None`: exact non-PL Federal dataset counts.
   - `resolve_article_at(doc, article_num, as_of) -> dict[str, Any]`: resolves dated article text, status, history, and evidence at `as_of` (`YYYY-MM-DD`).
+
+## Verify complete federal acquisition
+
+Run `python -m overlay.ingest.core --source federal --store-dir /result` with
+`JL_CACHE_DIR=/cache`. The federal manifest enables publisher lookup for every
+archive entry. Records with an unresolved lookup retain their original metadata
+and record the acquisition error. The federal report reports these separately.
+
+With the original inventory snapshot, the acquired snapshot, and the populated
+cache, rerun this reconciliation offline:
+
+```sh
+python -m overlay.ingest.parsers.federal.verify_acquisition \
+  /baseline/federal.jsonl /result/federal.jsonl /cache/federal
+```
+
+The command checks every baseline ID and every acquired publication hash. Six
+decrees in the December 2026 archive had a signature date that differed from
+the Senate register. The acquired records carry the official URN and date,
+the original `discovery.id` and capture, and the URL and SHA-256 of the
+Senate number lookup that established the correction.
