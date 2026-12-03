@@ -214,13 +214,6 @@ def count_index(manifest: dict[str, Any]) -> int | None:
     if not url:
         return None
     if url.startswith(("http://", "https://")):
-        query = manifest.get("index_count_query")
-        if isinstance(query, dict):
-            if not query.get("fetch_acts"):
-                exp = query.get("expected_count")
-                if isinstance(exp, int) and not isinstance(exp, bool) and exp > 0:
-                    return exp
-                return None
         try:
             raw_bytes = alesp._fetch_cached_or_remote(url, kind="xml", manifest=manifest)
             return alesp.count_alesp_xml_inventory(raw_bytes)

@@ -1494,6 +1494,12 @@ def parse_alesp_normas_xml(
     failures: list[FailedRecord] = []
     inventory_count = 0
 
+    full_text_acts = query.get("full_text_acts", {}) if isinstance(query, dict) and source_url else {}
+    amending_index = {}
+    if full_text_acts:
+        priority = {key: idx for idx, key in enumerate(full_text_acts)}
+        normas.sort(key=lambda row: priority.get(row.findtext("idNorma"), len(priority)))
+
     for norma in normas:
         id_norma = (norma.findtext("idNorma") or "").strip()
         id_tipo = (norma.findtext("idTipo") or "").strip()
@@ -1559,7 +1565,7 @@ def parse_alesp_normas_xml(
 
         act_url = url_ficha or source_url or str(manifest.get("url") or "")
 
-        if fetch_acts:
+        if fetch_acts or id_norma in full_text_acts:
             cand_urls = _candidate_act_urls(
                 doc_type=doc_type,
                 date_str=doc_date,
@@ -1567,6 +1573,8 @@ def parse_alesp_normas_xml(
                 url_ficha=url_ficha,
                 id_norma=id_norma,
             )
+            if id_norma in full_text_acts:
+                cand_urls = [full_text_acts[id_norma]]
             fetched_html: bytes | None = None
             used_url: str = cand_urls[0] if cand_urls else act_url
             last_exc: Exception | None = None
@@ -1595,13 +1603,19 @@ def parse_alesp_normas_xml(
                     manifest,
                     source_url=used_url,
                     fetched_at=now_iso_utc(),
-                    urn_override=urn,
-                    doc_type_override=doc_type,
-                    number_override=number,
-                    date_override=doc_date,
+                    urn_override=None if id_norma in full_text_acts else urn,
+                    doc_type_override=None if id_norma in full_text_acts else doc_type,
+                    number_override=None if id_norma in full_text_acts else number,
+                    date_override=None if id_norma in full_text_acts else doc_date,
                     publication_date_override=pub_date,
                     discover_siblings=False,
+                    amending_acts=amending_index,
                 )
+                if id_norma in full_text_acts:
+                    if doc["id"] != urn or not doc["articles"]:
+                        raise ValueError(f"Official text does not identify or contain articles for {urn}")
+                    info = _build_amending_info_from_doc(doc)
+                    amending_index[(doc_type, number, doc_date)] = info
                 if propositura:
                     doc["propositura"] = propositura
                 if id_norma:

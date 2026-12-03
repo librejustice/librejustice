@@ -600,3 +600,21 @@ def test_alesp_single_digit_day_lookup_and_situacao_1_revogacao_ementa(tmp_path:
     assert by_num["10"]["status"] == "in_force"
     assert by_num["11"]["status"] == "revoked"
 
+
+
+def test_live_manifest_pilot_and_measured_index(monkeypatch):
+    from overlay.ingest.parsers.sp_estadual import alesp, count_index, parse_inventory
+
+    manifest = _load_manifest()
+    captures = {manifest["url"]: ALESP_EXCERPT_XML}
+    for path in (LC863_VERSIONED_HTML, LC944_HTML):
+        capture = _load_capture(str(path.relative_to(REPO_ROOT)))
+        captures[capture["url"]] = path
+    monkeypatch.setattr(alesp, "_fetch_cached_or_remote",
+                        lambda url, **kwargs: captures[url].read_bytes())
+    result = parse_inventory(None, manifest)
+    docs = {doc["id_norma"]: doc for doc in result.documents}
+    assert docs["8716"]["availability"] == docs["2035"]["availability"] == "full_text"
+    for day, status in [("2003-07-26", "superseded"), ("2003-07-27", "in_force")]:
+        assert alesp.resolve_article_at(docs["8716"], "6", day)["status"] == status
+    assert count_index(manifest) == result.inventory_count == 5
