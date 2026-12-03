@@ -121,11 +121,28 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the separately installed overlay.loader Python module"]
     async fn real_loader_returns_portuguese_refusal() {
-        let request = serde_json::from_value(serde_json::json!({
-            "question": "Devo processar meu vizinho hoje?", "as_of": "2024-02-29"
-        }))
-        .unwrap();
-        let Json(reply) = answer(Json(request)).await.unwrap();
+        use axum::{
+            body::{to_bytes, Body},
+            http::{Request, StatusCode},
+        };
+        use tower::ServiceExt;
+        let settings = crate::config::Settings::from_env().unwrap();
+        let pool = lj_pg::db::build_pool("postgresql://localhost/test", 1).unwrap();
+        let state = crate::state::AppState::build(std::sync::Arc::new(settings), pool);
+        let router = crate::routes::build_router(state, false);
+        let request = Request::post("/api/overlay/answer")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "question": "Devo processar meu vizinho hoje?", "as_of": "2024-02-29"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 16384).await.unwrap();
+        let reply: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(reply["lang"], "pt-BR");
         assert_eq!(reply["refusal"], true);
     }

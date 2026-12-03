@@ -98,14 +98,15 @@ impl Catalogue {
 
     fn function(&self, name: &str, spec: &Value, v: &Value) -> String {
         let mut params = sequence(&v["params"], |s| string(s).to_owned());
-        if name == "located" {
+        if name == "located" && !string(&v["template"]).contains("{code}") {
             params = "_code, name".into();
         }
         let body = match string(&v["kind"]) {
             "fn" => {
                 let setup = match name {
                     "short_date" => "let month_short = PT.dates.months_short.get(month.wrapping_sub(1) as usize).copied().unwrap_or_default();",
-                    "long_date" => "let month_name = PT.dates.months.get(month.wrapping_sub(1) as usize).copied().unwrap_or_default();",
+                    "long_date" => "let month_name = PT.dates.months.get(month.wrapping_sub(1) as usize).copied().unwrap_or_default().to_lowercase();",
+                    "group" if params == "half" => "let half = (f64::from(half) / 2.0).to_string().replace('.', \",\" );",
                     "still_readable" => "let leaks = leaks.join(\", \");",
                     "mid" => return "seat::lower_first".into(),
                     _ => "",
@@ -204,21 +205,25 @@ impl Catalogue {
 
 fn branches(name: &str, v: &Value) -> String {
     let arms = v["arms"].as_object().unwrap();
-    let (subject, setup) = match name {
-        "list" => ("items",""),
-        "establishments_count" => ("open",""),
-        "site_description" => ("code.and_then(|code| if code == \"fr\" {Some(\"fr\")} else {(PT.law_adjective)(code)})",""),
-        "fond_intro" => ("span",""),
-        "year_description"|"year_intro" => ("year",""),
-        "headline"|"heading_law" => ("adjective",""),
-        "coverage" => ("(total,placed)",""),
-        "section_count" => ("(in_force,repealed)",""),
-        "group" => ("band",""),
-        _ if arms.contains_key("page_gt_1") => ("page",""),
-        _ if v["params"][0]=="count" || name=="places_and_more" || name=="cites_art_more" => (string(&v["params"][1]),""),
-        _ => (string(&v["params"][0]),""),
+    let subject = match name {
+        "list" => "items",
+        "establishments_count" => "open",
+        "site_description" => {
+            "code.and_then(|code| if code == \"fr\" {Some(\"fr\")} else {(PT.law_adjective)(code)})"
+        }
+        "fond_intro" => "span",
+        "year_description" | "year_intro" => "year",
+        "headline" | "heading_law" => "adjective",
+        "coverage" => "(total,placed)",
+        "section_count" => "(in_force,repealed)",
+        "group" => "band",
+        _ if arms.contains_key("page_gt_1") => "page",
+        _ if v["params"][0] == "count" || name == "places_and_more" || name == "cites_art_more" => {
+            string(&v["params"][1])
+        }
+        _ => string(&v["params"][0]),
     };
-    let mut out = format!("{setup} match {subject} {{");
+    let mut out = format!("match {subject} {{");
     // Wildcards must follow the explicit arms.
     for (key, val) in arms
         .iter()
