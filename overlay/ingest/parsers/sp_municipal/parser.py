@@ -1660,7 +1660,7 @@ def _fetch_live_inventory(entries: Iterable[catalogue.Entry], manifest: dict[str
         })
     full = _fetch_catalogue_acts(act_urls, manifest)
     metadata.extend(full.documents)
-    return InventoryResult(inventory_count, metadata, full.failures)
+    return InventoryResult(inventory_count, metadata, full.failures, index_count=inventory_count)
 
 
 def _fetch_catalogue_acts(act_urls: Iterable[str], manifest: dict[str, Any]) -> InventoryResult:

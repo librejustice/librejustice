@@ -133,3 +133,20 @@ def test_publisher_heading_precedes_stale_permalink_date(monkeypatch):
     html = f'<html><head><title>{title}</title></head><body><div class="col s12 customStyle"><p>Artigo 1º - Fica aberto o crédito.</p></div></body></html>'.encode()
     full = parser._parse_html_document(html, manifest, source_url=manifest["text_source"] + href)
     assert full["id"] == expected
+
+
+def test_default_ingest_reports_coverage_against_published_rows(monkeypatch, tmp_path):
+    from overlay.ingest.core.runner import run_ingest
+
+    manifest = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+    manifest["core_set"] = ["urn:jl:sp_municipal:lei:2002-07-17;13392"]
+    manifest_path = tmp_path / "source.yaml"
+    manifest_path.write_text(yaml.safe_dump(manifest))
+    href = "/leis/lei-13392-de-17-de-julho-de-2002"
+    html = (parser.REPO_ROOT / "overlay/fixtures/raw/sp_municipal/lei13392_2002_consolidated.html").read_bytes()
+    monkeypatch.setattr(parser, "_fetch_bytes", lambda url: page("1 - 2 de 2", [href, href]) if "/busca?" in url else html)
+    code, report = run_ingest(manifest_path=manifest_path, store_dir=tmp_path)
+    assert report["core_set_coverage"] == 1.0
+    assert code == 0
+    assert report["index_count"] == 2
+    assert report["coverage_ratio"] == 0.5

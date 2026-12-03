@@ -55,6 +55,8 @@ class InventoryResult:
     inventory_count: int | None
     documents: Iterable[Any]
     failures: Iterable[FailedRecord | dict[str, Any] | str] = ()
+    # Size of the publisher index, when independently verified during discovery.
+    index_count: int | None = None
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -470,6 +472,7 @@ def run_ingest(
 
     parse_error: str | None = None
     explicit_inv_count: int | None = None
+    index_count: int | None = None
     stream_iter: Any = None
 
     try:
@@ -477,10 +480,12 @@ def run_ingest(
         if callable(parse_inv_fn):
             inv_res = parse_inv_fn(resolved_raw, manifest)
             if isinstance(inv_res, InventoryResult):
+                index_count = inv_res.index_count
                 explicit_inv_count = inv_res.inventory_count
                 doc_iter = inv_res.documents
                 fail_iter = inv_res.failures
             elif isinstance(inv_res, dict):
+                index_count = inv_res.get("index_count")
                 explicit_inv_count = inv_res.get("inventory_count")
                 doc_iter = inv_res.get("documents", inv_res.get("records", ()))
                 fail_iter = inv_res.get("failures", ())
@@ -636,7 +641,8 @@ def run_ingest(
     missing_core_set = [cid for cid in core_set if cid not in store_ids]
     core_set_present = len(core_set) - len(missing_core_set)
     core_set_coverage = round(core_set_present / len(core_set), 6) if core_set else 1.0
-    index_count = _resolve_index_count(manifest, parser_mod)
+    if not isinstance(index_count, int) or isinstance(index_count, bool) or index_count < 0:
+        index_count = _resolve_index_count(manifest, parser_mod)
     coverage_ratio = (
         round(len(store_docs) / index_count, 6)
         if index_count is not None and index_count > 0
