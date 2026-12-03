@@ -81,7 +81,8 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
         if retry_failed:
             with db:
                 db.execute("UPDATE acts SET status='pending',error=NULL WHERE status='failed'")
-        last_row = 0
+        low = 0
+        high = db.execute("SELECT MAX(rowid) FROM acts").fetchone()[0] + 1
         submitted = 0
         jobs = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -89,11 +90,22 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
                 size = workers - len(jobs)
                 if limit is not None:
                     size = min(size, limit - submitted)
-                batch = db.execute(
-                    "SELECT rowid,id,item FROM acts WHERE rowid>? AND status='pending' "
-                    "ORDER BY rowid LIMIT ?", (last_row, size)
-                ).fetchall()
-                for last_row, key, item in batch:
+                for _ in range(size):
+                    # Historical scans can occupy CPU for minutes. Taking alternate
+                    # ends also advances newer HTML originals in the same snapshot.
+                    descending = submitted % 2 == 1
+                    order = "DESC" if descending else "ASC"
+                    row = db.execute(
+                        "SELECT rowid,id,item FROM acts WHERE rowid>? AND rowid<? AND status='pending' "
+                        f"ORDER BY rowid {order} LIMIT 1", (low, high)
+                    ).fetchone()
+                    if not row:
+                        break
+                    position, key, item = row
+                    if descending:
+                        high = position
+                    else:
+                        low = position
                     jobs[pool.submit(download, item)] = key
                     submitted += 1
                 if not jobs:
