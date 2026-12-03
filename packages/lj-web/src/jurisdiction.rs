@@ -13,7 +13,7 @@ use crate::i18n::{in_lang, Lang};
 use crate::pages::law_page::data::{sendable, PageError};
 use crate::pages::NotFound;
 
-const FRANCE: &str = "fr";
+const DEFAULT_CODE: &str = if lj_dtos::BRAZIL_OVERLAY { "br" } else { "fr" };
 
 /// Off the scoped routes, France at render and the cookie's once hydrated: those
 /// pages are cached for every reader, so the server never reads the cookie.
@@ -120,7 +120,7 @@ impl ReaderScope {
                 jurisdiction.label = name.to_string();
             }
         }
-        known.sort_by_cached_key(|j| (j.code != "fr", lj_fold::fold(&j.label)));
+        known.sort_by_cached_key(|j| (j.code != DEFAULT_CODE, lj_fold::fold(&j.label)));
         Ok(known)
     }
 
@@ -191,7 +191,7 @@ pub fn provide_reader_scope() {
             .with(|p| addressed_code(p).map(str::to_string))
     });
     let scope = ReaderScope {
-        chosen: RwSignal::new(FRANCE.to_string()),
+        chosen: RwSignal::new(DEFAULT_CODE.to_string()),
         known: RwSignal::new(None),
         addressed,
         cookie_read: RwSignal::new(false),
@@ -258,7 +258,7 @@ pub fn rescoped(pathname: &str, query: &ParamsMap, code: &str) -> Option<String>
 /// The place the norm search reads from under a jurisdiction, when the URL names none.
 pub fn home_place(code: &str) -> String {
     match code {
-        FRANCE => lj_dtos::DEFAULT_READER_PLACE.to_string(),
+        "fr" => "FR-M".to_string(),
         _ => code.to_ascii_uppercase(),
     }
 }

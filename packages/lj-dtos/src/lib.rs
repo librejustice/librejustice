@@ -1300,7 +1300,13 @@ pub struct LawArticleVersion {
 }
 
 /// The place a reader resolves on when the URL names none.
-pub const DEFAULT_READER_PLACE: &str = "FR-M";
+pub const DEFAULT_READER_PLACE: &str = if BRAZIL_OVERLAY { "BR" } else { "FR-M" };
+
+/// Set JL_OVERLAY=1 for both the server and hydration builds.
+pub const BRAZIL_OVERLAY: bool = match option_env!("JL_OVERLAY") {
+    Some(value) => matches!(value.as_bytes(), b"1"),
+    None => false,
+};
 
 /// A jurisdiction a reader can hold to: its code in the addresses, its name, and
 /// the seat roots its scope covers (`FR`, `EU`, `INTL.CEDH`).
