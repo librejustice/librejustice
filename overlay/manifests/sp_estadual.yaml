@@ -1,0 +1,28 @@
+source_id: sp_estadual
+url: https://www3.al.sp.gov.br/repositorio/dados-abertos/output/xml/normas.xml
+text_source: https://www.al.sp.gov.br/repositorio/legislacao/
+discovery_sources:
+  - https://www.lexml.gov.br/
+  - https://www3.al.sp.gov.br/repositorio/dados-abertos/
+inventory_scope: >-
+  Enacted Sao Paulo state legislation enumerated in ALESP Dados Abertos
+  normas.xml (Constituicao Estadual, Leis Complementares, Leis Ordinarias,
+  Decretos, and Emendas Constitucionais), with act full text fetched from
+  al.sp.gov.br and LexML SRU used for URN discovery only.
+format: xml+html
+parser: sp_estadual
+jurisdiction: br.sp.estadual
+update_cadence: daily
+licence_note: "Public Domain (Sao Paulo state legislation, Lei Federal 9.610/1998 Art. 8o IV; ALESP Dados Abertos)"
+licence_status: verified
+invalid_ratio_threshold: 0.05
+core_set:
+  - urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101
+  - urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030
+  - urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177
+  - urn:lex:br;sao.paulo:estadual:lei:1989-07-19;6374
+index_count_query:
+  source: alesp_normas_xml
+  expected_count: 181343
+  fetch_acts: false
+schema_version: "1.1.0"

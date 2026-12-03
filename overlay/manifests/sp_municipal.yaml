@@ -1,0 +1,37 @@
+source_id: sp_municipal
+url: https://legislacao.prefeitura.sp.gov.br/
+text_source: https://legislacao.prefeitura.sp.gov.br/
+discovery_sources:
+  - https://legislacao.prefeitura.sp.gov.br/
+  - https://www.lexml.gov.br/
+inventory_scope: >-
+  All enacted municipal norms in the Catálogo de Legislação Municipal de São
+  Paulo (Lei Orgânica, Leis Ordinárias, Leis Complementares, Decretos,
+  Decretos-Lei, and Emendas), excluding legislative bills (PL, PDL, PLO, PR).
+format: html+json
+parser: sp_municipal
+jurisdiction: br.sp.municipal.sao_paulo
+update_cadence: weekly
+licence_note: "Public Domain (Brazilian municipal legislation, Lei Federal nº 9.610/1998, Art. 8º, IV; Prefeitura de São Paulo / PRODAM - Catálogo de Legislação Municipal)"
+licence_status: verified
+invalid_ratio_threshold: 0.05
+core_set:
+  - urn:jl:sp_municipal:lei_organica:1990-04-04;0
+  - urn:jl:sp_municipal:lei:2014-07-31;16050
+  - urn:jl:sp_municipal:lei:2016-03-22;16402
+  - urn:jl:sp_municipal:lei:2017-05-09;16642
+index_count_query:
+  catalogue_base: https://legislacao.prefeitura.sp.gov.br
+  doc_types:
+    - lei_organica
+    - lei
+    - lei_complementar
+    - decreto
+    - decreto.lei
+    - emenda
+  exclude_rango:
+    - PL
+    - PDL
+    - PLO
+    - PR
+schema_version: "1.1.0"

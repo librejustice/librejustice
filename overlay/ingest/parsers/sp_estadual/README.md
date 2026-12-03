@@ -1,0 +1,25 @@
+# São Paulo State Source Parser (`overlay.ingest.parsers.sp_estadual`)
+
+Ingests São Paulo state enacted legislation (`jurisdiction: br.sp.estadual`, `schema_version: "1.1.0"`) for Justiça Livre from ALESP Dados Abertos and ALESP legislative act pages.
+
+## Data Sources & Licensing
+
+source_choice: https://www3.al.sp.gov.br/repositorio/dados-abertos/output/xml/normas.xml (ALESP Dados Abertos inventory) and https://www.al.sp.gov.br/repositorio/legislacao/ (al.sp.gov.br act HTML)
+
+- **Licence**: Public Domain — Brazilian official legislative texts are exempt from copyright under Federal Law nº 9.610/1998, Art. 8º, IV, and ALESP publishes `normas.xml` under its open-data portal (`Dados Abertos`).
+- **Discovery Only (LexML)**: LexML (`https://www.lexml.gov.br/`) is used for discovery and URN resolution only; LexML-only records without an accompanying ALESP act HTML capture remain `availability: "metadata_only"` (`consolidated: false`) and are never promoted to `full_text`.
+
+## Parsing & Temporal Rules (`1.1.0`)
+
+1. **ALESP `normas.xml` Inventory**:
+   - Enumerates `<norma>` entries exactly, distinguishing `<data>` (signature `date`) from `<dataDO>` (`publication_date`).
+   - Preserves enacted laws whose `<propositura>` identifies an originating bill (e.g., `PL 829/2026` on Lei `18.516/2026`).
+   - Raises `IncompleteInventoryError` on empty, malformed, truncated, or zero-record `<normas>` XML.
+   - Records per-act HTTP fetch failures as `FailedRecord` entries in `InventoryResult.failures` for 3-bucket accounting (`full_text + metadata_only + failed == inventory_count`).
+2. **ALESP / Fazenda HTML Normalization**:
+   - Detects `consolidated: true` only when consolidation/compilation markers (`Última atualização:`, `Texto compilado`, `<s>`, `data-idAnotacao`, `(NR)`) are present alongside extracted statutory articles; original publications (`lc863_1999_original.html`) emit `consolidated: false` and `history: "unavailable"`.
+   - Stops article extraction before appended `Retificação` notices and keeps quoted amending provisions (`"Artigo 5º..."`) inside the amending article.
+   - Separates struck-through `<s>` text and `<em>` editorial notes from operative `article["text"]`.
+3. **Temporal Resolution (`resolve_article_at`)**:
+   - Applies inclusive *vacatio legis* day counting (LC 863/1999 Art. 5º § 1º): day 1 is the DOE `publication_date`, the final vacatio day is `pub + (N - 1) days`, and the effective date is `pub + N days`, verified against resolved amending-act HTML (e.g., LC 944/2003 DOE `2003-06-27` + 30 days -> `2003-07-27`).
+   - Articles without verified commencement evidence retain `history: "unavailable"` without fabricated `versions[]`.
