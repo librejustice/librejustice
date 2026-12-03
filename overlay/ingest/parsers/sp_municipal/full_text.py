@@ -2,8 +2,8 @@
 from collections.abc import Callable
 import gzip
 import hashlib
-import io
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 from urllib.parse import urlsplit
 
@@ -27,11 +27,32 @@ class Captures:
         data = self.fetch(url)
         directory.mkdir(exist_ok=True, parents=True)
         # Multiple IDs may refer to the same publication.
-        from tempfile import NamedTemporaryFile
         with NamedTemporaryFile(dir=directory, delete=False) as temp:
             temp.write(gzip.compress(data, compresslevel=1, mtime=0))
         Path(temp.name).replace(path)
         return data
+
+
+def published_number(row):
+    # Older CADLEM slugs include the issuing office; the indexed heading has
+    # the actual number. Keep its existing ID for references from the census.
+    match = re.search(r"\bN[º°o.]\s*([0-9.]+)", row.get("title", ""), re.I)
+    return match.group(1).replace(".", "") if match else row["number"]
+
+
+def archive_url(row):
+    number = published_number(row)
+    if not number.isdigit():
+        return None
+    year = row["date"][:4]
+    directories = {
+        "decreto.lei": f"decretoslei/DLEI{int(number):04d}-{year}.pdf",
+        "emenda": f"emendasleiorganica/E{number}{year[-2:]}.pdf",
+        "lei": f"leis/L{number}.pdf",
+        "decreto": f"decretos/D{number}.pdf",
+    }
+    path = directories.get(row["doc_type"])
+    return f"https://www.saopaulo.sp.leg.br/iah/fulltext/{path}" if path else None
 
 
 def pdf_document(row, manifest, pages, url, data):
@@ -43,7 +64,7 @@ def pdf_document(row, manifest, pages, url, data):
     header = parser._clean_text(source_text[:1200])
     header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
     identity = parser._metadata_from_heading(header)
-    if identity != (row["doc_type"], row["number"], row["date"]):
+    if identity != (row["doc_type"], published_number(row), row["date"]):
         raise ValueError("PDF heading does not establish inventory identity")
     article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°]))(?=[\s.º°o-])")
     marks = list(article.finditer(source_text))
@@ -56,7 +77,7 @@ def pdf_document(row, manifest, pages, url, data):
         articles.append({"number": "1" if number in {"I", "l"} else number,
                          "text": source_text[mark.start():end].strip(), "history": "unavailable"})
     retrieved = now_iso_utc()
-    return {**row, "title": row.get("title") or header, "jurisdiction": parser.JURISDICTION,
+    return {**row, "number": published_number(row), "title": row.get("title") or header, "jurisdiction": parser.JURISDICTION,
             "text": source_text, "articles": articles, "availability": "full_text",
             "consolidated": False, "status": "unknown", "licence": manifest["licence_note"],
             "source_url": url, "schema_version": "1.1.0", "fetched_at": retrieved,
@@ -87,19 +108,21 @@ def resolve(row, manifest, captures):
         except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
             errors.append(f"{url}: {exc}")
 
-    archive = {"lei": ("leis", "L"), "decreto": ("decretos", "D")}.get(row["doc_type"])
-    if archive and re.fullmatch(r"[0-9]+", row["number"]):
-        from pypdf import PdfReader
-        from pypdf.errors import PyPdfError
-        folder, prefix = archive
-        url = f"https://www.saopaulo.sp.leg.br/iah/fulltext/{folder}/{prefix}{row['number']}.pdf"
+    url = archive_url(row)
+    if url:
+        from overlay.ingest.parsers.sp_municipal import pdf_text
         try:
             data = captures.read(url)
             if not data.startswith(b"%PDF-"):
                 raise ValueError("response is not a PDF")
-            pdf = PdfReader(io.BytesIO(data))
-            pages = [p.extract_text(extraction_mode="layout") for p in pdf.pages]
-            return pdf_document(row, manifest, pages, url, data)
-        except (OSError, ValueError, PyPdfError, parser.IncompleteInventoryError) as exc:
+            for method, extract in (("embedded_text", pdf_text.embedded), ("Portuguese OCR", pdf_text.scanned)):
+                try:
+                    pages = extract(data)
+                    doc = pdf_document(row, manifest, pages, url, data)
+                    doc["transcription"] = {"method": method, "pages": len(pages)}
+                    return doc
+                except Exception as exc:
+                    errors.append(f"{url} ({method}): {exc}")
+        except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
             errors.append(f"{url}: {exc}")
     raise ValueError(" | ".join(errors))

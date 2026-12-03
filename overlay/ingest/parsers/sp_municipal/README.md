@@ -36,3 +36,21 @@ Both `overlay.ingest.parsers.sp_municipal` and `overlay.ingest.parsers.sp_munici
 - `resolve_article_at(doc, article_num, as_of) -> dict[str, Any]`
 
 The default refresh inventories the Prefeitura search results for the enacted act types in the manifest. It uses the portal’s 100-row page size and splits publication-date ranges when the portal caps a count at 10,000. A missing page, a repeated range, or a mismatch with the reported total fails the refresh. Records collected from search listings carry the listing’s SHA-256 and remain metadata-only. The core set and the dated-lookup act in `index_count_query.full_text_ids` are hydrated from official act pages, following the publisher’s consolidated edition when available. Set `index_count_query.fetch_all_acts` to true to retrieve the individual texts for the whole inventory.
+
+### Acquire complete texts for a census
+
+Use the JSONL written by the standard municipal ingest as the immutable inventory. The full-text command fetches the Prefeitura’s consolidated edition and then its original page. When neither supplies readable articles, it tries the Câmara’s original PDF archive. The same number can occur in more than one series. An original PDF must identify the expected type, number and signature date. Original editions carry unknown current status and unavailable version history. Portuguese OCR transcriptions identify their extraction method and retain the source PDF for review.
+
+Build the acquisition image and mount a durable snapshot directory containing `inventory.jsonl`:
+
+```sh
+docker build -t jl-municipal-full overlay/ingest/parsers/sp_municipal
+docker run --rm -v "$PWD:/repo:ro" -v "$SNAPSHOT:/data" -w /repo \
+  -e PYTHONPATH=/repo jl-municipal-full python -m overlay.ingest.parsers.sp_municipal.acquire \
+  --inventory /data/inventory.jsonl --state /data/acquisition \
+  --output /data/full.jsonl --workers 4
+```
+
+Each completed or failed act is committed to SQLite immediately. Rerun the same command to resume pending IDs, or add `--retry-failed` to retry errors. `--limit N` attempts at most N IDs. A new inventory digest requires a separate snapshot directory. The output JSONL is replaced atomically only when every inventory ID has a validated full text. Interim runs return nonzero and preserve any earlier published corpus. At the end of each run `acquisition/failures.jsonl` lists unresolved IDs and reasons.
+
+To inspect a running refresh, query `SELECT status, COUNT(*) FROM acts GROUP BY status` in `acquisition/state.sqlite` using a read-only SQLite connection. Raw HTML and PDF downloads are gzip-compressed under `acquisition/captures/<first two hex digits>/<sha256-of-source-URL>.gz`. The normalized record’s `capture.sha256` hashes the uncompressed publisher bytes.
