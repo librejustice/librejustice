@@ -1,6 +1,6 @@
 """Resumable full-content refresh from the verified Prefeitura inventory JSONL."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 import fcntl
 import hashlib
@@ -80,18 +80,26 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
         if retry_failed:
             with db:
                 db.execute("UPDATE acts SET status='pending',error=NULL WHERE status='failed'")
-        remaining = limit
+        last_row = 0
+        submitted = 0
+        jobs = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            while remaining is None or remaining > 0:
-                size = workers * 4
-                if remaining is not None:
-                    size = min(size, remaining)
-                batch = db.execute("SELECT id,item FROM acts WHERE status='pending' LIMIT ?", (size,)).fetchall()
-                if not batch:
+            while True:
+                size = workers - len(jobs)
+                if limit is not None:
+                    size = min(size, limit - submitted)
+                batch = db.execute(
+                    "SELECT rowid,id,item FROM acts WHERE rowid>? AND status='pending' "
+                    "ORDER BY rowid LIMIT ?", (last_row, size)
+                ).fetchall()
+                for last_row, key, item in batch:
+                    jobs[pool.submit(download, item)] = key
+                    submitted += 1
+                if not jobs:
                     break
-                jobs = {pool.submit(download, item): key for key, item in batch}
-                for job in as_completed(jobs):
-                    key = jobs[job]
+                completed, _ = wait(jobs, return_when=FIRST_COMPLETED)
+                for job in completed:
+                    key = jobs.pop(job)
                     try:
                         body = job.result()
                     except Exception as exc:
@@ -100,8 +108,6 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
                     else:
                         with db:
                             db.execute("UPDATE acts SET status='full_text',body=?,error=NULL WHERE id=?", (body, key))
-                if remaining is not None:
-                    remaining -= len(batch)
         report = {"full_text": 0, "failed": 0, "pending": 0}
         report.update(db.execute("SELECT status,COUNT(*) FROM acts GROUP BY status"))
         errors = db.execute("SELECT id,error FROM acts WHERE status='failed' ORDER BY id")
