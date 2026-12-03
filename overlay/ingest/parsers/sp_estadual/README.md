@@ -59,7 +59,7 @@ For Docker Desktop, keep the live SQLite WAL ledger on a named Linux volume,
 mount the archive directory separately, and set `JL_ALESP_DATABASE` to the
 ledger path in every container. This keeps WAL locking on one filesystem.
 Build the text image from this directory with
-`docker build -t jl-alesp-text .`. Run
+`docker build -t jl-alesp-text -f Dockerfile ../../..`. Run
 `python -m overlay.ingest.parsers.sp_estadual.assets /persistent/alesp --follow`
 alongside the downloader to archive linked annexes and transcribe scans.
 Every accepted attachment retains its URL, digest, and extraction method.
@@ -70,3 +70,16 @@ Set `JL_ALESP_ACQUISITION_DIR=/persistent/alesp` on the normal
 inventory records with captured, independently identified bodies. The explicit
 `python -m overlay.ingest.parsers.sp_estadual.normalize ARCHIVE INVENTORY_JSONL OUTPUT_JSONL`
 command atomically materializes the same enrichment outside the shared ingester.
+
+To keep workers running across restarts, set `ALESP_ARCHIVE` to an absolute
+persistent host directory, then use `docker compose -f compose.yaml up -d --build`
+from this directory. The image contains its source. The ledger uses the named
+volume `jl-alesp-ledger`. The archive and Portuguese OCR services run independently.
+A third worker recovers otherwise unlinked budget laws from the official Finance
+Secretariat catalog and verifies each statute's number and signature date.
+
+Use `docker compose -f compose.yaml exec annexes python -m overlay.ingest.parsers.sp_estadual.status /data`
+to read live counters. To export an act for offline inspection, run
+`python -m overlay.ingest.parsers.sp_estadual.inspect_act /data ID_NORMA /data/exports/ID_NORMA`
+in that container. Open the generated `index.html`. Its manifest lists every
+source file in document order, including files whose transcription is pending.

@@ -4,3 +4,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils t
     && pip install --no-cache-dir pypdf==7.2.0 jsonschema==4.25.1 PyYAML==6.0.3 pytest==8.4.2
 WORKDIR /repo
 ENV PYTHONPATH=/repo PYTHONDONTWRITEBYTECODE=1
+COPY . /repo/overlay

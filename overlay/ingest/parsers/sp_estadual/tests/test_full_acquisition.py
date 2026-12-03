@@ -23,3 +23,17 @@ def test_resume_keeps_original_content_and_does_not_retry_missing(tmp_path):
     def fail(url):
         pytest.fail("Unexpected network access on resume")
     assert acquire(tmp_path, db, workers=2, fetch=fail) == {"captured": 1, "no_link": 1}
+
+
+def test_annex_writer_can_commit_while_a_source_fetch_is_in_flight(tmp_path):
+    import sqlite3
+    site = "https://www.al.sp.gov.br/repositorio/legislacao/test.html"
+    page = {"content": [{"idNorma": "1", "urlIntegraListaPesquisa": site}],
+            "number": 0, "totalPages": 1, "totalElements": 1}
+    db = discover(tmp_path, lambda _: json.dumps(page).encode())
+    def fetch(_):
+        with sqlite3.connect(tmp_path / "acquisition.sqlite") as other:
+            other.execute("CREATE TABLE concurrent_archive(url TEXT)")
+            other.execute("INSERT INTO concurrent_archive VALUES(?)", (site,))
+        return b"<html>source</html>"
+    assert acquire(tmp_path, db, fetch=fetch) == {"captured": 1}

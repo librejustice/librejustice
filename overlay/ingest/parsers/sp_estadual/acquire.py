@@ -198,12 +198,17 @@ def main():
     cli.add_argument("--workers", type=int, choices=range(1, 17), default=6)
     cli.add_argument("--limit", type=int)
     cli.add_argument("--retry-errors", action="store_true")
+    cli.add_argument("--follow", action="store_true", help="Keep a restartable worker available after the current queue drains")
     args = cli.parse_args()
     db = discover(args.directory)
     if args.retry_errors:
         with db:
             db.execute("UPDATE acts SET state='pending' WHERE state='error'")
-    print(acquire(args.directory, db, workers=args.workers, limit=args.limit), flush=True)
+    while True:
+        print(acquire(args.directory, db, workers=args.workers, limit=args.limit), flush=True)
+        if not args.follow:
+            break
+        time.sleep(60)
 
 
 if __name__ == "__main__":

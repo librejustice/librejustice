@@ -1,0 +1,32 @@
+name: librejustice-alesp
+x-worker: &worker
+  image: jl-alesp-worker
+  build:
+    context: ../../..
+    dockerfile: ingest/parsers/sp_estadual/Dockerfile
+  restart: unless-stopped
+  environment:
+    JL_ALESP_DATABASE: /ledger/acquisition.sqlite
+    OMP_THREAD_LIMIT: "1"
+  volumes:
+    - ${ALESP_ARCHIVE:?Set ALESP_ARCHIVE to the absolute persistent archive directory}:/data
+    - alesp-ledger:/ledger
+services:
+  acquire:
+    <<: *worker
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.acquire, /data, --workers, "12", --follow]
+  annexes:
+    <<: *worker
+    depends_on: [acquire]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.assets, /data, --stage, archive, --workers, "8", --follow]
+  transcribe:
+    <<: *worker
+    depends_on: [acquire]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.assets, /data, --stage, transcribe, --workers, "3", --follow]
+  budgets:
+    <<: *worker
+    depends_on: [acquire]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.budgets, /data, --follow]
+volumes:
+  alesp-ledger:
+    name: jl-alesp-ledger
