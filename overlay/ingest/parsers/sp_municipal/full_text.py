@@ -1,0 +1,105 @@
+"""Resolve municipal texts from the Prefeitura and Câmara's original publications."""
+from collections.abc import Callable
+import gzip
+import hashlib
+import io
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+
+from overlay.ingest.core.store import now_iso_utc
+from overlay.ingest.parsers.sp_municipal import parser
+
+
+class Captures:
+    """Persist exact HTTP entity bytes during one inventory snapshot."""
+
+    def __init__(self, directory: Path, fetch: Callable[[str], bytes]):
+        self.directory = directory
+        self.fetch = fetch
+
+    def read(self, url: str) -> bytes:
+        key = hashlib.sha256(url.encode()).hexdigest()
+        directory = self.directory / key[:2]
+        path = directory / (key + ".gz")
+        if path.exists():
+            return gzip.decompress(path.read_bytes())
+        data = self.fetch(url)
+        directory.mkdir(exist_ok=True, parents=True)
+        # Multiple IDs may refer to the same publication.
+        from tempfile import NamedTemporaryFile
+        with NamedTemporaryFile(dir=directory, delete=False) as temp:
+            temp.write(gzip.compress(data, compresslevel=1, mtime=0))
+        Path(temp.name).replace(path)
+        return data
+
+
+def pdf_document(row, manifest, pages, url, data):
+    watermark = re.compile(r"(?im)^.*?Câmara Municipal de São Paulo\s*/\s*SGP\s*/.*$")
+    readable = [watermark.sub("", text).strip() for text in pages]
+    if not readable or any(len(re.findall(r"\w+", page)) < 4 for page in readable):
+        raise ValueError("PDF page has no usable text layer")
+    source_text = "\n\n".join(readable)
+    header = parser._clean_text(source_text[:1200])
+    header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
+    identity = parser._metadata_from_heading(header)
+    if identity != (row["doc_type"], row["number"], row["date"]):
+        raise ValueError("PDF heading does not establish inventory identity")
+    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°]))(?=[\s.º°o-])")
+    marks = list(article.finditer(source_text))
+    if not marks:
+        raise ValueError("PDF has no identifiable statutory article")
+    articles = []
+    for i, mark in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(source_text)
+        number = mark.group(1)
+        articles.append({"number": "1" if number in {"I", "l"} else number,
+                         "text": source_text[mark.start():end].strip(), "history": "unavailable"})
+    retrieved = now_iso_utc()
+    return {**row, "title": row.get("title") or header, "jurisdiction": parser.JURISDICTION,
+            "text": source_text, "articles": articles, "availability": "full_text",
+            "consolidated": False, "status": "unknown", "licence": manifest["licence_note"],
+            "source_url": url, "schema_version": "1.1.0", "fetched_at": retrieved,
+            "capture": {"sha256": hashlib.sha256(data).hexdigest(), "media_type": "application/pdf",
+                        "role": "original_text", "retrieved_at": retrieved}}
+
+
+def resolve(row, manifest, captures):
+    origin = urlsplit(row["source_url"])
+    if origin.hostname != "legislacao.prefeitura.sp.gov.br" or origin.scheme != "https":
+        raise ValueError("Expected an HTTPS Prefeitura inventory link")
+    path = origin.path.rstrip("/")
+    if path.endswith("/consolidado"):
+        path = path.removesuffix("/consolidado")
+    slug = path.rsplit("/", 1)[-1]
+    if not slug or not re.fullmatch(r"[\w.%-]+", slug):
+        raise ValueError("Invalid Prefeitura act permalink")
+    errors = []
+    for url in (f"{parser.DEFAULT_BASE_URL}/{slug}/consolidado", f"{parser.DEFAULT_BASE_URL}/leis/{slug}"):
+        try:
+            data = captures.read(url)
+            doc = parser._parse_html_document(data, manifest, source_url=url)
+            if doc and doc["id"] == row["id"] and doc["availability"] == "full_text" and doc["articles"]:
+                if not doc["consolidated"]:
+                    doc["status"] = "unknown"
+                return doc
+            errors.append(f"{url}: missing text or conflicting identity")
+        except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
+            errors.append(f"{url}: {exc}")
+
+    archive = {"lei": ("leis", "L"), "decreto": ("decretos", "D")}.get(row["doc_type"])
+    if archive and re.fullmatch(r"[0-9]+", row["number"]):
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+        folder, prefix = archive
+        url = f"https://www.saopaulo.sp.leg.br/iah/fulltext/{folder}/{prefix}{row['number']}.pdf"
+        try:
+            data = captures.read(url)
+            if not data.startswith(b"%PDF-"):
+                raise ValueError("response is not a PDF")
+            pdf = PdfReader(io.BytesIO(data))
+            pages = [p.extract_text(extraction_mode="layout") for p in pdf.pages]
+            return pdf_document(row, manifest, pages, url, data)
+        except (OSError, ValueError, PyPdfError, parser.IncompleteInventoryError) as exc:
+            errors.append(f"{url}: {exc}")
+    raise ValueError(" | ".join(errors))
