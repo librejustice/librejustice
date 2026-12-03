@@ -936,3 +936,190 @@ def test_buckets_accounting_and_incomplete_inventory(
     exit_code_3, _report_3 = run_ingest(manifest_path=manifest_path, store_dir=store_dir)
     assert exit_code_3 != 0
     assert store_file.read_bytes() == prior_bytes
+
+
+def test_decimal_section_not_split_and_ocr_uppercase_l() -> None:
+    from overlay.ingest.parsers.federal.official_sources import (
+        extract_articles_from_html,
+    )
+
+    html = (
+        "<html><body>"
+        "<p>Art. 1º Caput válido.</p>"
+        "<p>Art. 1.20 ou Art. 1.2 não deve virar artigo.</p>"
+        "<p>Art. 1.5 da norma interna trata de tema diverso.</p>"
+        "<p>Art. 2º Segundo artigo.</p>"
+        "<p>Art. 3º-A. Dispositivo inserido.</p>"
+        "<p>Art. L98. Dispositivo com L maiúsculo de OCR.</p>"
+        "<p>Art. 1.000. Artigo mil.</p>"
+        "<p>Art. 10.000-B. Artigo dez mil B.</p>"
+        "</body></html>"
+    )
+    _, articles = extract_articles_from_html(html)
+    numbers = [art["number"] for art in articles]
+    assert numbers == ["1", "2", "3-A", "198", "1000", "10000-B"]
+    by_num = {art["number"]: art["text"] for art in articles}
+    assert "Art. 1.20" in by_num["1"]
+    assert "Art. 1.5 da norma" in by_num["1"]
+
+
+def test_resolve_article_at_rejects_invalid_calendar_date() -> None:
+    from overlay.ingest.parsers.federal.official_sources import resolve_article_at
+
+    doc = {
+        "id": "urn:lex:br:federal:lei:2018-08-14;13709",
+        "articles": [
+            {
+                "number": "52",
+                "text": "Art. 52. Texto.",
+                "history": "verified",
+                "versions": [
+                    {
+                        "text": "Art. 52. Texto.",
+                        "effective_from": "2018-08-14",
+                        "effective_to": "2021-07-31",
+                        "status": "not_yet_in_force",
+                        "amended_by": "Lei nº 14.010, de 10/6/2020",
+                        "evidence": "commencement_clause",
+                    }
+                ],
+            }
+        ],
+    }
+    for bad_date in ("2021-02-30", "2021-13-01", "2021-04-31", "2021/08/01"):
+        with pytest.raises(ValueError):
+            resolve_article_at(doc, "52", bad_date)
+
+
+def test_senado_whitespace_norma_nome_fallback() -> None:
+    from overlay.ingest.parsers.federal.official_sources import parse_senado_document
+
+    manifest = _load_manifest()
+    validator = _load_doc_validator()
+    xml = _sample_senado_xml(
+        doc_id="999999",
+        urn="urn:lex:br:federal:lei:2020-01-01;1",
+        tipo="LEI-n",
+        numero="1",
+        data_assinatura="01/01/2020",
+        norma_nome="   ",
+        ementa="Ementa válida.",
+    )
+    doc = parse_senado_document({"senado_xml": xml}, manifest)
+    assert doc["title"].strip() != ""
+    assert list(validator.iter_errors(doc)) == []
+
+
+def test_parse_inventory_validates_tarball_before_core_set_and_dedupes_core_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from overlay.ingest.core.runner import IncompleteInventoryError
+    from overlay.ingest.parsers.federal import official_sources, parser
+
+    valid_tar = _make_tar_gz(
+        tmp_path,
+        {"br/000787952.md": ENACTED_MD_SAMPLE.read_text(encoding="utf-8")},
+        name="valid.tar.gz",
+    )
+    raw_bytes = valid_tar.read_bytes()
+    corrupt_tar = tmp_path / "corrupt.tar.gz"
+    corrupt_tar.write_bytes(raw_bytes[: max(10, len(raw_bytes) // 2)])
+
+    fetch_calls: list[str] = []
+
+    def _mock_fetch(urn: str, manifest: dict[str, Any], cache_dir: Path | None = None) -> dict[str, Any]:
+        fetch_calls.append(urn)
+        return {
+            "id": urn,
+            "source_id": "federal",
+            "jurisdiction": "br.federal",
+            "doc_type": "lei",
+            "number": "13709",
+            "date": "2018-08-14",
+            "title": "LGPD",
+            "text": "Art. 1º Teste.",
+            "articles": [],
+            "consolidated": True,
+            "availability": "metadata_only",
+            "status": "in_force",
+            "licence": "Public Domain",
+            "source_url": f"https://example.org/{urn}",
+            "fetched_at": "2026-12-02T00:00:00Z",
+            "capture": {
+                "sha256": "0" * 64,
+                "media_type": "text/html",
+                "role": "act_record",
+                "retrieved_at": "2026-12-02T00:00:00Z",
+            },
+            "schema_version": "1.1.0",
+        }
+
+    monkeypatch.setattr(official_sources, "fetch_and_parse_urn", _mock_fetch)
+
+    lgpd_urn = "urn:lex:br:federal:lei:2018-08-14;13709"
+    manifest = _load_manifest()
+    manifest["core_set"] = [lgpd_urn, lgpd_urn]
+
+    with pytest.raises(IncompleteInventoryError):
+        parser.parse_inventory(corrupt_tar, manifest)
+    assert fetch_calls == []
+
+    # Duplicate core_set URNs must be deduplicated so parse_inventory and count_inventory agree
+    inv = parser.parse_inventory(valid_tar, manifest)
+    cnt = parser.count_inventory(valid_tar, manifest)
+    assert fetch_calls == [lgpd_urn]
+    assert inv.inventory_count == 2
+    assert cnt == 2
+
+
+def test_heading_preambulo_popped_and_camara_chrome_consolidation() -> None:
+    from overlay.ingest.parsers.federal.official_sources import (
+        extract_articles_from_html,
+        parse_camara_html_document,
+    )
+
+    # 1. PREÂMBULO (rank 0) must be popped when TÍTULO I (rank >= 1) starts
+    preambulo_html = (
+        "<html><body>"
+        "<p>PREÂMBULO</p>"
+        "<p>Nós, representantes do povo brasileiro...</p>"
+        "<p>TÍTULO I</p>"
+        "<p>Art. 1º Princípio fundamental.</p>"
+        "</body></html>"
+    )
+    _, pre_arts = extract_articles_from_html(preambulo_html)
+    assert pre_arts[0]["title_path"] == "TÍTULO I"
+
+    # 2. Portal-wrapped normaatualizada with "Veja também: Publicação Original" + "(Redação dada pela"
+    portal_updated_html = (
+        "<html><body>"
+        "<div class='vejaTambem'>"
+        "<p>Veja também:</p>"
+        "<ul><li><a href='x-publicacaooriginal-pl.html'>Publicação Original</a></li></ul>"
+        "</div>"
+        "<h1>LEI Nº 14.000, DE 10 DE JANEIRO DE 2020</h1>"
+        "<p>Art. 1º Texto atualizado. (Redação dada pela Lei nº 14.100, de 2/2/2021)</p>"
+        "<p>Art. 10. Regra A.</p>"
+        "<p>Art. 11. Regra B.</p>"
+        "<p>Art. 20. Esta Lei entra em vigor:</p>"
+        "<p>I - dia 15 de março de 2025, quanto aos arts. 10 e 11. (Incluído pela Lei nº 14.200, de 01/02/2024)</p>"
+        "</body></html>"
+    )
+    manifest = _load_manifest()
+    doc = parse_camara_html_document(
+        portal_updated_html,
+        manifest,
+        source_url="https://www2.camara.leg.br/legin/fed/lei/2020/lei-14000-normaatualizada-pl.html",
+    )
+    assert doc["consolidated"] is True
+    by_num = {a["number"]: a for a in doc["articles"]}
+    assert by_num["10"]["history"] == "verified"
+    assert by_num["11"]["history"] == "verified"
+
+    # Partial republication capture must still emit consolidated=False
+    rep_doc = parse_camara_html_document(
+        LGPD_REPUBLICACAO_PARCIAL.read_bytes(),
+        manifest,
+        source_path=LGPD_REPUBLICACAO_PARCIAL,
+    )
+    assert rep_doc["consolidated"] is False
