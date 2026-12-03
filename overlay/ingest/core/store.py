@@ -4,11 +4,20 @@ import hashlib
 import json
 import os
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_STORE_DIR = REPO_ROOT / "overlay" / "data" / "store"
+
+
+def now_iso_utc() -> str:
+    """Return current UTC ISO-8601 timestamp, honoring JL_FIXED_NOW when set."""
+    fixed = os.environ.get("JL_FIXED_NOW", "").strip()
+    if fixed:
+        return fixed
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def resolve_store_dir(store_dir: str | Path | None = None) -> Path:
@@ -22,8 +31,15 @@ def resolve_store_dir(store_dir: str | Path | None = None) -> Path:
 
 
 def content_digest(doc: dict[str, Any]) -> str:
-    """Compute a deterministic SHA-256 digest over document content (ignoring fetched_at)."""
+    """Compute a deterministic SHA-256 digest over document content.
+
+    Ignores run/fetch timestamps (top-level ``fetched_at`` and ``capture.retrieved_at``)
+    while preserving content fields including ``capture.sha256``, ``media_type``, and ``role``.
+    """
     comparable = {k: v for k, v in doc.items() if k != "fetched_at"}
+    capture = comparable.get("capture")
+    if isinstance(capture, dict):
+        comparable["capture"] = {k: v for k, v in capture.items() if k != "retrieved_at"}
     canonical = json.dumps(comparable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -36,6 +52,8 @@ class JsonlStore:
         self.store_dir = resolve_store_dir(store_dir)
         self.path = self.store_dir / f"{source_id}.jsonl"
         self.reports_dir = self.store_dir / "reports"
+        self.checkpoint_dir = self.store_dir / ".checkpoints"
+        self.checkpoint_path = self.checkpoint_dir / f"{source_id}.checkpoint.json"
         self._records: dict[str, dict[str, Any]] = {}
         self._digests: dict[str, str] = {}
         self._dirty = False
@@ -95,8 +113,13 @@ class JsonlStore:
     def save(self) -> Path:
         self.store_dir.mkdir(parents=True, exist_ok=True)
         lines = [
-            json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-            for record in self._records.values()
+            json.dumps(
+                self._records[doc_id],
+                sort_keys=True,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            for doc_id in sorted(self._records)
         ]
         payload = ("\n".join(lines) + "\n") if lines else ""
         self._atomic_write(self.path, payload)
@@ -110,8 +133,32 @@ class JsonlStore:
         self._atomic_write(report_path, payload)
         return report_path
 
+    def load_checkpoint(self) -> dict[str, Any] | None:
+        if not self.checkpoint_path.exists():
+            return None
+        data = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise TypeError(f"Malformed checkpoint file {self.checkpoint_path}")
+        return data
+
+    def save_checkpoint(self, state: dict[str, Any]) -> Path:
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(state, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+        self._atomic_write(self.checkpoint_path, payload)
+        return self.checkpoint_path
+
+    def clear_checkpoint(self) -> None:
+        if self.checkpoint_path.exists():
+            self.checkpoint_path.unlink()
+        if self.checkpoint_dir.exists():
+            try:
+                self.checkpoint_dir.rmdir()
+            except OSError:
+                pass
+
     @staticmethod
     def _atomic_write(target: Path, content: str) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
         tmp_path = Path(tmp_name)
         try:

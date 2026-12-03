@@ -32,6 +32,17 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional local raw input path passed directly to the resolved parser.",
     )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=100,
+        help="Checkpoint batch size (default: 100).",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume ingestion from the latest saved batch checkpoint.",
+    )
     return parser
 
 
@@ -43,6 +54,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         source_id=args.source,
         store_dir=args.store_dir,
         raw_input=args.raw_input,
+        batch_size=args.batch_size,
+        resume=args.resume,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if exit_code != 0:

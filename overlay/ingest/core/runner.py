@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import jsonschema
 import yaml
 
-from overlay.ingest.core.store import JsonlStore, resolve_store_dir
+from overlay.ingest.core.store import JsonlStore, now_iso_utc, resolve_store_dir
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS_DIR = REPO_ROOT / "overlay" / "contracts"
@@ -31,6 +33,28 @@ class IngestError(Exception):
 
 class ParserNotFoundError(IngestError):
     """Raised when a manifest parser cannot be resolved."""
+
+
+class IncompleteInventoryError(IngestError):
+    """Raised when a source inventory is truncated or missing pages."""
+
+
+@dataclass(frozen=True)
+class FailedRecord:
+    """Represents a per-record fetch or parse failure reported by an inventory parser."""
+
+    id: str | None = None
+    error: str = ""
+    source_url: str | None = None
+
+
+@dataclass
+class InventoryResult:
+    """Structured inventory parse output carrying declared count, documents, and failures."""
+
+    inventory_count: int | None
+    documents: Iterable[Any]
+    failures: Iterable[FailedRecord | dict[str, Any] | str] = ()
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -182,6 +206,66 @@ def _resolve_index_count(manifest: dict[str, Any], parser_mod: Any) -> int | Non
     return None
 
 
+def _manifest_digest(manifest: dict[str, Any]) -> str:
+    canonical = json.dumps(manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _classify_valid_doc(doc: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    text_val = doc.get("text")
+    has_text = isinstance(text_val, str) and bool(text_val.strip())
+    stored_doc = dict(doc)
+    if doc.get("availability") == "metadata_only" or not has_text:
+        stored_doc["availability"] = "metadata_only"
+        return "metadata_only", stored_doc
+    return "full_text", stored_doc
+
+
+def _normalize_failure(item: Any) -> dict[str, Any]:
+    if isinstance(item, FailedRecord):
+        return {
+            "id": item.id,
+            "error": item.error,
+            "source_url": item.source_url,
+        }
+    if isinstance(item, dict):
+        return {
+            "id": item.get("id"),
+            "error": str(item.get("error") or "ingest failed"),
+            "source_url": item.get("source_url"),
+        }
+    return {
+        "id": None,
+        "error": str(item),
+        "source_url": None,
+    }
+
+
+def _resolve_inventory_count(
+    manifest: dict[str, Any],
+    parser_mod: Any,
+    resolved_raw: Any,
+    explicit_inv_count: int | None,
+    bucket_sum: int,
+) -> int:
+    if isinstance(explicit_inv_count, int) and not isinstance(explicit_inv_count, bool):
+        return explicit_inv_count
+
+    count_inv_fn = getattr(parser_mod, "count_inventory", None)
+    if callable(count_inv_fn):
+        counted = count_inv_fn(resolved_raw, manifest)
+        if isinstance(counted, int) and not isinstance(counted, bool):
+            return counted
+
+    query = manifest.get("index_count_query")
+    if isinstance(query, dict):
+        inv_val = query.get("inventory_count")
+        if isinstance(inv_val, int) and not isinstance(inv_val, bool):
+            return inv_val
+
+    return bucket_sum
+
+
 def _base_report(
     *,
     source_id: str | None = None,
@@ -191,12 +275,18 @@ def _base_report(
     return {
         "source_id": source_id,
         "status": "error",
+        "generated_at": now_iso_utc(),
         "total": 0,
         "valid": 0,
         "invalid": 0,
         "duplicate": 0,
         "new": 0,
         "updated": 0,
+        "inventory_count": 0,
+        "full_text": 0,
+        "metadata_only": 0,
+        "failed": 0,
+        "failed_records": [],
         "store_count": 0,
         "non_consolidated_count": 0,
         "non_consolidated": 0,
@@ -239,12 +329,25 @@ def _validate_document(
     return None
 
 
+def _iter_inventory_stream(
+    doc_iter: Iterable[Any],
+    fail_iter: Iterable[Any],
+) -> Iterable[tuple[str, Any]]:
+    for doc in doc_iter:
+        yield ("doc", doc)
+    for fail in fail_iter:
+        yield ("failure", fail)
+
+
 def run_ingest(
     *,
     manifest_path: str | Path | None = None,
     source_id: str | None = None,
     store_dir: str | Path | None = None,
     raw_input: Path | str | bytes | Iterable[Any] | None = None,
+    batch_size: int | None = 100,
+    resume: bool = False,
+    on_batch_commit: Callable[[int, dict[str, Any]], None] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Run manifest-driven ingestion and return (exit_code, report_dict)."""
     lexml_re, synthetic_re = _load_id_grammar_regexes()
@@ -269,6 +372,10 @@ def run_ingest(
     )
     report["core_set_total"] = len(core_set)
     report["missing_core_set"] = list(core_set)
+
+    if batch_size is not None and (isinstance(batch_size, bool) or batch_size < 1):
+        report["errors"].append(f"Invalid batch_size {batch_size!r}: must be >= 1")
+        return 1, report
 
     if licence_status == "restricted":
         report["errors"].append(
@@ -298,39 +405,207 @@ def run_ingest(
     validator = jsonschema.Draft202012Validator(doc_schema)
     resolved_store_dir = resolve_store_dir(store_dir)
     store = JsonlStore(src_id, store_dir=resolved_store_dir)
+    manifest_digest = _manifest_digest(manifest)
 
     valid = 0
     invalid = 0
     new_count = 0
     duplicate_count = 0
     updated_count = 0
+    full_text = 0
+    metadata_only = 0
+    failed = 0
+    failed_records: list[dict[str, Any]] = []
+    committed_docs: list[dict[str, Any]] = []
+    skip_count = 0
+    batch_num = 0
+
+    if resume:
+        try:
+            checkpoint = store.load_checkpoint()
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            report["errors"].append(f"Failed to load checkpoint for source '{src_id}': {exc}")
+            store.save_report(report)
+            return 1, report
+
+        if checkpoint is not None:
+            if (
+                checkpoint.get("source_id") != src_id
+                or checkpoint.get("manifest_digest") != manifest_digest
+            ):
+                report["errors"].append(
+                    f"Checkpoint mismatch for source '{src_id}': manifest does not match saved checkpoint"
+                )
+                store.save_report(report)
+                return 1, report
+
+            committed_docs = list(checkpoint.get("committed_docs", []))
+            for cdoc in committed_docs:
+                store.upsert(cdoc)
+
+            counts = checkpoint.get("counts", {})
+            valid = int(counts.get("valid", 0))
+            invalid = int(counts.get("invalid", 0))
+            new_count = int(counts.get("new", 0))
+            duplicate_count = int(counts.get("duplicate", 0))
+            updated_count = int(counts.get("updated", 0))
+            full_text = int(counts.get("full_text", 0))
+            metadata_only = int(counts.get("metadata_only", 0))
+            failed = int(counts.get("failed", 0))
+            failed_records = list(checkpoint.get("failed_records", []))
+            report["errors"].extend(str(e) for e in checkpoint.get("errors", []))
+            skip_count = int(checkpoint.get("committed_count", 0))
+            batch_num = int(checkpoint.get("batch_num", 0))
+
     parse_error: str | None = None
+    explicit_inv_count: int | None = None
+    stream_iter: Any = None
 
     try:
-        emitted = parser_mod.parse(resolved_raw, manifest)
-        for idx, doc in enumerate(emitted):
-            err = _validate_document(doc, validator, lexml_re, synthetic_re)
-            if err is not None:
-                invalid += 1
-                doc_id = doc.get("id") if isinstance(doc, dict) else None
-                report["errors"].append(f"doc[{idx}] ({doc_id!r}): {err}")
-                continue
-            valid += 1
-            outcome = store.upsert(doc)
-            if outcome == "new":
-                new_count += 1
-            elif outcome == "duplicate":
-                duplicate_count += 1
-            elif outcome == "updated":
-                updated_count += 1
+        parse_inv_fn = getattr(parser_mod, "parse_inventory", None)
+        if callable(parse_inv_fn):
+            inv_res = parse_inv_fn(resolved_raw, manifest)
+            if isinstance(inv_res, InventoryResult):
+                explicit_inv_count = inv_res.inventory_count
+                doc_iter = inv_res.documents
+                fail_iter = inv_res.failures
+            elif isinstance(inv_res, dict):
+                explicit_inv_count = inv_res.get("inventory_count")
+                doc_iter = inv_res.get("documents", inv_res.get("records", ()))
+                fail_iter = inv_res.get("failures", ())
+            else:
+                raise IngestError(
+                    f"parse_inventory returned unsupported type: {type(inv_res).__name__}"
+                )
+        else:
+            doc_iter = parser_mod.parse(resolved_raw, manifest)
+            fail_iter = ()
+        stream_iter = iter(_iter_inventory_stream(doc_iter, fail_iter))
     except Exception as exc:  # noqa: BLE001 — boundary around external parser plugins
         parse_error = f"Parser '{manifest['parser']}' failed for source '{src_id}': {exc}"
         report["errors"].append(parse_error)
 
-    if store.dirty or (valid > 0 and not store.path.exists()):
-        store.save()
+    if parse_error is None and stream_iter is not None:
+        stream_idx = -1
+        while True:
+            try:
+                kind, item = next(stream_iter)
+            except StopIteration:
+                break
+            except Exception as exc:  # noqa: BLE001 — boundary around external parser plugins
+                parse_error = f"Parser '{manifest['parser']}' failed for source '{src_id}': {exc}"
+                report["errors"].append(parse_error)
+                break
+
+            stream_idx += 1
+            if stream_idx < skip_count:
+                continue
+
+            if (
+                kind == "failure"
+                or isinstance(item, FailedRecord)
+                or (isinstance(item, dict) and item.get("_ingest_status") == "failed")
+            ):
+                norm_fail = _normalize_failure(item)
+                invalid += 1
+                failed += 1
+                failed_records.append(norm_fail)
+                report["errors"].append(
+                    f"item[{stream_idx}] ({norm_fail['id']!r}): {norm_fail['error']}"
+                )
+            else:
+                err = _validate_document(item, validator, lexml_re, synthetic_re)
+                if err is not None:
+                    doc_id = item.get("id") if isinstance(item, dict) else None
+                    src_url = item.get("source_url") if isinstance(item, dict) else None
+                    invalid += 1
+                    failed += 1
+                    failed_records.append({"id": doc_id, "error": err, "source_url": src_url})
+                    report["errors"].append(f"doc[{stream_idx}] ({doc_id!r}): {err}")
+                else:
+                    valid += 1
+                    bucket, stored_doc = _classify_valid_doc(item)
+                    if bucket == "metadata_only":
+                        metadata_only += 1
+                    else:
+                        full_text += 1
+                    outcome = store.upsert(stored_doc)
+                    if outcome == "new":
+                        new_count += 1
+                    elif outcome == "duplicate":
+                        duplicate_count += 1
+                    elif outcome == "updated":
+                        updated_count += 1
+                    committed_docs.append(stored_doc)
+
+            processed_count = stream_idx + 1
+            if (
+                batch_size is not None
+                and (processed_count - skip_count) > 0
+                and (processed_count - skip_count) % batch_size == 0
+            ):
+                batch_num += 1
+                checkpoint_state: dict[str, Any] = {
+                    "source_id": src_id,
+                    "manifest_digest": manifest_digest,
+                    "batch_num": batch_num,
+                    "committed_count": processed_count,
+                    "committed_docs": committed_docs,
+                    "failed_records": failed_records,
+                    "errors": list(report["errors"]),
+                    "counts": {
+                        "valid": valid,
+                        "invalid": invalid,
+                        "new": new_count,
+                        "duplicate": duplicate_count,
+                        "updated": updated_count,
+                        "full_text": full_text,
+                        "metadata_only": metadata_only,
+                        "failed": failed,
+                    },
+                }
+                store.save_checkpoint(checkpoint_state)
+                if on_batch_commit is not None:
+                    on_batch_commit(batch_num, checkpoint_state)
 
     total = valid + invalid
+    bucket_sum = full_text + metadata_only + failed
+    inventory_count = bucket_sum
+    if parse_error is None:
+        try:
+            inventory_count = _resolve_inventory_count(
+                manifest, parser_mod, resolved_raw, explicit_inv_count, bucket_sum
+            )
+        except Exception as exc:  # noqa: BLE001 — boundary around external parser plugins
+            parse_error = f"Parser '{manifest['parser']}' failed for source '{src_id}': {exc}"
+            report["errors"].append(parse_error)
+
+    exit_code = 0
+    if parse_error is not None:
+        exit_code = 1
+    elif total == 0:
+        report["errors"].append(f"No documents emitted for source '{src_id}'")
+        exit_code = 1
+    if parse_error is None and bucket_sum != inventory_count:
+        report["errors"].append(
+            f"Bucket sum mismatch for source '{src_id}': "
+            f"full_text({full_text}) + metadata_only({metadata_only}) + failed({failed}) "
+            f"!= inventory_count({inventory_count})"
+        )
+        exit_code = 1
+    if total > 0 and (invalid / total) > threshold:
+        report["errors"].append(
+            f"Invalid document ratio {invalid / total:.4f} exceeds threshold {threshold:.4f}"
+        )
+        exit_code = 1
+
+    if exit_code == 0:
+        if store.dirty or (valid > 0 and not store.path.exists()):
+            store.save()
+        store.clear_checkpoint()
+    else:
+        store.load()
+
     store_docs = store.records()
     store_ids = set(store.ids())
     non_consolidated_count = sum(1 for doc in store_docs if not doc.get("consolidated", False))
@@ -353,6 +628,11 @@ def run_ingest(
             "duplicate": duplicate_count,
             "new": new_count,
             "updated": updated_count,
+            "inventory_count": inventory_count,
+            "full_text": full_text,
+            "metadata_only": metadata_only,
+            "failed": failed,
+            "failed_records": failed_records,
             "store_count": len(store_docs),
             "non_consolidated_count": non_consolidated_count,
             "non_consolidated": non_consolidated_count,
@@ -365,18 +645,6 @@ def run_ingest(
             "invalid_ratio": invalid_ratio,
         }
     )
-
-    exit_code = 0
-    if parse_error is not None:
-        exit_code = 1
-    elif total == 0:
-        report["errors"].append(f"No documents emitted for source '{src_id}'")
-        exit_code = 1
-    elif (invalid / total) > threshold:
-        report["errors"].append(
-            f"Invalid document ratio {invalid / total:.4f} exceeds threshold {threshold:.4f}"
-        )
-        exit_code = 1
 
     report["status"] = "ok" if exit_code == 0 else "error"
     store.save_report(report)
