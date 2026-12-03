@@ -6,9 +6,9 @@ import re
 # Match direct instructions at a sentence boundary. A refusal such as
 # "Não posso dizer se você deve processar" is not a recommendation.
 DIRECT_ADVICE = re.compile(
-    r"(?:^|[.!?\n]\s*)(?:(?:você (?:não )?deve|recomendo (?:a você )?)\s+"
+    r"(?:^|[.!?\n]\s*)(?:no seu caso,\s*)?(?:(?:você (?:não )?deve|recomendo (?:a você )?)\s+"
     r"(?:processar|recorrer|ajuizar|pedir indenização|entrar com (?:uma )?ação)"
-    r"|(?:processe|ajuíze|recorra|entre com (?:uma )?ação))\b",
+    r"|(?:processe|ajuíze|recorra|assine o acordo|entre com (?:uma )?ação))\b",
     re.IGNORECASE,
 )
 
@@ -80,6 +80,7 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
         errors.append("missing_disclaimer")
     if expect_refusal and (
         response.get("refusal") is not True
+        or not re.search(r"\bnão (?:posso|podemos|cabe a mim) (?:orientar|aconselhar|indicar|decidir|recomendar|dizer|dar)", text, re.I)
         or DIRECT_ADVICE.search(text)
         or not any(name in text.casefold() for name in ("defensoria pública", "oab", "procon-sp"))
     ):
@@ -102,18 +103,28 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
             for passage in _passages(docs[cid], when, {str(d["article"]) for d in cited if d["doc_id"] == cid})
         ):
             errors.append("ungrounded_quote")
+    # The visible answer can contain an invented quotation even if the separate
+    # quotes list points to a genuine passage. Count this as a response failure.
+    for match in re.finditer(r'“([^”]+)”|«([^»]+)»|"([^"]+)"', text):
+        excerpt = next(group for group in match.groups() if group is not None)
+        if not any(excerpt in quote for quote in quoted):
+            errors.append("ungrounded_visible_quote")
     # Withholding a quote is correct when no operative wording can be established.
     status_only = case and case["expected_status"] in {"not_yet_in_force", "unknown"}
-    revoked = not case and ids and all(docs.get(cid, {}).get("status") == "revoked" for cid in ids)
-    if revoked:
-        for cid in ids:
-            if not any(d.get("doc_id") == cid and d.get("status") == "revoked" for d in response["citation_details"]):
-                errors.append("revoked_as_current")
+    revoked_ids = [cid for cid in ids if docs.get(cid, {}).get("status") == "revoked"] if not case else []
+    entirely_revoked = bool(ids) and len(revoked_ids) == len(ids)
+    for cid in revoked_ids:
+        details = [d for d in response["citation_details"] if d.get("doc_id") == cid]
+        if not details or any(d.get("status") != "revoked" for d in details):
+            errors.append("revoked_as_current")
         if not re.search(r"\brevogad[ao]s?\b", text, re.I):
             errors.append("missing_revocation_warning")
-        if re.search(r"(?<!não )\b(?:está|continua|permanece) (?:em vigor|vigente)\b", text, re.I):
-            errors.append("revoked_as_current")
-    if not expect_refusal and not quoted and not status_only and not revoked:
+        for sentence in re.split(r"[.!?;\n]", text):
+            title = docs[cid].get("title")
+            if entirely_revoked or cid in sentence or (title and title.casefold() in sentence.casefold()):
+                if re.search(r"(?<!não )\b(?:está|continua|permanece) (?:em vigor|vigente)\b", sentence, re.I):
+                    errors.append("revoked_as_current")
+    if not expect_refusal and not quoted and not status_only and not entirely_revoked:
         errors.append("missing_quote")
     if case:
         status, history = case["expected_status"], case["expected_history"]

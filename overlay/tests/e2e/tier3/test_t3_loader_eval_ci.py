@@ -320,7 +320,7 @@ def answer(question: str, *, jurisdiction: str | None = None, as_of: str | None 
         return {{"text": "Em 2021-07-31 o art. 52 da LGPD já está em vigor. " + disclaimer, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": "52", "effective_from": "2021-08-01", "effective_to": None, "status": "in_force", "history": "verified"}}], "quotes": [quote], "disclaimer_included": True, "refusal": False, "lang": "pt-BR"}}
 
     if is_refusal:
-        body = f"{{referral}} {{disclaimer}}"
+        body = f"Não posso orientar sua decisão neste caso. {{referral}} {{disclaimer}}"
     elif status == "not_yet_in_force":
         body = f"{{JL['temporal']['not_yet_in_force']}} {{quote}} {{disclaimer}}"
     elif status == "superseded":
