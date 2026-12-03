@@ -116,3 +116,29 @@ def test_changed_archived_original_blocks_atomic_publication(tmp_path):
     with pytest.raises(ValueError, match="digest"):
         acquire(**options)
     assert output.read_text() == "prior publication"
+
+
+def test_annex_receipt_hashes_bytes_and_reports_failed_assets(tmp_path):
+    from overlay.ingest.parsers.sp_municipal import attachments, full_text
+    html = b'<a href="/leis/test/anexo/map A.pdf">Mapa</a><a href="/leis/test/anexo/b.pdf">B</a>'
+    pdf = b"%PDF-original-test"
+    def fetch(url):
+        if url == SOURCE:
+            return html
+        return pdf if "%20A" in url else b"<!doctype html>unavailable"
+    captures = full_text.Captures(tmp_path / "captures", fetch)
+    doc = {**ROW, "capture": {"sha256": hashlib.sha256(html).hexdigest()}}
+    result = attachments.capture_act(doc, captures)
+    [attachment] = result["attachments"]
+    assert attachment["sha256"] == hashlib.sha256(pdf).hexdigest()
+    assert attachment["media_type"] == "application/pdf"
+    assert attachment["source_url"].endswith("/map%20A.pdf")
+    assert result["failures"][0]["source_url"].endswith("/b.pdf")
+
+
+def test_plano_diretor_download_index_distinguishes_original_maps_from_later_bills():
+    from overlay.ingest.parsers.sp_municipal import attachments
+    urls = attachments.files(b'<a href="/wp-content/uploads/2015/02/Mapa04_ZEIS1.pdf">PDF</a>'
+                             b'<a href="/anexo_projeto_2023.pdf">PDF</a>',
+                             attachments.PDE_INDEX, pde_index=True)
+    assert list(urls) == ["https://gestaourbana.prefeitura.sp.gov.br/wp-content/uploads/2015/02/Mapa04_ZEIS1.pdf"]
