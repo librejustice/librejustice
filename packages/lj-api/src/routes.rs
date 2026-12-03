@@ -2040,6 +2040,45 @@ async fn legi_article_public(
             );
             Ok(with_cache(CACHE_DECISION, article))
         }
+        Err(err @ ApiError::NoVersionAtDate(_)) if url_juris(&juris) == Some("BR") => {
+            let Some(day) = q.as_of.as_deref() else {
+                return Err(err);
+            };
+            let current = article_public(&state, &code, Some("BR"), &num, None).await?;
+            let Some(observed) = current.valid_from.as_deref() else {
+                return Err(err);
+            };
+            // The overlay importer explicitly marks snapshot-only articles. A gap in
+            // an ordinary versioned article must retain its upstream semantics.
+            let marker = format!("Redação observada na fonte em {observed}. ");
+            if day >= observed
+                || current.versions.len() != 1
+                || !current
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.starts_with(&marker))
+            {
+                return Err(err);
+            }
+            api_read(
+                &state,
+                user_id.as_deref(),
+                &headers,
+                &uri,
+                lj_dtos::ReadKind::Article,
+                &current.url,
+            );
+            Ok(with_cache(
+                CACHE_DECISION,
+                serde_json::json!({
+                    "code": current.code, "number": current.number, "title": current.title,
+                    "url": current.url, "source_url": current.source_url, "note": current.note,
+                    "as_of": day, "observed_on": observed, "history": "unavailable",
+                    "status": "unknown", "text": null, "valid_from": null, "valid_to": null,
+                    "versions": [],
+                }),
+            ))
+        }
         Err(ApiError::NotFound) => {
             let read = (user_id.as_deref(), &headers, &uri);
             section_public(
