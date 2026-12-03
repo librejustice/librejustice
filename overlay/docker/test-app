@@ -44,5 +44,8 @@ for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "redactor/htr
         assert response.read(1)
 request = Request(base + "/api/overlay/answer", data=json.dumps({"question":"Lei 99999?"}).encode(),
                   headers={"Content-Type":"application/json"})
-assert json.load(urlopen(request))["refusal"] is True
+reply = json.load(urlopen(request))
+assert reply["lang"] == "pt-BR" and reply["citations"] == [] and "Não encontrei" in reply["text"]
+metadata = json.load(urlopen(base + "/.well-known/oauth-protected-resource"))
+assert metadata["resource"].endswith("/mcp") and "mcp" in metadata["scopes_supported"]
 PY

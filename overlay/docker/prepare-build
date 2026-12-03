@@ -16,3 +16,7 @@ fi
 mise install uv node
 mkdir -p "$LIBREJUSTICE_STATE_DIR"
 mise run build-app
+# cargo-leptos copies public/ into the site. Verify every original file,
+# including the generated models, fonts, CMaps, skill archives and licenses.
+(cd packages/lj-web/public && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/public.sha256
+(cd target/site && sha256sum --check --quiet /tmp/public.sha256)

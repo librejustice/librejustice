@@ -6,6 +6,7 @@ x-build: &overlay-build
     UPSTREAM_IMAGE: jl-brazil-upstream:${JL_BUILD_COMMIT:?set JL_BUILD_COMMIT to the packaged revision}
 services:
   app:
+    command: ["/bin/sh", "-ec", "check-runtime && exec lj-server"]
     build: *overlay-build
     image: jl-brazil:${JL_BUILD_COMMIT}
     environment:
