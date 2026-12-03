@@ -126,12 +126,12 @@ async fn use_native_evidence(
     let quote = reply["quotes"][0]["quote"]
         .as_str()
         .ok_or_else(missing_evidence)?;
+    let key = match detail["article_key"].as_str() {
+        Some(scoped) => scoped.to_owned(),
+        None => lj_norm::article_key::identity_key(article),
+    };
     let row = repo
-        .law_article_at_date(
-            doc_id,
-            &lj_norm::article_key::identity_key(article),
-            Some(date),
-        )
+        .law_article_at_date(doc_id, &key, Some(date))
         .await
         .map_err(|_| ApiError::Unavailable("overlay index unavailable".into()))?
         .ok_or_else(missing_evidence)?;
