@@ -11,7 +11,7 @@ import yaml
 
 from overlay.tests.e2e.harness import import_target, run_overlay_cli
 
-ALLOWED_CORE_FILES_16 = (
+ALLOWED_CORE_FILES_17 = (
     "Cargo.toml",
     "packages/lj-norm/src/jurisdictions.rs",
     "packages/lj-norm/src/referential_labels.rs",
@@ -28,6 +28,7 @@ ALLOWED_CORE_FILES_16 = (
     "packages/lj-web/src/jurisdiction.rs",
     "packages/lj-web/src/app.rs",
     "apps/lj-server/src/main.rs",
+    "apps/lj-ingest/src/pipeline/slugs.rs",
 )
 
 
@@ -144,7 +145,7 @@ def test_t1_f9_merge_dry_run_clean_in_isolated_git_repo(
     assert _git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode != 0
 
 
-def test_t1_f9_core_diff_guard_allows_overlay_and_16_core_files(
+def test_t1_f9_core_diff_guard_allows_overlay_and_17_core_files(
     repo_root: Path, overlay_root: Path, tmp_path: Path
 ) -> None:
     guard_script = _find_core_diff_guard(overlay_root / "ci")

@@ -28,6 +28,7 @@ allowed_core_files:
   - packages/lj-web/src/jurisdiction.rs
   - packages/lj-web/src/app.rs
   - apps/lj-server/src/main.rs
+  - apps/lj-ingest/src/pipeline/slugs.rs
 ```
 
 *(Note: `.github/workflows/ci.yml` is owned by Session S9 and created outside core crates; `overlay/` and `docs/overlay/` are overlay paths.)*
@@ -35,6 +36,10 @@ allowed_core_files:
 ## Landing route amendment (2026-12-03, #73)
 
 The approved sixteenth path is limited to the reader landing redirect and its tests. The server chooses a jurisdiction before calling the web application. An overlay build must default to Brazil for an anonymous first visit and preserve supported reader preferences and country selections. Ordinary builds retain their French fallback.
+
+## Native import amendment (2026-12-03)
+
+The approved seventeenth path registers Brazil in the native importer’s alpha-3 country table. The real PostgreSQL import inserted the articles and then failed while generating their slugs. This registration lets the importer finish using the same country-code convention as its existing jurisdictions.
 
 ## Rationale (Go/No-Go Analysis)
 
