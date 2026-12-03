@@ -115,6 +115,26 @@ def retrieve(question, jurisdiction, store_dir):
     return best
 
 
+def observed_topic(article):
+    # Capture a descriptive noun phrase from the source's enumeration or
+    # statement of scope, never the list of obligations that follows it.
+    phrase = re.search(
+        r"\b(?:seguintes|dispõe sobre|trata d[aeo]|estabelece regras para)\s+([^:;.\n]+)",
+        article["text"],
+        re.IGNORECASE,
+    )
+    if phrase:
+        subject = re.split(
+            r"[,()]|\b(?:aplicáveis|previst[oa]s?|disciplinad[oa]s?|que|deverá|será)\b",
+            phrase[1],
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip()
+        if 1 <= len(subject.split()) <= 8:
+            return subject
+    return None
+
+
 def evidence(doc, article, when, historical):
     history = article.get("history", "unavailable")
     detail = dict(
@@ -197,6 +217,8 @@ def answer(question, *, jurisdiction=None, as_of=None, store_dir=None):
         if quote:
             result["quotes"].append({"doc_id": doc["id"], "quote": quote})
             parts.append(quote)
+        elif topic := observed_topic(article):
+            parts.append(f"A cópia consultada menciona {topic}.")
         if detail["status"] in MESSAGES["temporal"]:
             parts.append(MESSAGES["temporal"][detail["status"]])
         if detail["status"] == "revoked":
