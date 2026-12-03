@@ -2,6 +2,8 @@
 
 Run these checks from a clean clone of the **top PR** in [stack 24](https://github.com/arthrod/librejustice/stack/24). The fork’s default branch and the original handoff branch predate the implementation.
 
+[Acceptance results for the 71 plan criteria](feature_list.json)
+
 ## Offline replay
 
 Fetch the upstream comparison ref and build the test image while networking is available. The image contains the pinned parser dependencies, Rust toolchain, rustfmt and actionlint.
