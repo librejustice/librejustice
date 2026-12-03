@@ -262,7 +262,7 @@ mod tests {
             serde_json::json!({"question":"Q", "as_of":"2024-2-9"}),
             serde_json::json!({"question":"Q", "jurisdiction":"br.rj.estadual"}),
         ] {
-            let request = serde_json::from_value(payload).unwrap();
+            let request: Question = serde_json::from_value(payload).unwrap();
             assert!(matches!(request.validate(), Err(ApiError::BadRequest(_))));
         }
     }
