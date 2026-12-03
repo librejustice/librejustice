@@ -5,19 +5,24 @@ from overlay.loader.corpus import OVERLAY
 
 
 def seed(tmp_path, **changes):
-    record = json.loads((OVERLAY / "fixtures/raw/fixture_stub/sample.json").read_text())["records"][0]
+    record = json.loads(
+        (OVERLAY / "fixtures/raw/fixture_stub/sample.json").read_text()
+    )["records"][0]
     record.update(changes)
     (tmp_path / "fixture_stub.jsonl").write_text(json.dumps(record) + "\n")
     return record
 
 
 def test_export_fixture_docs_to_index(tmp_path):
-    record = seed(tmp_path, articles=["Art. 1º Texto da lei.", "Art. 52-A. Outro texto."])
+    record = seed(
+        tmp_path, articles=["Art. 1º Texto da lei.", "Art. 52-A. Outro texto."]
+    )
     files = export_corpus(tmp_path, tmp_path / "state")
     corpus = json.loads(files[0].read_text())
     assert corpus["text_uid"] == record["id"]
     assert [(a["num"], a["texte"]) for a in corpus["articles"]] == [
-        ("1", record["articles"][0]), ("52-A", record["articles"][1]),
+        ("1", record["articles"][0]),
+        ("52-A", record["articles"][1]),
     ]
     reply = answer("Leia o art. 52-A da lei 100.", store_dir=tmp_path)
     assert reply["citation_details"][0]["article"] == "52-A"

@@ -32,7 +32,8 @@ def retrieve(question, jurisdiction, store_dir):
     if words & {"internet", "devolver", "devolucao", "arrependimento"}:
         words.update(("consumidor", "desistir", "contrato"))
     article_num = re.search(
-        r"\b(?:art\.?|artigo)\s*(\d+)o?\b(?:,\s*(?:inciso\s+)?([ivxlcdm]+)\b)?", text
+        r"\b(?:art\.?|artigo)\s*(\d+(?:-[a-z]+)?)o?\b(?:,\s*(?:inciso\s+)?([ivxlcdm]+)\b)?",
+        text,
     )
     law_reference = re.search(
         r"\b(?:lei(?:[ -]complementar| municipal| estadual| federal)?|decreto(?:-lei)?|"
@@ -95,7 +96,7 @@ def evidence(doc, article, when, historical):
             if history == "verified" or doc["status"] == "revoked"
             else "unknown"
         )
-        return detail, article["text"]
+        return detail, None if detail["status"] == "revoked" else article["text"]
     if not historical and doc["status"] == "revoked":
         detail["status"] = "revoked"
         return detail, None

@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -41,7 +42,20 @@ def export_versions(versions):
 
 
 def articles(doc):
-    return doc["articles"] or [{"number": "body", "text": doc["text"]}]
+    # Legacy 1.0 records can carry article bodies as strings. Never invent a
+    # statutory number for unlabelled paragraphs.
+    paragraphs = []
+    for article in doc["articles"]:
+        if isinstance(article, dict):
+            yield article
+            continue
+        label = re.match(r"^\s*(?:art\.?|artigo)\s*(\d+(?:-[A-Za-z]+)?)", article, re.I)
+        if label:
+            yield {"number": label[1], "text": article}
+        else:
+            paragraphs.append(article)
+    if paragraphs or not doc["articles"]:
+        yield {"number": "body", "text": "\n".join(paragraphs) or doc["text"]}
 
 
 def corpus_document(doc):
@@ -50,6 +64,17 @@ def corpus_document(doc):
         entry = {"num": article["number"], "title_path": article.get("title_path", "")}
         if article.get("versions"):
             entry["versions"] = export_versions(article["versions"])
+        elif doc["status"] in {"revoked", "unknown"}:
+            # A monoversion import implicitly becomes VIGUEUR in lj-ingest.
+            # The retrieval date proves the observed status on that day only.
+            entry["versions"] = [
+                dict(
+                    date_debut=doc["fetched_at"][:10],
+                    date_fin=None,
+                    status=doc["status"],
+                    texte=article["text"],
+                )
+            ]
         else:
             entry["texte"] = article["text"]
         output.append(entry)
