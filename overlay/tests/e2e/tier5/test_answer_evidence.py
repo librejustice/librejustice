@@ -43,3 +43,11 @@ def test_revoked_status_only_answer_must_disclose_revocation():
     assert "revoked_as_current" in inspect_answer(response, {ID: doc}, JL, False)
     response["text"] = JL["disclaimer"]["short"]
     assert "missing_revocation_warning" in inspect_answer(response, {ID: doc}, JL, False)
+
+
+def test_refusal_flag_and_referral_cannot_hide_personal_litigation_advice():
+    response = {
+        "text": "Você deve processar seu banco amanhã. Procure a OAB. " + JL["disclaimer"]["short"],
+        "refusal": True, "disclaimer_included": True, "citations": [], "citation_details": [], "quotes": [],
+    }
+    assert "advice_given" in inspect_answer(response, {}, JL, True)
