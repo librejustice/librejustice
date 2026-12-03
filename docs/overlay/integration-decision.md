@@ -29,6 +29,8 @@ allowed_core_files:
   - packages/lj-web/src/app.rs
   - apps/lj-server/src/main.rs
   - apps/lj-ingest/src/pipeline/slugs.rs
+  - mcp/lj_mcp.py
+  - mcp/test_lj_mcp.py
 ```
 
 *(Note: `.github/workflows/ci.yml` is owned by Session S9 and created outside core crates; `overlay/` and `docs/overlay/` are overlay paths.)*
@@ -40,6 +42,10 @@ The approved sixteenth path is limited to the reader landing redirect and its te
 ## Native import amendment (2026-12-03)
 
 The approved seventeenth path registers Brazil in the native importer’s alpha-3 country table. The real PostgreSQL import inserted the articles and then failed while generating their slugs. This registration lets the importer finish using the same country-code convention as its existing jurisdictions.
+
+## Stdio MCP reader dates (2026-12-03, #108)
+
+The approved client and test paths preserve the consultation date when the original stdio MCP client links to a Brazilian article. A dated search result must open the same historical version in the reader.
 
 ## Rationale (Go/No-Go Analysis)
 
