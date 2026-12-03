@@ -343,8 +343,8 @@ def test_pre_1988_gap_fill_and_status_derivation(
     )
     monkeypatch.setattr(
         official_sources,
-        "fetch_senado_publication_html",
-        lambda doc_id, id_binario, cache_dir=None: fake_htmls[(doc_id, id_binario)],
+        "fetch_senado_publication_bytes",
+        lambda doc_id, id_binario, cache_dir=None: fake_htmls[(doc_id, id_binario)].encode(),
     )
 
     clt_doc = official_sources.fetch_and_parse_urn(clt_urn, manifest, cache_dir=tmp_path)

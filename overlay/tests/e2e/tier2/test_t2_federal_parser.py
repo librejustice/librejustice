@@ -218,8 +218,8 @@ def test_t2_f3_failed_core_set_recorded_in_failed_bucket(
     monkeypatch.setattr(federal.official_sources, "fetch_senado_urn_xml", _xml_or_fail)
     monkeypatch.setattr(
         federal.official_sources,
-        "fetch_senado_publication_html",
-        lambda _doc_id, _id_bin, cache_dir=None: lgpd_html,
+        "fetch_senado_publication_bytes",
+        lambda _doc_id, _id_bin, cache_dir=None: lgpd_html.encode(),
     )
     monkeypatch.setattr(
         federal.official_sources,
