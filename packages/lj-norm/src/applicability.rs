@@ -129,6 +129,7 @@ pub fn journal_place(code: &str) -> &'static str {
         "RO" => "CH",
         "CG" => "CA",
         "JORADP" => "DZ",
+        "DJE-STJ" => "BR",
         "JORS" => "SN",
         "JORT" => "TN",
         "BO-CIMA" => "CIMA",
