@@ -132,10 +132,16 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
             for (body,) in rows:
                 line = zlib.decompress(body)
                 doc = json.loads(line)
-                with gzip.open(captures.path(doc["source_url"]), "rb") as source:
-                    digest = hashlib.file_digest(source, "sha256").hexdigest()
-                if digest != doc["capture"]["sha256"]:
-                    raise ValueError(f"Original capture digest changed for {doc['id']}")
+                sources = [(doc["source_url"], doc["capture"]["sha256"])]
+                if receipt := doc.get("original_facsimile"):
+                    sources.append((receipt["catalogue_url"], receipt["catalogue_sha256"]))
+                    if "prefeitura_url" in receipt:
+                        sources.append((receipt["prefeitura_url"], receipt["prefeitura_sha256"]))
+                for source_url, expected_hash in sources:
+                    with gzip.open(captures.path(source_url), "rb") as source:
+                        digest = hashlib.file_digest(source, "sha256").hexdigest()
+                    if digest != expected_hash:
+                        raise ValueError(f"Original capture digest changed for {doc['id']}: {source_url}")
                 yield line
 
         if not report["pending"] and not report["failed"]:
