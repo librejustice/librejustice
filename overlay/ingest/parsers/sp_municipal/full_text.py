@@ -3,6 +3,7 @@ from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import re
@@ -71,7 +72,14 @@ class Captures:
         # Multiple IDs may refer to the same publication.
         with NamedTemporaryFile(dir=directory, delete=False) as temp:
             temp.write(gzip.compress(data, compresslevel=1, mtime=0))
-        Path(temp.name).replace(path)
+        try:
+            os.link(temp.name, path)
+        except FileExistsError:
+            # A second process fetched this URL concurrently. Both documents must
+            # cite the same bytes retained for this immutable snapshot.
+            return gzip.decompress(path.read_bytes())
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
         return data
 
 

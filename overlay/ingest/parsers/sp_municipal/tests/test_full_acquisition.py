@@ -313,3 +313,19 @@ def test_interrupted_scan_resumes_at_first_unfinished_page(tmp_path, monkeypatch
         pdf_text.scanned(buf.getvalue(), cache_dir=tmp_path)
     assert pdf_text.scanned(buf.getvalue(), cache_dir=tmp_path) == ["Page 1", "Page 2"]
     assert rendered == [1, 2, 2]
+
+
+def test_overlapping_reader_and_annex_worker_keep_one_official_response(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from overlay.ingest.parsers.sp_municipal import full_text
+    pending = Barrier(2)
+    def reader(content):
+        def fetch(_):
+            pending.wait(timeout=10)
+            return content
+        return full_text.Captures(tmp_path, fetch).read(SOURCE)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(reader, [b"time one", b"time two"])
+    assert first == second
+    assert first == full_text.Captures(tmp_path, lambda _: pytest.fail("unnecessary fetch")).read(SOURCE)
