@@ -22,7 +22,9 @@ cp -R infra/pg-conf "$state/pg-conf"
 "${compose[@]}" exec -T app python3 - <<'PY'
 import json
 import time
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import urlopen, Request
 from urllib.error import URLError
 base = "http://127.0.0.1:8300"
@@ -34,14 +36,40 @@ for attempt in range(90):
         if attempt == 89:
             raise
         time.sleep(1)
+class LandingPage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.language = None
+        self.assets = set()
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if tag == "html":
+            self.language = attrs.get("lang")
+        if tag in {"link", "script"}:
+            path = urlsplit(attrs.get("href") or attrs.get("src") or "").path
+            if path.startswith("/pkg/"):
+                self.assets.add(path)
+
+with urlopen(base + "/") as response:
+    assert urlsplit(response.url).path == "/br", response.url
+    page = LandingPage()
+    page.feed(response.read().decode())
+assert page.language == "pt-BR", page.language
 html = urlopen(base + "/redact").read().decode()
 for line in Path("/usr/local/bin/hash.txt").read_text().splitlines():
     kind, digest = line.split()
     name = f"lj-web.{digest}.{kind.rstrip(':')}"
     if name not in html:
         raise ValueError(f"SSR missing {name}")
-    with urlopen(base + "/pkg/" + name) as response:
-        assert response.read(1)
+    path = "/pkg/" + name
+    assert path in page.assets, f"Brazilian homepage missing {path}"
+    with urlopen(base + path) as response:
+        media = response.headers.get_content_type()
+        assert media in {"css:": {"text/css"}, "js:": {"text/javascript", "application/javascript"},
+                         "wasm:": {"application/wasm"}}[kind], (path, media)
+        prefix = response.read(4)
+        assert prefix == b"\x00asm" if kind == "wasm:" else bool(prefix)
 for asset in ("redactor/lj_redact_bg.wasm", "ocr/fra.traineddata", "redactor/htr/models/laia.onnx"):
     with urlopen(base + "/" + asset) as response:
         assert response.read(1)
