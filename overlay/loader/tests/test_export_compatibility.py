@@ -68,3 +68,11 @@ def test_unavailable_wording_names_recorded_topic_without_supplying_operative_qu
     assert reply["quotes"] == []
     assert "I - registro" not in reply["text"]
     assert reply["citation_details"][0]["status"] == "unknown"
+
+
+def test_topic_can_come_from_a_scope_phrase_without_an_enumeration(tmp_path):
+    text = "Art. 4º Os registros ficam sujeitos às medidas de proteção."
+    seed(tmp_path, articles=[{"number": "4", "text": text}], text=text)
+    reply = answer("Qual era o art. 4 da Lei 100?", store_dir=tmp_path, as_of="2001-02-03")
+    assert "A cópia consultada menciona medidas de proteção." in reply["text"]
+    assert not reply["quotes"]
