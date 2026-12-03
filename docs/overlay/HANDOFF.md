@@ -1,5 +1,7 @@
 # Justiça Livre overlay — Handoff
 
+The implementation continued from the baseline below in [stack 24](https://github.com/arthrod/librejustice/stack/24). See [Docker verification](TEST_READY.md) for the integrated candidate and [issue 17](https://github.com/arthrod/librejustice/issues/17) for the review order.
+
 _Last updated: 2026-12-03 · Branch `jl/s3-am1-01-tests` · pushed to `origin`_
 
 This handoff covers where the Justiça Livre pt-BR overlay stands and what to do next. The source of truth for scope and acceptance criteria is [`PLAN(1).md`](../../PLAN(1).md), which covers sessions S1–S10 plus Amendment 1. [`alternative_plan.md`](../../alternative_plan.md) is the earlier "official sources + deterministic release gates" plan. Amendment 1 folded it into the main plan: dated lookups, three-bucket accounting and reproducible captures.
