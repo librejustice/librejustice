@@ -54,3 +54,19 @@ directory when acquiring a newly published inventory snapshot.
 
 A captured HTTP response still requires normalization and identity checks before
 it counts as a full text.
+
+For Docker Desktop, keep the live SQLite WAL ledger on a named Linux volume,
+mount the archive directory separately, and set `JL_ALESP_DATABASE` to the
+ledger path in every container. This keeps WAL locking on one filesystem.
+Build the text image from this directory with
+`docker build -t jl-alesp-text .`. Run
+`python -m overlay.ingest.parsers.sp_estadual.assets /persistent/alesp --follow`
+alongside the downloader to archive linked annexes and transcribe scans.
+Every accepted attachment retains its URL, digest, and extraction method.
+Pages below the OCR threshold stay available as raw evidence for review.
+
+Set `JL_ALESP_ACQUISITION_DIR=/persistent/alesp` on the normal
+`python -m overlay.ingest.core --source sp_estadual` command to enrich XML
+inventory records with captured, independently identified bodies. The explicit
+`python -m overlay.ingest.parsers.sp_estadual.normalize ARCHIVE INVENTORY_JSONL OUTPUT_JSONL`
+command atomically materializes the same enrichment outside the shared ingester.
