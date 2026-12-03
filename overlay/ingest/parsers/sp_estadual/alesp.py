@@ -12,6 +12,7 @@ import unicodedata
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from html.parser import HTMLParser
@@ -44,16 +45,19 @@ ALESP_NORMA_URL = "https://www.al.sp.gov.br/norma/{id_norma}"
 LEXML_RESOLVER_URL = "https://www.lexml.gov.br/urn/{urn}"
 
 DEFAULT_ID_TIPO_MAP: dict[str, str] = {
-    "1": "decreto",
+    "1": "decreto.lei.complementar",
     "2": "lei.complementar",
-    "3": "decreto.lei",
-    "4": "decreto.legislativo",
-    "5": "resolucao",
-    "6": "emenda.constitucional",
-    "7": "ato.das.disposicoes.transitorias",
-    "8": "decreto",
+    "3": "decreto",
     "9": "lei",
-    "10": "lei.delegada",
+    "12": "decisao.da.mesa",
+    "14": "resolucao",
+    "19": "resolucao.da.alesp",
+    "21": "ato.da.mesa",
+    "22": "ato.do.presidente",
+    "23": "decisao.do.presidente",
+    "25": "decreto.lei",
+    "28": "decreto.legislativo",
+    "55": "emenda.constitucional",
     "59": "constituicao",
 }
 
@@ -1659,6 +1663,15 @@ def parse_alesp_normas_xml(
         if id_norma:
             doc_rec["id_norma"] = id_norma
         documents.append(doc_rec)
+
+    # Separate official records that share a type, signature date and number.
+    # Give each ambiguous member a stable source ID regardless of XML order.
+    key_counts = Counter(doc["id"] for doc in documents)
+    for doc in documents:
+        if key_counts[doc["id"]] > 1 and doc.get("id_norma"):
+            doc["id"] = (
+                f"urn:jl:sp_estadual:{doc['doc_type']}:{doc['date']};{doc['id_norma']}"
+            )
 
     return InventoryResult(
         inventory_count=inventory_count,

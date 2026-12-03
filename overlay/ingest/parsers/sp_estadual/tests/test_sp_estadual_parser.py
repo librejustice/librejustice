@@ -618,3 +618,20 @@ def test_live_manifest_pilot_and_measured_index(monkeypatch):
     for day, status in [("2003-07-26", "superseded"), ("2003-07-27", "in_force")]:
         assert alesp.resolve_article_at(docs["8716"], "6", day)["status"] == status
     assert count_index(manifest) == result.inventory_count == 5
+
+
+def test_distinct_alesp_decrees_with_same_number_and_signature_date():
+    from overlay.ingest.parsers.sp_estadual import parse_inventory
+
+    rows = [
+        f"<norma><idNorma>{key}</idNorma><idTipo>3</idTipo><numero>16308</numero>"
+        "<data>1980-12-04</data></norma>"
+        for key in ("71177", "71178")
+    ]
+    def identities(entries):
+        result = parse_inventory("<normas>" + "".join(entries) + "</normas>", _load_manifest())
+        return {(doc["id_norma"], doc["id"], doc["doc_type"]) for doc in result.documents}
+
+    expected = {(key, f"urn:jl:sp_estadual:decreto:1980-12-04;{key}", "decreto")
+                for key in ("71177", "71178")}
+    assert identities(rows) == identities(reversed(rows)) == expected
