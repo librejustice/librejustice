@@ -34,3 +34,19 @@ def test_municipal_checkpoint_rejects_wrong_completed_identity(tmp_path):
     root = municipal(tmp_path, {"id": "law"}, "full_text", zlib.compress(b'{"id":"other"}'))
     with pytest.raises(ValueError, match="identity"):
         list(update.municipal_rows(root))
+
+
+def test_facsimile_needs_matching_publisher_bytes(tmp_path):
+    import gzip
+    raw = b"%PDF-original"
+    compressed = tmp_path / "original.gz"
+    compressed.write_bytes(gzip.compress(raw))
+    receipt = {"id": "law", "media_type": "application/pdf", "pages": 1,
+               "source_url": "https://www.saopaulo.sp.leg.br/file.pdf",
+               "catalogue_url": "https://www.saopaulo.sp.leg.br/catalogue",
+               "catalogue_sha256": "1" * 64, "sha256": hashlib.sha256(raw).hexdigest(),
+               "capture_path": "original.gz"}
+    update.verify_facsimile(tmp_path, receipt, "law")
+    compressed.write_bytes(gzip.compress(b"different"))
+    with pytest.raises(ValueError, match="digest"):
+        update.verify_facsimile(tmp_path, receipt, "law")

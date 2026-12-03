@@ -77,6 +77,8 @@ def audit_source(source, store, baseline, gaps):
         gap("missing_inventory_id", identifier)
     if not expected or not seen:
         gap("empty_inventory")
+    if report.get("pending_annex_checks") or report.get("failed_annex_checks"):
+        gap("annex_checks_incomplete")
     count = report.get("inventory_count")
     if (report.get("source_id") != source or report.get("status") != "ok"
             or report.get("store_count") != len(seen)

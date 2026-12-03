@@ -4,11 +4,12 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
+import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -40,19 +41,52 @@ def json_rows(path):
             yield json.loads(line)
 
 
-def municipal_rows(root):
+def verified_gzip(state, receipt):
+    relative = Path(receipt["capture_path"])
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"Invalid relative capture path: {relative}")
+    with gzip.open(state / relative, "rb") as raw:
+        if hashlib.file_digest(raw, "sha256").hexdigest() != receipt["sha256"]:
+            raise ValueError(f"Publication digest mismatch: {relative}")
+
+
+def verify_facsimile(state, receipt, identifier):
+    relative = Path(receipt["capture_path"])
+    if (relative.is_absolute() or ".." in relative.parts or receipt["id"] != identifier
+            or receipt["media_type"] != "application/pdf" or receipt["pages"] < 1
+            or not re.fullmatch("[a-f0-9]{64}", receipt["catalogue_sha256"])):
+        raise ValueError(f"Invalid municipal facsimile receipt: {identifier}")
+    verified_gzip(state, receipt)
+
+
+def municipal_rows(root, *, include_receipts=True):
     inventory = root / "inventory.jsonl"
     path = root / "acquisition/state.sqlite"
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=60)) as db:
         db.execute("BEGIN")
         if db.execute("SELECT digest FROM snapshot").fetchone() != (digest(inventory),):
             raise ValueError("Municipal checkpoint inventory digest mismatch")
+        annexes = {path.stem: path for path in (root / "acquisition/attachments").glob("*/*.json")}
+        receipts = {path.stem: path for path in (root / "acquisition/facsimiles").glob("*/*.json")}
         for identifier, item, status, body, error in db.execute("SELECT id,item,status,body,error FROM acts ORDER BY rowid"):
             doc = json.loads(zlib.decompress(body) if status == "full_text" else item)
             if doc["id"] != identifier:
                 raise ValueError(f"Municipal checkpoint identity mismatch: {identifier}")
+            key = hashlib.sha256(identifier.encode()).hexdigest()
+            if include_receipts and key in annexes:
+                annex = json.loads(annexes[key].read_text())
+                if annex["id"] != identifier or annex["source_sha256"] != doc["capture"]["sha256"]:
+                    raise ValueError(f"Municipal attachment identity mismatch: {identifier}")
+                for attachment in annex["attachments"]:
+                    verified_gzip(root / "acquisition", attachment)
+                doc["annex_receipt"] = annex
             if status != "full_text":
                 doc["acquisition_status"] = status
+                receipt_path = receipts.get(key)
+                if include_receipts and receipt_path:
+                    receipt = json.loads(receipt_path.read_text())
+                    verify_facsimile(root / "acquisition", receipt, identifier)
+                    doc["facsimile"] = receipt
                 if error:
                     doc["text_acquisition_error"] = error
             yield doc
@@ -71,11 +105,13 @@ def worker_commands(args, source):
     if source == "sp_municipal":
         command = [ingest + "sp_municipal.acquire", "--inventory", args.city / "inventory.jsonl",
                    "--state", args.city / "acquisition", "--output", args.city / "full.jsonl",
-                   "--workers", str(args.workers)]
+                   "--workers", str(min(12, args.workers))]
+        if args.limit:
+            command += ["--limit", str(args.limit)]
         return [command + (["--retry-failed"] if args.retry else [])]
     if source == "sp_estadual":
         return [[ingest + "sp_estadual.acquire", args.state, "--workers", str(args.workers),
-                 *(["--retry-errors"] if args.retry else [])],
+                 *(["--retry-errors"] if args.retry else []), *(["--limit", str(args.limit)] if args.limit else [])],
                 [ingest + "sp_estadual.assets", args.state, "--workers", str(min(8, args.workers))],
                 [ingest + "sp_estadual.normalize", args.state, args.state / "inventory/sp_estadual.jsonl",
                  args.state / "current/sp_estadual.jsonl"]]
@@ -89,16 +125,57 @@ def refresh(args):
         folder.mkdir(parents=True, exist_ok=True)
         try:
             with lock(folder / "update.lock"):
+                receipt = {"source": source, "state": "running", "steps": []}
+                write_json(folder / "worker.json", receipt)
                 for command in worker_commands(args, source):
                     result = subprocess.run([sys.executable, "-m", *map(str, command)], check=False)
+                    receipt["steps"].append({"command": list(map(str, command)), "exit": result.returncode})
+                    if source == "sp_municipal" and (args.city / "acquisition/state.sqlite").exists():
+                        with TemporaryDirectory(dir=folder) as work:
+                            inventory = Path(work) / "accepted.jsonl"
+                            with inventory.open("w") as out:
+                                for doc in municipal_rows(args.city, include_receipts=False):
+                                    if doc.get("availability") == "full_text":
+                                        print(json.dumps(doc, ensure_ascii=False), file=out)
+                            annex_command = [sys.executable, "-m", "overlay.ingest.parsers.sp_municipal.attachments",
+                                             "--inventory", str(inventory), "--state", str(args.city / "acquisition")]
+                            annex = subprocess.run(annex_command, check=False)
+                            receipt["steps"].append({"command": annex_command[2:], "exit": annex.returncode})
+                            if annex.returncode:
+                                receipt["state"] = "failed"
+                                write_json(folder / "worker.json", receipt)
+                                raise RuntimeError("Municipal attachment capture failed")
                     if result.returncode:
+                        receipt["state"] = "failed"
+                        write_json(folder / "worker.json", receipt)
                         raise RuntimeError(f"{command[0]} exited {result.returncode}")
+                receipt["state"] = "finished"
+                write_json(folder / "worker.json", receipt)
         except (OSError, RuntimeError) as exc:
             failures[source] = str(exc)
     return failures
 
 
-def source_rows(args, source):
+def state_rows(args, stage):
+    # Snapshot the ledger inside Docker, where its WAL and SHM are accessible.
+    with TemporaryDirectory(dir=stage) as temp:
+        database = Path(temp) / "ledger.sqlite"
+        with closing(sqlite3.connect(args.state_ledger.resolve().as_uri() + "?mode=ro", uri=True)) as live:
+            live.execute("BEGIN")
+            live.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+            with closing(sqlite3.connect(database)) as frozen:
+                live.backup(frozen)
+        env = {**os.environ, "JL_ALESP_DATABASE": str(database)}
+        normalized = Path(temp) / "normalized.jsonl"
+        subprocess.run([sys.executable, "-m", "overlay.ingest.parsers.sp_estadual.normalize",
+                        str(args.state), str(args.state / "inventory/sp_estadual.jsonl"),
+                        str(normalized)], check=True, env=env, stdout=sys.stderr)
+        yield from json_rows(normalized)
+
+
+def source_rows(args, source, stage):
+    if source == "sp_estadual" and args.state_ledger:
+        return state_rows(args, stage), str(args.state_ledger)
     if source == "sp_municipal" and (args.city / "acquisition/state.sqlite").is_file():
         return municipal_rows(args.city), str(args.city / "acquisition/state.sqlite")
     if source == "sp_estadual" and (args.state / "current/sp_estadual.jsonl").is_file():
@@ -114,9 +191,9 @@ def materialize_source(args, stage, source):
     prior = json.loads((args.baseline / "reports" / f"{source}.json").read_text())
     manifest = yaml.safe_load((MANIFESTS / f"{source}.yaml").read_text())
     core = set(manifest.get("core_set") or [])
-    rows, origin = source_rows(args, source)
+    rows, origin = source_rows(args, source, stage)
     distinct, states, reasons = set(), Counter(), Counter()
-    full = count = 0
+    full = count = facsimiles = archived_parts = pending_annex_checks = failed_annex_checks = 0
     path = stage / f"{source}.jsonl"
     with path.open("x", encoding="utf-8") as out:
         for doc in rows:
@@ -125,6 +202,15 @@ def materialize_source(args, stage, source):
                 raise ValueError(f"{source}: duplicate or wrong-source identity {identifier}")
             distinct.add(identifier)
             count += 1
+            if doc.get("facsimile"):
+                facsimiles += 1
+            if source == "sp_municipal" and doc.get("availability") == "full_text" and doc.get("capture", {}).get("media_type") == "text/html":
+                receipt = doc.get("annex_receipt")
+                if receipt is None:
+                    pending_annex_checks += 1
+                else:
+                    archived_parts += len(receipt["attachments"])
+                    failed_annex_checks += len(receipt["failures"])
             reason = content_gap(doc)
             if reason:
                 reasons[reason] += 1
@@ -142,7 +228,9 @@ def materialize_source(args, stage, source):
                   missing_core_set=sorted(core - distinct), failed=evidence.get("failed", 0),
                   invalid=evidence.get("invalid", 0), duplicate=evidence.get("duplicate", 0),
                   updated=evidence.get("updated", 0), acquisition_states=dict(states),
-                  content_gaps=dict(reasons), baseline_sha256=digest(args.baseline / f"{source}.jsonl"),
+                  content_gaps=dict(reasons), facsimiles_without_full_text=facsimiles,
+                  archived_annexes=archived_parts, pending_annex_checks=pending_annex_checks,
+                  failed_annex_checks=failed_annex_checks, baseline_sha256=digest(args.baseline / f"{source}.jsonl"),
                   snapshot_sha256=digest(path), input=origin)
     if source == "sp_municipal" and Path(origin).suffix == ".sqlite":
         report["inventory_sha256"] = digest(args.city / "inventory.jsonl")
@@ -166,10 +254,18 @@ def assemble(args, failures):
     with lock(args.root / "snapshot.lock"), TemporaryDirectory(dir=snapshots) as temporary:
         stage = Path(temporary) / "store"
         (stage / "reports").mkdir(parents=True)
-        reports, audits = {}, {}
+        audits = {}
+        failures = dict(failures)
+        for source in SOURCES:
+            receipt = args.root / "workers" / source / "worker.json"
+            if receipt.is_file():
+                worker = json.loads(receipt.read_text())
+                if worker["state"] != "finished":
+                    failures.setdefault(source, worker)
+
         with (stage / "gaps.jsonl").open("x", encoding="utf-8") as gaps:
             for source in SOURCES:
-                reports[source] = materialize_source(args, stage, source)
+                materialize_source(args, stage, source)
                 audits[source] = audit_source(source, stage, args.baseline, gaps)
         complete = not failures and all(a["complete"] for a in audits.values())
         result = dict(complete=complete, snapshot=name, worker_failures=failures, sources=audits)
@@ -189,8 +285,12 @@ def main(argv=None):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--source", choices=SOURCES, action="append")
     parser.add_argument("--workers", type=int, choices=range(1, 17), default=4)
+    parser.add_argument("--state-ledger", type=Path, help="Read a consistent live ALESP SQLite backup, including its WAL")
+    parser.add_argument("--limit", type=int, help="Bound newly attempted state/city acts")
     parser.add_argument("--retry", action="store_true")
     args = parser.parse_args(argv)
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be positive")
     args.root.mkdir(parents=True, exist_ok=True)
     failures = refresh(args) if args.action == "update" else {}
     result = assemble(args, failures)
