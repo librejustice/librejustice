@@ -192,7 +192,7 @@ def test_t2_f11_core_diff_boundary_and_upstream_pr_doc(repo_root: Path) -> None:
     match = re.search(r"```yaml\n(allowed_core_files:.*?)```", decision_text, flags=re.DOTALL)
     assert match
     allowed = yaml.safe_load(match.group(1))["allowed_core_files"]
-    assert len(allowed) == 15, f"Expected strictly 15 allowed_core_files, got {len(allowed)}"
+    assert len(allowed) == 16, f"Expected strictly 16 allowed_core_files, got {len(allowed)}"
 
     cargo_toml = (repo_root / "Cargo.toml").read_text(encoding="utf-8")
     assert 'members = ["packages/*", "apps/*"]' in cargo_toml

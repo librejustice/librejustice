@@ -27,9 +27,14 @@ allowed_core_files:
   - packages/lj-web/src/i18n/mod.rs
   - packages/lj-web/src/jurisdiction.rs
   - packages/lj-web/src/app.rs
+  - apps/lj-server/src/main.rs
 ```
 
 *(Note: `.github/workflows/ci.yml` is owned by Session S9 and created outside core crates; `overlay/` and `docs/overlay/` are overlay paths.)*
+
+## Landing route amendment (2026-12-03, #73)
+
+The approved sixteenth path is limited to the reader landing redirect and its tests. The server chooses a jurisdiction before calling the web application. An overlay build must default to Brazil for an anonymous first visit and preserve supported reader preferences and country selections. Ordinary builds retain their French fallback.
 
 ## Rationale (Go/No-Go Analysis)
 
@@ -45,7 +50,7 @@ Upstream already provides clean boundaries for almost the entire system:
 - `apps/lj-ingest/src/pipeline/legal_corpus.rs` (`lj-ingest load-legal-corpus`) natively ingests `CorpusDoc` + `LanguageTexts` JSON from `$LIBREJUSTICE_STATE_DIR/ingest/corpus/*.json` with zero changes to `apps/lj-ingest` or `packages/lj-store` migrations once `"BR"` is registered in `lj-norm`.
 - `packages/lj-store` retrieval (`article_vector_leg` and `search_articles`) does not filter out non-French `language` rows and works natively with `qwen3-embedding-0.6b` multilingual embeddings and `DummyEmbedder` (`LIBREJUSTICE_EMBED_BACKEND=dummy`).
 - `packages/lj-llm` already ships `MistralClient`, `GeminiClient`, and `AnthropicBatches`.
-- Confining core changes to the 15 `allowed_core_files` above keeps >95% of the upstream workspace untouched, allows S7 to draft clean upstream PR notes (`overlay/loader/UPSTREAM_PR.md`), and enables S9's `merge-dry-run` (`git merge --no-commit --no-ff upstream/main`) and core-diff guard to keep upstream syncs mechanical.
+- Confining core changes to the documented `allowed_core_files` above keeps >95% of the upstream workspace untouched, allows S7 to draft clean upstream PR notes (`overlay/loader/UPSTREAM_PR.md`), and enables S9's `merge-dry-run` (`git merge --no-commit --no-ff upstream/main`) and core-diff guard to keep upstream syncs mechanical.
 
 ## Contract Amendment-Window Policy
 

@@ -1,4 +1,4 @@
-"""Tier 1 (happy-path) E2E tests for F11: Rust Core Hook Surface (15 allowed_core_files)."""
+"""Tier 1 (happy-path) E2E tests for F11: Rust Core Hook Surface (16 allowed_core_files)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import yaml
 
 from overlay.tests.e2e.harness import FIXED_NOW, import_target, validate_normalized_doc
 
-EXPECTED_ALLOWED_CORE_15 = (
+EXPECTED_ALLOWED_CORE_16 = (
     "Cargo.toml",
     "packages/lj-norm/src/jurisdictions.rs",
     "packages/lj-norm/src/referential_labels.rs",
@@ -34,6 +34,7 @@ EXPECTED_ALLOWED_CORE_15 = (
     "packages/lj-web/src/i18n/mod.rs",
     "packages/lj-web/src/jurisdiction.rs",
     "packages/lj-web/src/app.rs",
+    "apps/lj-server/src/main.rs",
 )
 
 
@@ -95,9 +96,9 @@ def test_t1_f11_rust_toolchain_fmt_and_offline_metadata_pass(repo_root: Path) ->
     assert len(meta["packages"]) == 40
 
 
-def test_t1_f11_all_15_allowed_core_files_and_patch_files_exist(repo_root: Path) -> None:
+def test_t1_f11_all_16_allowed_core_files_and_patch_files_exist(repo_root: Path) -> None:
     allowed = _parse_allowed_core_files(repo_root)
-    assert tuple(allowed) == EXPECTED_ALLOWED_CORE_15
+    assert tuple(allowed) == EXPECTED_ALLOWED_CORE_16
 
     for rel in allowed:
         path = repo_root / rel
@@ -120,7 +121,7 @@ def test_t1_f11_all_15_allowed_core_files_and_patch_files_exist(repo_root: Path)
         rel_path = line[3:].strip().split(" -> ")[-1]
         if rel_path.startswith(("packages/", "apps/")) or rel_path == "Cargo.toml":
             assert rel_path in allowed_set, (
-                f"Unauthorized core modification outside 15 allowed_core_files: {rel_path}"
+                f"Unauthorized core modification outside 16 allowed_core_files: {rel_path}"
             )
 
 

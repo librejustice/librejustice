@@ -24,7 +24,7 @@ from overlay.tests.e2e.harness import (
     validate_normalized_doc,
 )
 
-ALLOWED_CORE_FILES_15 = (
+ALLOWED_CORE_FILES_16 = (
     "Cargo.toml",
     "packages/lj-norm/src/jurisdictions.rs",
     "packages/lj-norm/src/referential_labels.rs",
@@ -40,6 +40,7 @@ ALLOWED_CORE_FILES_15 = (
     "packages/lj-web/src/i18n/mod.rs",
     "packages/lj-web/src/jurisdiction.rs",
     "packages/lj-web/src/app.rs",
+    "apps/lj-server/src/main.rs",
 )
 
 
@@ -123,10 +124,10 @@ def test_t3_f1_f9_check_captures_tamper_detection_in_ci_make_test(
     assert proc_good.returncode == 0, f"stderr={proc_good.stderr}"
 
 
-def test_t3_f9_f11_core_diff_guard_enforces_15_allowed_core_files_exact_match(
+def test_t3_f9_f11_core_diff_guard_enforces_16_allowed_core_files_exact_match(
     repo_root: Path, overlay_root: Path, tmp_path: Path
 ) -> None:
-    """T3-23: F9 × F11 (Pending M4/M5) — Core-diff guard allows all 15 allowed_core_files + overlay/ and rejects any unlisted Rust file."""
+    """T3-23: F9 × F11 (Pending M4/M5) — Core-diff guard allows all 16 allowed_core_files + overlay/ and rejects any unlisted Rust file."""
     guard_script = _find_core_diff_guard(overlay_root / "ci")
     assert guard_script is not None, f"Missing core-diff guard under {overlay_root / 'ci'}"
 
@@ -146,7 +147,7 @@ def test_t3_f9_f11_core_diff_guard_enforces_15_allowed_core_files_exact_match(
         repo / "docs" / "overlay" / "integration-decision.md",
     )
 
-    for rel in (*ALLOWED_CORE_FILES_15, "overlay/Makefile", ".github/workflows/ci.yml", "packages/lj-store/src/lib.rs"):
+    for rel in (*ALLOWED_CORE_FILES_16, "overlay/Makefile", ".github/workflows/ci.yml", "packages/lj-store/src/lib.rs"):
         p = repo / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("// baseline\n", encoding="utf-8")
@@ -157,13 +158,13 @@ def test_t3_f9_f11_core_diff_guard_enforces_15_allowed_core_files_exact_match(
     assert _git(repo, "remote", "add", "origin", str(bare)).returncode == 0
     assert _git(repo, "push", "-u", "upstream", "main").returncode == 0
     assert _git(repo, "fetch", "origin").returncode == 0
-    assert _git(repo, "checkout", "-b", "feat/overlay-15-hooks").returncode == 0
+    assert _git(repo, "checkout", "-b", "feat/overlay-16-hooks").returncode == 0
 
-    # Commit modifications to ALL 15 allowed_core_files + overlay/ + .github/workflows/ci.yml -> must pass
-    for rel in (*ALLOWED_CORE_FILES_15, "overlay/Makefile", ".github/workflows/ci.yml"):
+    # Commit modifications to ALL 16 allowed_core_files + overlay/ + .github/workflows/ci.yml -> must pass
+    for rel in (*ALLOWED_CORE_FILES_16, "overlay/Makefile", ".github/workflows/ci.yml"):
         (repo / rel).write_text("// allowed overlay change\n", encoding="utf-8")
     assert _git(repo, "add", "-A").returncode == 0
-    assert _git(repo, "commit", "-m", "feat: 15 allowed core hooks").returncode == 0
+    assert _git(repo, "commit", "-m", "feat: 16 allowed core hooks").returncode == 0
 
     copied_guard = repo / "overlay" / "ci" / guard_script.name
     if copied_guard.suffix == ".py":
@@ -177,7 +178,7 @@ def test_t3_f9_f11_core_diff_guard_enforces_15_allowed_core_files_exact_match(
             check=False,
         )
     assert proc_ok.returncode == 0, (
-        f"Expected core-diff guard to allow all 15 allowed_core_files:\n"
+        f"Expected core-diff guard to allow all 16 allowed_core_files:\n"
         f"stdout={proc_ok.stdout}\nstderr={proc_ok.stderr}"
     )
 
