@@ -370,7 +370,10 @@ def fetch_senado_urn_xml(urn: str, cache_dir: Path | None = None) -> bytes:
 def corrected_discovery_identity(record: dict[str, Any], xml: bytes) -> str | None:
     """Match an archive entry against the Senate's descriptions independently of its date."""
     def words(text: str) -> set[str]:
-        return set(re.findall(r"[A-Z0-9]+", _strip_accents_upper(text)))
+        text = re.sub(r"\bART\.?(?=\s|$)", "ARTIGO", _strip_accents_upper(text))
+        text = re.sub(r"\bN[Oº°]\.?\s+(?=\d)", "", text)
+        text = re.sub(r"(?<=\d)[Oº°]\b", "", text)
+        return set(re.findall(r"[A-Z0-9]+", text))
 
     subject = words(record["text"])
     matches = set()
