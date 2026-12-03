@@ -155,14 +155,19 @@ def test_date_disagreement_needs_matching_independent_subject_and_pdf(tmp_path):
     pdf = buffer.getvalue()
     url = full_text.archive_url(ROW)
     record = (f'<td>LEI Nº 13.392 16/07/2002 (<a href="{url}">texto original</a>)</td>'
-              '<td>Ementa:</td><td> </td><td>Dispõe sobre o vencimento mensal dos motoristas.</td>').encode()
+              '<td>Ementa:</td><td> </td><td>Dispõe sobre alienação de imóvel.</td>').encode()
     captures = full_text.Captures(tmp_path / "captures", lambda _: record)
-    detail = b'<div class="bx-ementa">Correlacoes</div><div class="bx-ementa customStyle">DISPOE SOBRE O VENCIMENTO MENSAL DOS MOTORISTAS.</div>'
+    detail = b'<div class="bx-ementa">Correlacoes</div><div class="bx-ementa customStyle">DISPOE SOBRE ALIENACAO DE IMOVEL.</div>'
     receipt = archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail))
     assert receipt["camara_date"] == "2002-07-16"
     assert receipt["prefeitura_date"] == "2002-07-17"
     with pytest.raises(ValueError, match="confirm"):
-        archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail.replace(b"MOTORISTAS", b"MEDICOS")))
+        archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail.replace(b"IMOVEL", b"VEICULO")))
+    generic = record.replace("Dispõe sobre alienação de imóvel.".encode(), b"Da outras providencias.")
+    captures = full_text.Captures(tmp_path / "other", lambda _: generic)
+    with pytest.raises(ValueError, match="confirm"):
+        archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail.replace(
+            b"DISPOE SOBRE ALIENACAO DE IMOVEL.", b"DA OUTRAS PROVIDENCIAS.")))
 
 
 def test_rate_limit_honors_retry_after_and_keeps_first_success(tmp_path, monkeypatch):

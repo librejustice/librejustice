@@ -89,7 +89,11 @@ def prove(row, number, pdf_url, data, captures, *, detail=None):
             if not detail_matches or not library_match:
                 continue
             subject = normalized_summary(library_match[1])
-            if len(subject.split()) < 6 or subject not in {normalized_summary(part) for part in detail_matches}:
+            boilerplate = {"a", "as", "o", "os", "e", "de", "da", "das", "do", "dos", "em", "no", "na",
+                           "para", "um", "uma", "que", "sobre", "dispoe", "autoriza", "institui", "altera",
+                           "aprova", "outras", "providencias"}
+            distinctive = set(subject.split()) - boilerplate
+            if len(distinctive) < 2 or subject not in {normalized_summary(part) for part in detail_matches}:
                 continue
             discrepancies = {"prefeitura_date": row["date"], "camara_date": official_date.isoformat(),
                              "matched_ementa": subject, "prefeitura_url": detail_url,
