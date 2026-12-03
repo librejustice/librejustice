@@ -445,3 +445,158 @@ def test_three_bucket_accounting_and_failed_act_fetch(
     assert rep["metadata_only"] == 0
     assert rep["failed"] == 1
     assert rep["full_text"] + rep["metadata_only"] + rep["failed"] == rep["inventory_count"]
+
+
+def test_resolve_article_at_pre_commencement_returns_earliest_version_text() -> None:
+    from overlay.ingest.parsers.sp_estadual import parse, resolve_article_at
+
+    manifest = _load_manifest()
+    doc = list(parse(LC863_VERSIONED_HTML, manifest))[0]
+
+    res = resolve_article_at(doc, "6", "1999-12-28")
+    assert res["status"] == "not_yet_in_force"
+    assert res["history"] == "verified"
+    assert "quando necessária, deverá indicar expressamente" in res["text"]
+    assert "Parágrafo único" not in res["text"]
+
+
+def test_inline_em_editorial_notes_stripped_while_keeping_genuine_emphasis(tmp_path: Path) -> None:
+    from overlay.ingest.parsers.sp_estadual import parse
+
+    manifest = _load_manifest()
+    html = (
+        "<!DOCTYPE html><html><head><title>Lei nº 1.000, de 01 de janeiro de 2020</title></head>"
+        "<body>"
+        "<p><strong>Artigo 1º</strong> - Texto ativo do artigo. "
+        "<em>- Redação dada pela Lei nº 1.001, de 02/03/2021.</em></p>"
+        "<p>Artigo 2º - O <em>caput</em> deste artigo aplica-se sempre. <em>(NR)</em></p>"
+        "</body></html>"
+    )
+    p = tmp_path / "inline_em.html"
+    p.write_text(html, encoding="utf-8")
+
+    doc = list(parse(p, manifest))[0]
+    by_num = {a["number"]: a for a in doc["articles"]}
+    assert by_num["1"]["text"] == "Artigo 1º - Texto ativo do artigo."
+    assert by_num["1"]["editorial_notes"] == ["Redação dada pela Lei nº 1.001, de 02/03/2021."]
+    assert by_num["2"]["text"] == "Artigo 2º - O caput deste artigo aplica-se sempre."
+    assert by_num["2"]["editorial_notes"] == ["(NR)"]
+
+
+def test_retificacao_p_tag_stops_extraction(tmp_path: Path) -> None:
+    from overlay.ingest.parsers.sp_estadual import parse
+
+    manifest = _load_manifest()
+    html = (
+        "<!DOCTYPE html><html><head><title>Lei nº 2.000, de 01 de fevereiro de 2020</title></head>"
+        "<body>"
+        "<p>Artigo 1º - Texto original.</p>"
+        "<p>RETIFICAÇÃO DO D.O. DE 05/02/2020</p>"
+        "<p>Artigo 1º - Onde se lê: X; leia-se: Y.</p>"
+        "</body></html>"
+    )
+    p = tmp_path / "retif_p.html"
+    p.write_text(html, encoding="utf-8")
+
+    doc = list(parse(p, manifest))[0]
+    by_num = {a["number"]: a for a in doc["articles"]}
+    assert by_num["1"]["text"] == "Artigo 1º - Texto original."
+    assert "Onde se lê" not in by_num["1"]["text"]
+    assert doc.get("publication_date") == "2020-02-05"
+
+
+def test_alesp_xml_br_date_and_invalid_date_rejected(tmp_path: Path) -> None:
+    from overlay.ingest.core import run_ingest
+    from overlay.ingest.parsers.sp_estadual import parse_inventory
+
+    manifest = _load_manifest()
+    xml_bytes = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<normas fetched_at="2026-12-03T00:00:00Z">\n'
+        "  <norma><data>29/12/1999</data><ementa>Lei válida BR</ementa><idNorma>1</idNorma>"
+        "<dataDO>30/12/1999</dataDO><numero>100</numero><idTipo>9</idTipo><situacao>1</situacao></norma>\n"
+        "  <norma><data>2023-02-29</data><ementa>Lei data inválida</ementa><idNorma>2</idNorma>"
+        "<dataDO>2023-03-01</dataDO><numero>100</numero><idTipo>9</idTipo><situacao>1</situacao></norma>\n"
+        "</normas>\n"
+    ).encode("utf-8")
+
+    inv = parse_inventory(xml_bytes, manifest)
+    assert inv.inventory_count == 2
+    assert len(inv.documents) == 1
+    assert inv.documents[0]["date"] == "1999-12-29"
+    assert inv.documents[0]["publication_date"] == "1999-12-30"
+    assert len(inv.failures) == 1
+
+    xml_path = tmp_path / "dates.xml"
+    xml_path.write_bytes(xml_bytes)
+    store_dir = tmp_path / "store"
+    store_dir.mkdir()
+    m_path = tmp_path / "m.yaml"
+    m_path.write_text(
+        yaml.safe_dump(
+            {
+                **manifest,
+                "url": f"file://{xml_path}",
+                "invalid_ratio_threshold": 0.6,
+                "core_set": ["urn:lex:br;sao.paulo:estadual:lei:1999-12-29;100"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    exit_code, rep = run_ingest(manifest_path=m_path, store_dir=store_dir)
+    assert exit_code == 0
+    assert rep["inventory_count"] == 2
+    assert rep["metadata_only"] == 1
+    assert rep["failed"] == 1
+
+
+def test_alesp_single_digit_day_lookup_and_situacao_1_revogacao_ementa(tmp_path: Path) -> None:
+    from overlay.ingest.parsers.sp_estadual import parse, parse_inventory
+
+    manifest = _load_manifest()
+
+    # Two sibling laws with same number 123 on different dates; single-digit day citation must pick 2003-03-06
+    sib_wrong = tmp_path / "lei123_1990.html"
+    sib_wrong.write_text(
+        "<!DOCTYPE html><html><head><title>Lei nº 123, de 10 de janeiro de 1990</title></head>"
+        "<body><p>Artigo 1º - Outra lei.</p>"
+        "<p>Artigo 2º - Esta lei entra em vigor na data de sua publicação.</p></body></html>",
+        encoding="utf-8",
+    )
+    sib_right = tmp_path / "lei123_2003.html"
+    sib_right.write_text(
+        "<!DOCTYPE html><html><head><title>Lei nº 123, de 6 de março de 2003</title></head>"
+        "<body><span id='txtDataPublicacao'>07/03/2003</span>"
+        "<p>Artigo 1º - Altera lei anterior.</p>"
+        "<p>Artigo 2º - Esta lei entra em vigor na data de sua publicação.</p></body></html>",
+        encoding="utf-8",
+    )
+    main_html = tmp_path / "lei_main.html"
+    main_html.write_text(
+        "<!DOCTYPE html><html><head><title>Lei nº 50, de 1 de janeiro de 2000</title></head>"
+        "<body><p><s>Artigo 1º - Texto antigo.</s></p>"
+        "<p>Artigo 1º - Texto novo.</p>"
+        "<p><em>- Redação dada pela Lei nº 123, de 6/03/2003.</em></p></body></html>",
+        encoding="utf-8",
+    )
+    doc = list(parse(main_html, manifest))[0]
+    art1 = doc["articles"][0]
+    assert art1["history"] == "verified"
+    assert art1["versions"][1]["amended_by"] == "urn:lex:br;sao.paulo:estadual:lei:2003-03-06;123"
+    assert art1["versions"][1]["effective_from"] == "2003-03-07"
+
+    # situacao == 1 with active "Declara revogados..." must stay in_force; explicit "(Revogada)" becomes revoked
+    xml_bytes = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<normas fetched_at="2026-12-03T00:00:00Z">\n'
+        "  <norma><data>2020-01-10</data><ementa>Declara revogados os decretos caducos.</ementa>"
+        "<idNorma>10</idNorma><numero>10</numero><idTipo>9</idTipo><situacao>1</situacao></norma>\n"
+        "  <norma><data>2020-01-11</data><ementa>Norma antiga (Revogada)</ementa>"
+        "<idNorma>11</idNorma><numero>11</numero><idTipo>9</idTipo><situacao>1</situacao></norma>\n"
+        "</normas>\n"
+    ).encode("utf-8")
+    inv = parse_inventory(xml_bytes, manifest)
+    by_num = {d["number"]: d for d in inv.documents}
+    assert by_num["10"]["status"] == "in_force"
+    assert by_num["11"]["status"] == "revoked"
+

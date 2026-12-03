@@ -158,6 +158,38 @@ def _parse_br_date(raw: str | None) -> str | None:
     return None
 
 
+def _parse_xml_date(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    s = raw.strip()
+    if _is_valid_iso_date(s):
+        return s
+    m = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", s)
+    if m:
+        iso = f"{int(m.group(3)):04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+        return iso if _is_valid_iso_date(iso) else None
+    return None
+
+
+_INLINE_EM_EDITORIAL_RE = re.compile(
+    r"^(?:[-–—\s]*\(?)?(?:"
+    r"(?:[\"'“].+?[\"'”]\s+(?:com\s+)?)?"
+    r"(?:reda[çc][ãa]o\s+dad[ao]|"
+    r"acrescentad[ao]|"
+    r"inclu[íi]d[ao]|"
+    r"revogad[ao]|"
+    r"alterad[ao]|"
+    r"com\s+reda[çc][ãa]o\s+dad[ao]|"
+    r"nr\b|"
+    r"vide\b|"
+    r"declarad[ao]\s+inconstitucional|"
+    r"com\s+efic[áa]cia\s+suspensa)"
+    r"|(?:artigo|art\.?|§|par[áa]grafo|inciso|al[íi]nea)\b.*\b"
+    r"(?:reda[çc][ãa]o\s+dad[ao]|acrescentad[ao]|inclu[íi]d[ao]|revogad[ao]|alterad[ao]))",
+    re.IGNORECASE,
+)
+
+
 def _kind_to_doc_type(kind_raw: str) -> str:
     norm = re.sub(r"\s+", " ", _strip_accents_lower(kind_raw)).strip()
     if "constituicao" in norm:
@@ -322,6 +354,7 @@ class _HtmlBlock:
     has_non_em_operative: bool
     annotations: list[tuple[str, str]] = field(default_factory=list)
     has_anotacao_attr: bool = False
+    inline_editorial_notes: list[str] = field(default_factory=list)
 
     @property
     def all_struck(self) -> bool:
@@ -366,6 +399,7 @@ class _AlespHTMLParser(HTMLParser):
         self._em_depth = 0
         self._cur_tag: str | None = None
         self._op_buf: list[str] = []
+        self._op_segments: list[tuple[bool, str]] = []
         self._struck_buf: list[str] = []
         self._em_buf: list[str] = []
         self._has_non_em_op = False
@@ -451,6 +485,7 @@ class _AlespHTMLParser(HTMLParser):
                 self._struck_buf.append("\uE000")
             else:
                 self._op_buf.append("\uE000")
+                self._op_segments.append((self._em_depth > 0, "\uE000"))
                 if self._em_depth > 0:
                     self._em_buf.append("\uE000")
 
@@ -507,6 +542,7 @@ class _AlespHTMLParser(HTMLParser):
             self._struck_buf.append(data)
         else:
             self._op_buf.append(data)
+            self._op_segments.append((self._em_depth > 0, data))
             if self._em_depth > 0:
                 self._em_buf.append(data)
             elif data.strip():
@@ -534,7 +570,33 @@ class _AlespHTMLParser(HTMLParser):
             return
 
         preserve_nl = self._cur_tag in {"h4", "p"}
-        op_text = self._clean_text("".join(self._op_buf), preserve_newlines=preserve_nl)
+        inline_notes: list[str] = []
+        if self._has_non_em_op and self._em_buf:
+            kept_parts: list[str] = []
+            idx = 0
+            segs = self._op_segments
+            while idx < len(segs):
+                is_em, chunk = segs[idx]
+                if not is_em:
+                    kept_parts.append(chunk)
+                    idx += 1
+                    continue
+                em_parts = [chunk]
+                while idx + 1 < len(segs) and segs[idx + 1][0]:
+                    idx += 1
+                    em_parts.append(segs[idx][1])
+                raw_em = "".join(em_parts)
+                span_clean = self._clean_text(raw_em)
+                if span_clean and _INLINE_EM_EDITORIAL_RE.match(span_clean):
+                    note_clean = re.sub(r"^\s*[-–—]\s*", "", span_clean).strip()
+                    if note_clean:
+                        inline_notes.append(note_clean)
+                else:
+                    kept_parts.append(raw_em)
+                idx += 1
+            op_text = self._clean_text("".join(kept_parts), preserve_newlines=preserve_nl)
+        else:
+            op_text = self._clean_text("".join(self._op_buf), preserve_newlines=preserve_nl)
         struck_text = self._clean_text("".join(self._struck_buf))
         em_text = self._clean_text("".join(self._em_buf))
 
@@ -551,11 +613,13 @@ class _AlespHTMLParser(HTMLParser):
                     has_non_em_operative=self._has_non_em_op,
                     annotations=list(self._cur_annotations),
                     has_anotacao_attr=self._cur_has_anotacao,
+                    inline_editorial_notes=inline_notes,
                 )
             )
 
         self._cur_tag = None
         self._op_buf.clear()
+        self._op_segments.clear()
         self._struck_buf.clear()
         self._em_buf.clear()
         self._has_non_em_op = False
@@ -667,7 +731,15 @@ def _extract_sp_articles(
         op = blk.operative_text
         op_single = re.sub(r"\s+", " ", op).strip()
 
-        if blk.tag == "h4" and _RETIFICACAO_RE.match(op_single):
+        if (
+            blk.tag in {"h1", "h2", "h3", "h4", "h5", "h6", "p", "div"}
+            and _RETIFICACAO_RE.match(op_single)
+            and (
+                blk.tag != "p"
+                or seen_first_article
+                or re.match(r"^retifica[çc][ãa]o\s+d[eo]\s+d\.?o\.?", op_single, re.IGNORECASE)
+            )
+        ):
             retificacao_pub_date = _extract_retificacao_pub_date(blocks, idx)
             break
 
@@ -733,7 +805,11 @@ def _extract_sp_articles(
             seg = _ParaSegment(
                 text=art_text,
                 struck_alternatives=list(pending_struck),
+                editorial_notes=list(blk.inline_editorial_notes),
+                annotations=list(blk.annotations) if blk.inline_editorial_notes else [],
             )
+            if blk.inline_editorial_notes:
+                current_art.setdefault("editorial_notes", []).extend(blk.inline_editorial_notes)
             pending_struck.clear()
             current_segs = [seg]
             body_paragraphs.append(art_text)
@@ -755,10 +831,14 @@ def _extract_sp_articles(
         if current_art is not None:
             para_text = op if "\n" in op else op_single
             current_art["text"] = f"{current_art['text']}\n{para_text}"
+            if blk.inline_editorial_notes:
+                current_art.setdefault("editorial_notes", []).extend(blk.inline_editorial_notes)
             current_segs.append(
                 _ParaSegment(
                     text=para_text,
                     struck_alternatives=list(pending_struck),
+                    editorial_notes=list(blk.inline_editorial_notes),
+                    annotations=list(blk.annotations) if blk.inline_editorial_notes else [],
                 )
             )
             pending_struck.clear()
@@ -927,7 +1007,7 @@ def _find_amending_act_for_notes(
         num = m.group("num").replace(".", "").strip()
         cite_date: str | None = None
         if m.group("day") and m.group("month") and m.group("year"):
-            cand = f"{m.group('year')}-{m.group('month')}-{m.group('day')}"
+            cand = f"{int(m.group('year')):04d}-{int(m.group('month')):02d}-{int(m.group('day')):02d}"
             if _is_valid_iso_date(cand):
                 cite_date = cand
         if cite_date and (dt, num, cite_date) in amending_index:
@@ -1427,9 +1507,24 @@ def parse_alesp_normas_xml(
         inventory_count += 1
 
         raw_date = (norma.findtext("data") or "").strip()
-        doc_date = raw_date if _is_valid_iso_date(raw_date) else "1900-01-01"
+        doc_date = _parse_xml_date(raw_date)
         raw_data_do = (norma.findtext("dataDO") or "").strip()
-        pub_date = raw_data_do if _is_valid_iso_date(raw_data_do) else None
+        pub_date = _parse_xml_date(raw_data_do)
+        url_ficha = (norma.findtext("urlFicha") or "").strip()
+        if doc_date is None:
+            fallback_id = (
+                f"urn:lex:br;sao.paulo:estadual:{doc_type}:1900-01-01;seq-alesp-{id_norma}"
+                if id_norma
+                else None
+            )
+            failures.append(
+                FailedRecord(
+                    id=fallback_id,
+                    error=f"Invalid or missing ALESP <data> date {raw_date!r} for idNorma={id_norma!r}",
+                    source_url=url_ficha or source_url or str(manifest.get("url") or ""),
+                )
+            )
+            continue
 
         numero_raw = (norma.findtext("numero") or "").strip()
         if doc_type == "constituicao" and (numero_raw in {"", "0"} or id_norma == "155101"):
@@ -1449,11 +1544,14 @@ def parse_alesp_normas_xml(
         ementa = re.sub(r"\s+", " ", (norma.findtext("ementa") or "")).strip()
         title = ementa or f"{doc_type} {number}/{doc_date[:4]}"
         situacao = (norma.findtext("situacao") or "").strip()
-        url_ficha = (norma.findtext("urlFicha") or "").strip()
         propositura = re.sub(r"\s+", " ", (norma.findtext("propositura") or "")).strip()
 
         if situacao == "1":
-            status = "revoked" if "revogad" in title.lower() else "in_force"
+            status = (
+                "revoked"
+                if re.search(r"\(\s*revogad[ao]\s*\)|^\s*revogad[ao]\b", title, re.IGNORECASE)
+                else "in_force"
+            )
         elif situacao in {"2", "3"} or "revogad" in title.lower():
             status = "revoked"
         else:
@@ -1711,7 +1809,7 @@ def resolve_article_at(
             "doc_id": doc.get("id"),
             "article": matched_art["number"],
             "as_of": as_of,
-            "text": matched_art.get("text", first_ver.get("text", "")),
+            "text": first_ver.get("text", matched_art.get("text", "")),
             "status": "not_yet_in_force",
             "history": "verified",
             "evidence": first_ver.get("evidence"),

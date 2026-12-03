@@ -600,3 +600,148 @@ def test_cvm_relative_path_inputs(
     assert docs[0]["id"] == "urn:jl:cvm:resolucao:2022-12-05;99"
     assert docs[0]["source_url"].startswith("file:///")
     assert cvm.count_inventory(rel_html, manifest) == 1
+
+
+def test_cvm_resolve_article_at_pre_commencement_returns_earliest_version_text() -> None:
+    cvm = importlib.import_module("overlay.ingest.parsers.cvm")
+    doc = {
+        "id": "urn:jl:cvm:resolucao:2021-01-01;10",
+        "articles": [
+            {
+                "number": "1",
+                "text": "Art. 1º Nova redação consolidada.",
+                "history": "verified",
+                "versions": [
+                    {
+                        "text": "Art. 1º Redação original.",
+                        "effective_from": "2021-01-01",
+                        "effective_to": "2022-12-31",
+                        "status": "superseded",
+                        "amended_by": None,
+                        "evidence": "publication",
+                    },
+                    {
+                        "text": "Art. 1º Nova redação consolidada.",
+                        "effective_from": "2023-01-01",
+                        "effective_to": None,
+                        "status": "in_force",
+                        "amended_by": "Resolução CVM nº 20",
+                        "evidence": "commencement_clause",
+                    },
+                ],
+            }
+        ],
+    }
+
+    res = cvm.resolve_article_at(doc, "1", "2020-06-01")
+    assert res["status"] == "not_yet_in_force"
+    assert res["history"] == "verified"
+    assert res["text"] == "Art. 1º Redação original."
+
+
+def test_cvm_passive_revocation_variants_and_active_exclusions(tmp_path: Path) -> None:
+    cvm = importlib.import_module("overlay.ingest.parsers.cvm")
+    manifest = _load_manifest()
+    validator = _load_doc_validator()
+
+    payload = {
+        "url": "https://conteudo.cvm.gov.br/legislacao/index.html",
+        "fetched_at": "2026-12-02T23:13:26Z",
+        "source_id": "cvm",
+        "items": [
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;401",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst401.html",
+                "raw_html": (
+                    "<html><head><title>Instrução CVM 401</title></head>"
+                    "<body><h2>Instrução CVM 401 (Revogada pela Resolução CVM 160)</h2>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;402",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst402.html",
+                "raw_html": (
+                    "<html><head><title>Instrução CVM 402 - Revogada</title></head>"
+                    "<body><h2>Instrução CVM 402 - Revogada</h2>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;403",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst403.html",
+                "raw_html": (
+                    "<html><head><title>Instrução CVM 403</title></head>"
+                    "<body><h2>Instrução CVM 403</h2>"
+                    "<table><tr><td>Situação:</td><td>Revogada</td></tr></table>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;404",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst404.html",
+                "raw_html": (
+                    "<html><head><title>Instrução CVM 404</title></head>"
+                    "<body><h2>Instrução CVM 404</h2>"
+                    "<div>Revogada pela Resolução CVM nº 160.</div>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;405",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst405.html",
+                "raw_html": (
+                    "<html><head><title>Instrução CVM 405</title></head>"
+                    "<body><h2>Instrução CVM 405</h2>"
+                    "<p>Alterada pela Resolução CVM nº 100; Revogada pela Resolução CVM nº 160.</p>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:instrucao:2003-12-29;406",
+                "url": "https://conteudo.cvm.gov.br/legislacao/instrucoes/inst406.docx",
+                "extracted_text": (
+                    "INSTRUÇÃO CVM Nº 406, DE 29 DE DEZEMBRO DE 2003.\n"
+                    "Revogada pela Resolução CVM nº 160.\n"
+                    "Art. 1º Texto."
+                ),
+            },
+            {
+                "synthetic_id": "urn:jl:cvm:resolucao:2022-07-13;161",
+                "url": "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol161.html",
+                "raw_html": (
+                    "<html><head><title>Resolução CVM 161</title></head>"
+                    "<body><h2>Resolução CVM 161</h2>"
+                    "<p>Fica revogada a Instrução CVM nº 400.</p>"
+                    "<p>Revoga a Instrução CVM nº 555.</p>"
+                    "<p>Dispõe sobre ofertas e revoga a Instrução CVM nº 476.</p>"
+                    "<p>Art. 1º Texto.</p></body></html>"
+                ),
+            },
+        ],
+    }
+    p = tmp_path / "revocation_variants.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+
+    docs = {d["id"]: d for d in cvm.parse(p, manifest)}
+    for doc in docs.values():
+        validator.validate(doc)
+
+    for num in ("401", "402", "403", "404", "405", "406"):
+        assert docs[f"urn:jl:cvm:instrucao:2003-12-29;{num}"]["status"] == "revoked", f"Expected revoked for {num}"
+    assert docs["urn:jl:cvm:resolucao:2022-07-13;161"]["status"] == "in_force"
+
+
+def test_cvm_truncated_pdf_missing_eof_raises_incomplete_inventory(tmp_path: Path) -> None:
+    cvm = importlib.import_module("overlay.ingest.parsers.cvm")
+    manifest = _load_manifest()
+
+    trunc_pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Length 100 >>\nstream\nBT (Art. 1"
+    trunc_pdf = tmp_path / "truncated.pdf"
+    trunc_pdf.write_bytes(trunc_pdf_bytes)
+
+    with pytest.raises(IncompleteInventoryError):
+        list(cvm.parse(trunc_pdf, manifest))
+    with pytest.raises(IncompleteInventoryError):
+        cvm.parse_inventory(trunc_pdf_bytes, manifest)
+

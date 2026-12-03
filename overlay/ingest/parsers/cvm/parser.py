@@ -173,7 +173,7 @@ def _parse_local_file(path: Path, manifest: dict[str, Any]) -> InventoryResult:
         return InventoryResult(inventory_count=1, documents=[doc], failures=[])
 
     if suffix == ".pdf":
-        if not raw_bytes.lstrip().startswith(b"%PDF-"):
+        if not cvm_sources.is_complete_pdf(raw_bytes):
             raise IncompleteInventoryError(f"Invalid or truncated CVM PDF file: {path}")
         extracted_text = cvm_sources.extract_text_from_pdf_bytes(raw_bytes)
         doc = cvm_sources.build_normalized_document(
@@ -341,6 +341,8 @@ def parse_inventory(
             )
             return InventoryResult(inventory_count=1, documents=[doc], failures=[])
         if raw_input.lstrip().startswith(b"%PDF-"):
+            if not cvm_sources.is_complete_pdf(raw_input):
+                raise IncompleteInventoryError("Truncated or incomplete CVM PDF bytes")
             extracted_text = cvm_sources.extract_text_from_pdf_bytes(raw_input)
             doc = cvm_sources.build_normalized_document(
                 raw_bytes=raw_input,

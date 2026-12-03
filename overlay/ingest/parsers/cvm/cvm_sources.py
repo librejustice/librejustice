@@ -160,6 +160,12 @@ def is_complete_html(text: str) -> bool:
     return bool(text.strip()) and bool(re.search(r"</(?:html|body)\s*>", text, re.IGNORECASE))
 
 
+def is_complete_pdf(data: bytes) -> bool:
+    if not data.lstrip().startswith(b"%PDF-"):
+        return False
+    return b"%%EOF" in data[-2048:]
+
+
 def fetch_bytes_with_retry(url: str, *, retries: int = 3, timeout: int = 25) -> bytes:
     last_err: Exception | None = None
     for attempt in range(retries):
@@ -224,6 +230,9 @@ class _CVMHtmlParser(HTMLParser):
         self._a_buf: list[str] = []
         self._in_p = False
         self._p_buf: list[str] = []
+        self._in_td = False
+        self._td_buf: list[str] = []
+        self._cur_block_tag: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
@@ -245,6 +254,9 @@ class _CVMHtmlParser(HTMLParser):
         if t == "p":
             self._in_p = True
             self._p_buf.clear()
+        if t in {"td", "th"}:
+            self._in_td = True
+            self._td_buf.clear()
         if t == "a" and "href" in attr_map:
             self._in_a = True
             self._a_href = attr_map["href"]
@@ -253,10 +265,13 @@ class _CVMHtmlParser(HTMLParser):
 
         if t in _BLOCK_TAGS:
             self._flush()
+            self._cur_block_tag = t
         elif t == "br":
             self._buf.append(" ")
             if self._in_p:
                 self._p_buf.append(" ")
+            if self._in_td:
+                self._td_buf.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
@@ -289,6 +304,14 @@ class _CVMHtmlParser(HTMLParser):
                 self.meta_paragraphs.append(p_txt)
             self._p_buf.clear()
 
+        if t in {"td", "th"} and self._in_td:
+            self._in_td = False
+            td_txt = re.sub(r"\s+", " ", html_lib.unescape("".join(self._td_buf))).strip()
+            if td_txt:
+                self.meta_paragraphs.append(td_txt)
+            self._td_buf.clear()
+            self._buf.append(" ")
+
         if t == "a" and self._in_a:
             self._in_a = False
             a_txt = re.sub(r"\s+", " ", html_lib.unescape("".join(self._a_buf))).strip()
@@ -311,10 +334,14 @@ class _CVMHtmlParser(HTMLParser):
             self._h2_buf.append(data)
         if self._in_p:
             self._p_buf.append(data)
+        if self._in_td:
+            self._td_buf.append(data)
         if self._in_a:
             self._a_buf.append(data)
 
     def _flush(self) -> None:
+        block_tag = self._cur_block_tag
+        self._cur_block_tag = None
         if not self._buf:
             return
         text = html_lib.unescape("".join(self._buf))
@@ -322,6 +349,8 @@ class _CVMHtmlParser(HTMLParser):
         self._buf.clear()
         if text:
             self.paragraphs.append(text)
+            if block_tag in {"div", "tr"}:
+                self.meta_paragraphs.append(text)
 
     def finish(self) -> None:
         self._flush()
@@ -868,7 +897,7 @@ def classify_document_status(
     header_parts = [t for t in titles if t]
     # Take leading header lines from extracted_text only (before articles begin)
     leading_lines: list[str] = []
-    for ln in extracted_text.splitlines()[:12]:
+    for ln in extracted_text.splitlines()[:25]:
         s = ln.strip()
         if not s:
             continue
@@ -891,8 +920,15 @@ def classify_document_status(
             return "unknown"
 
     # 2. Document-level revocation in <title>/<h2>/leading title
-    if re.search(r"\(\s*revogad[ao]\s*\)", header_blob, re.IGNORECASE):
+    if re.search(r"\(\s*revogad[ao]\b(?![^)]*\bparcial)[^)]*\)", header_blob, re.IGNORECASE):
         return "revoked"
+    for hdr in header_parts + leading_lines[:5]:
+        if re.search(
+            r"[-–—]\s*revogad[ao](?:\s+integralmente)?(?:\s+(?:pel[ao]|por|em)\b.*)?\s*$",
+            hdr.strip(),
+            re.IGNORECASE,
+        ):
+            return "revoked"
     if re.search(
         r"\b(?:norma|resolu[çc][ãa]o|instru[çc][ãa]o|delibera[çc][ãa]o)\s+revogad[ao]\b",
         header_blob,
@@ -900,27 +936,42 @@ def classify_document_status(
     ):
         return "revoked"
 
-    # 3. Document-level revocation in wrapper metadata paragraphs (NOT active "e revoga a...")
-    for para in meta_paragraphs:
+    # 3. Document-level revocation in wrapper metadata blocks & leading non-article lines
+    for para in [*meta_paragraphs, *leading_lines]:
         p = para.strip()
         if not p:
             continue
         # Ignore article/sub-provision notes ("REVOGADOS o inciso III...", "Art. 2º REVOGADO")
         if _ART_START_RE.match(p):
             continue
-        if re.match(r"^\s*revogad[ao]s\b", p, re.IGNORECASE):
-            continue
-        if re.match(
-            r"^\s*(?:(?:esta\s+)?(?:norma|resolu[çc][ãa]o|instru[çc][ãa]o|delibera[çc][ãa]o)\s+(?:foi\s+)?)?"
-            r"revogad[ao](?:\s+integralmente)?(?:\s+(?:pel[ao]|por|em)\b|\s*$)",
-            p,
-            re.IGNORECASE,
-        ):
-            return "revoked"
         if re.search(r"situa[çc][ãa]o\s*:\s*revogad[ao]\b", p, re.IGNORECASE):
             return "revoked"
         if re.search(r"status\s*:\s*revogad[ao]|status\s*:\s*revoked\b", p, re.IGNORECASE):
             return "revoked"
+        if re.search(
+            r"\(\s*revogad[ao](?:\s+(?:pel[ao]|por|em|integralmente)\b[^)]*)?\s*\)",
+            p,
+            re.IGNORECASE,
+        ):
+            return "revoked"
+
+        clauses = [
+            c.strip()
+            for c in re.split(r"\s*;\s*|(?<=[a-zA-Z0-9)])\.\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])", p)
+            if c.strip()
+        ]
+        for clause in clauses:
+            if _ART_START_RE.match(clause):
+                continue
+            if re.match(r"^\s*revogad[ao]s\b", clause, re.IGNORECASE):
+                continue
+            if re.match(
+                r"^\s*(?:(?:esta\s+)?(?:norma|resolu[çc][ãa]o|instru[çc][ãa]o|delibera[çc][ãa]o)\s+(?:foi\s+)?)?"
+                r"revogad[ao](?:\s+integralmente)?(?:\s+(?:pel[ao]|por|em)\b|\s*$)",
+                clause,
+                re.IGNORECASE,
+            ):
+                return "revoked"
 
     if header_parts or meta_paragraphs or leading_lines:
         return "in_force"
@@ -1196,6 +1247,8 @@ def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str,
         )
 
     if path_lower.endswith(".pdf"):
+        if not is_complete_pdf(raw_bytes):
+            raise IncompleteInventoryError(f"Invalid or truncated CVM PDF at {act_url}")
         extracted_text = extract_text_from_pdf_bytes(raw_bytes)
         return build_normalized_document(
             raw_bytes=raw_bytes,
@@ -1353,7 +1406,7 @@ def resolve_article_at(
             "doc_id": doc.get("id"),
             "article": matched_art["number"],
             "as_of": as_of,
-            "text": matched_art.get("text", first_ver.get("text", "")),
+            "text": first_ver.get("text", matched_art.get("text", "")),
             "status": "not_yet_in_force",
             "history": "verified",
             "evidence": first_ver.get("evidence"),
