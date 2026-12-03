@@ -42,7 +42,10 @@ def retrieve(question, jurisdiction, store_dir):
     )
     best = None
     best_score = 0
-    for doc in documents(store_dir):
+    wanted_number = law_reference[1].replace(".", "") if law_reference else None
+    for doc in documents(
+        store_dir, words=words, number=wanted_number, jurisdiction=jurisdiction
+    ):
         if jurisdiction and doc["jurisdiction"] != jurisdiction:
             continue
         title_matches = words & tokens(doc["title"])

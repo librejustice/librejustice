@@ -9,7 +9,9 @@ def test_export_prepares_reusable_full_text_snapshot(tmp_path, monkeypatch):
     state = tmp_path / "state"
     store.mkdir()
     monkeypatch.setenv("LIBREJUSTICE_STATE_DIR", str(state))
-    record = json.loads((OVERLAY / "fixtures/raw/fixture_stub/sample.json").read_text())["records"][0]
+    record = json.loads(
+        (OVERLAY / "fixtures/raw/fixture_stub/sample.json").read_text()
+    )["records"][0]
     file = store / "stub.jsonl"
     file.write_text(json.dumps(record) + "\n")
     export_corpus(store, state)
@@ -21,6 +23,11 @@ def test_export_prepares_reusable_full_text_snapshot(tmp_path, monkeypatch):
 
     # An atomic ingest replacement with the same id must invalidate the previous snapshot.
     update = store / "update"
-    update.write_text(json.dumps({**record, "availability": "metadata_only", "articles": [], "text": ""}) + "\n")
+    update.write_text(
+        json.dumps(
+            {**record, "availability": "metadata_only", "articles": [], "text": ""}
+        )
+        + "\n"
+    )
     update.replace(file)
     assert answer("Qual a lei 100?", store_dir=store)["citations"] == []

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from overlay.ingest.core.store import JsonlStore, resolve_store_dir
+from .snapshot import query, snapshot
 
 OVERLAY = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((OVERLAY / "config/defaults.json").read_text())
@@ -18,13 +18,11 @@ SCHEMA = json.loads((OVERLAY / "contracts/normalized-document.schema.json").read
 VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
 
 
-def documents(store_dir=None):
-    root = resolve_store_dir(store_dir)
-    for path in sorted(root.glob("*.jsonl")):
-        for doc in JsonlStore(path.stem, root).records():
-            VALIDATOR.validate(doc)
-            if doc.get("availability", "full_text") == "full_text":
-                yield doc
+def documents(
+    store_dir=None, state_dir=None, *, words=None, number=None, jurisdiction=None
+):
+    path = snapshot(store_dir, state_dir, VALIDATOR.validate)
+    yield from query(path, words, number, jurisdiction)
 
 
 def export_versions(versions):
@@ -101,7 +99,7 @@ def export_corpus(store_dir=None, state_dir=None):
         fcntl.flock(lock, fcntl.LOCK_EX)
         with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
             staged = Path(temp)
-            for doc in documents(store_dir):
+            for doc in documents(store_dir, state):
                 name = "jl-" + hashlib.sha256(doc["id"].encode()).hexdigest() + ".json"
                 (staged / name).write_text(
                     json.dumps(corpus_document(doc), ensure_ascii=False)

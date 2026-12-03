@@ -11,7 +11,7 @@ def test_unknown_law_number_cannot_borrow_another_laws_articles(monkeypatch):
         "jurisdiction": "br.sp.estadual",
         "articles": [{"number": "1", "text": "Dados da lei."}],
     }
-    monkeypatch.setattr(qa, "documents", lambda root: [doc])
+    monkeypatch.setattr(qa, "documents", lambda root, **filters: [doc])
     assert (
         qa.retrieve(
             "Quais dados menciona o art. 1º da Lei 999/2000?", "br.sp.estadual", None
