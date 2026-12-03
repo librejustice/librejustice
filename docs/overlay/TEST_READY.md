@@ -4,7 +4,7 @@ Run these checks from a clean clone of the **top PR** in [stack 24](https://gith
 
 ## Offline replay
 
-Fetch the upstream comparison ref and build the test image while networking is available. The image contains the pinned parser dependencies and actionlint.
+Fetch the upstream comparison ref and build the test image while networking is available. The image contains the pinned parser dependencies, Rust toolchain, rustfmt and actionlint.
 
 ```sh
 git fetch https://github.com/librejustice/librejustice.git main:refs/remotes/upstream/main
@@ -20,10 +20,11 @@ docker run --rm --network none -v "$PWD:/repo" -w /repo \
     python overlay/ci/prepare_eval_store.py "$JL_OVERLAY_STORE_DIR"
     python -c "from overlay.loader import export_corpus; export_corpus()"
     make -C overlay lint-i18n merge-dry-run citations eval UV_PY=env
+    UV_PY=env python -m pytest -q overlay/tests/e2e mcp/test_lj_mcp.py
   '
 ```
 
-For the full suite, run `python -m pytest -q overlay mcp/test_lj_mcp.py` in a container with the same Python dependencies, Git, make, actionlint and the pinned Rust toolchain including rustfmt. Set `PYTHONPATH` to the repository root. The ancestry checks require Git history. For native dependencies and configuration, see [the loader integration notes](../../overlay/loader/UPSTREAM_PR.md).
+The ancestry checks require Git history. For native dependencies and configuration, see [the loader integration notes](../../overlay/loader/UPSTREAM_PR.md).
 
 ## Release review
 
