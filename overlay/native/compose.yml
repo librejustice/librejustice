@@ -1,0 +1,11 @@
+# Apply after infra/docker-compose.yml and overlay/docker/compose.yml.
+services:
+  cron:
+    image: jl-brazil-native-cron:${JL_BUILD_COMMIT:?set packaged revision}
+    build:
+      context: ..
+      dockerfile: overlay/native/Dockerfile.cron
+      args:
+        PACKAGED_IMAGE: jl-brazil:${JL_BUILD_COMMIT}
+    environment:
+      JL_OVERLAY_STORE_DIR: /data/store
