@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 
 HOST = "https://www.saopaulo.sp.leg.br"
 TYPES = {"decreto.lei": "DECRETO-LEI", "lei": "LEI", "decreto": "DECRETO",
@@ -50,15 +50,17 @@ def normalized_summary(value):
     return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
 
 
-def prove(row, number, pdf_url, data, captures, *, detail=None):
+def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=False):
     kind = TYPES[row["doc_type"]]
     fields = [("IsisScript", "iah.xis"), ("base", "legis"), ("lang", "pt"),
               ("form", "A"), ("hits", "10"), ("nextAction", "search")]
-    for connector, value, index in (
+    criteria = [
         ("init", kind, "^nTn^LTipo de norma^x/5^yDATABASE"),
         ("and", number, "^nNn^LNúmero da norma^x/6^yDATABASE"),
-        ("and", row["date"][:4], "^nDn^LAno da norma^x/10^yDATABASE"),
-    ):
+    ]
+    if not any_year:
+        criteria.append(("and", row["date"][:4], "^nDn^LAno da norma^x/10^yDATABASE"))
+    for connector, value, index in criteria:
         fields.extend([("conectSearch", connector), ("exprSearch", value), ("indexSearch", index)])
     url = HOST + "/cgi-bin/wxis.bin/iah/scripts/?" + urlencode(fields)
     record = captures.read(url)
@@ -72,7 +74,11 @@ def prove(row, number, pdf_url, data, captures, *, detail=None):
     discrepancies = {}
     for label, href in links.links:
         match = identity.match(label)
-        if href != pdf_url or not match or match[1].replace(".", "") != number:
+        target = urlsplit(href)
+        if (target.scheme != "https" or target.netloc != urlsplit(HOST).netloc
+                or not target.path.startswith("/iah/fulltext/") or not target.path.lower().endswith(".pdf")):
+            continue
+        if (expected_url and href != expected_url) or not match or match[1].replace(".", "") != number:
             continue
         official_date = datetime.strptime(match[2], "%d/%m/%Y").date()
         listed_date = date.fromisoformat(row["date"])
@@ -101,6 +107,12 @@ def prove(row, number, pdf_url, data, captures, *, detail=None):
         break
     else:
         raise ValueError("Câmara catalogue does not confirm the dated original PDF")
+    return href, {**discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
+
+
+def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None):
+    if evidence is None:
+        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url)
     from io import BytesIO
     from pypdf import PdfReader
     pages = len(PdfReader(BytesIO(data)).pages)
@@ -110,7 +122,7 @@ def prove(row, number, pdf_url, data, captures, *, detail=None):
     receipt = {"id": row["id"], "source_url": pdf_url, "media_type": "application/pdf",
                "pages": pages, "sha256": hashlib.sha256(data).hexdigest(),
                "capture_path": f"captures/{source_key[:2]}/{source_key}.gz",
-               **discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
+               **evidence}
     key = hashlib.sha256(row["id"].encode()).hexdigest()
     directory = captures.directory.parent / "facsimiles" / key[:2]
     directory.mkdir(parents=True, exist_ok=True)

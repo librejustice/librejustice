@@ -161,16 +161,25 @@ def resolve(row, manifest, captures):
 
     url = archive_url(row)
     if url:
-        from overlay.ingest.parsers.sp_municipal import pdf_text
+        from overlay.ingest.parsers.sp_municipal import archive, pdf_text
         try:
-            data = captures.read(url)
-            if not data.startswith(b"%PDF-"):
-                raise ValueError("response is not a PDF")
+            evidence = None
+            try:
+                data = captures.read(url)
+                if not data.startswith(b"%PDF-"):
+                    raise ValueError("response is not a PDF")
+            except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
+                errors.append(f"{url}: {exc}")
+                url, evidence = archive.lookup(row, published_number(row), captures, detail=detail, any_year=True)
+                data = captures.read(url)
+                if not data.startswith(b"%PDF-"):
+                    raise ValueError("catalogued original is not a PDF")
             catalogue = None
+            if evidence:
+                catalogue = archive.prove(row, published_number(row), url, data, captures, evidence=evidence)
             for method, extract in (("embedded_text", pdf_text.embedded), ("Portuguese OCR", pdf_text.scanned)):
                 try:
-                    if method == "Portuguese OCR":
-                        from overlay.ingest.parsers.sp_municipal import archive
+                    if method == "Portuguese OCR" and not catalogue:
                         try:
                             catalogue = archive.prove(row, published_number(row), url, data, captures, detail=detail)
                         except Exception as exc:
