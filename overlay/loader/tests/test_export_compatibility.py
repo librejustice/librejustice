@@ -50,6 +50,8 @@ def test_snapshot_without_historical_evidence_has_no_open_past_in_native_index(
     [file] = export_corpus(tmp_path, tmp_path / "state")
     doc = json.loads(file.read_text())
     assert doc["effect_date"] == source["fetched_at"][:10]
+    assert source["fetched_at"][:10] in doc["articles"][0]["nota"]
+    assert "histórico" in doc["articles"][0]["nota"]
 
 
 def test_unavailable_wording_names_recorded_topic_without_supplying_operative_quote(

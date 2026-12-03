@@ -75,6 +75,11 @@ def corpus_document(doc):
             ]
         else:
             entry["texte"] = article["text"]
+        if not article.get("versions"):
+            entry["nota"] = (
+                f"Redação observada na fonte em {doc['fetched_at'][:10]}. "
+                "O início do intervalo marca a observação. O histórico anterior é desconhecido."
+            )
         output.append(entry)
     return dict(
         text_uid=doc["id"],
