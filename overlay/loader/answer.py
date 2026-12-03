@@ -106,6 +106,7 @@ def retrieve(question, jurisdiction, store_dir):
             score = (
                 len(query & concepts(tokens(article["text"])))
                 + 5 * len(title_matches)
+                + len(query & concepts(tokens(article.get("title_path", ""))))
                 + 5 * len(type_matches)
                 + 4 * len(subject_matches)
                 + 15 * number_match
@@ -145,6 +146,9 @@ def evidence(doc, article, when, historical):
         effective_to=None,
         status="unknown",
     )
+    if "article_key" in article:
+        detail["article_key"] = article["article_key"]
+        detail["title_path"] = article.get("title_path", "")
     for version in article.get("versions", []):
         if (
             (version.get("effective_from") or "")

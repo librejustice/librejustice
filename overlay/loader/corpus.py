@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -39,7 +41,7 @@ def export_versions(versions):
     ]
 
 
-def articles(doc):
+def source_articles(doc):
     # Legacy 1.0 records can carry article bodies as strings. Never invent a
     # statutory number for unlabelled paragraphs.
     paragraphs = []
@@ -56,10 +58,39 @@ def articles(doc):
         yield {"number": "body", "text": "\n".join(paragraphs) or doc["text"]}
 
 
+def articles(doc):
+    # The upstream index key is local to the document. As in its multi-piece
+    # corpora, a bare number denotes the first (principal) provision. Annexes
+    # and transitional parts often restart numbering at one.
+    used = set()
+    repeats = Counter()
+    for article in source_articles(doc):
+        number = (
+            unicodedata.normalize("NFKD", article["number"])
+            .encode("ascii", "ignore")
+            .decode()
+            .lower()
+        )
+        number = re.sub(r"[^a-z0-9()]+", "-", number).strip("-")
+        if number in used:
+            path = article.get("title_path", "")
+            section = hashlib.sha256(path.encode()).hexdigest()[:16]
+            key = f"jl-section-{section}-{number}"
+            repeats[key] += 1
+            if repeats[key] > 1:
+                key += f"-{repeats[key]}"
+            yield {**article, "article_key": key}
+        else:
+            used.add(number)
+            yield article
+
+
 def corpus_document(doc):
     output = []
     for article in articles(doc):
         entry = {"num": article["number"], "title_path": article.get("title_path", "")}
+        if "article_key" in article:
+            entry["num_key"] = article["article_key"]
         if article.get("versions"):
             entry["versions"] = export_versions(article["versions"])
         elif doc["status"] in {"revoked", "unknown"}:

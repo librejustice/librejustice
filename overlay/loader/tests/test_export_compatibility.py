@@ -83,14 +83,24 @@ def test_topic_can_come_from_a_scope_phrase_without_an_enumeration(tmp_path):
 
 
 def test_repeated_provision_numbers_keep_the_main_text_and_annex_address(tmp_path):
-    main = {"number":"3", "text":"Art. 3º Regras de registro.", "title_path":"Capítulo I"}
-    annex = {"number":"3", "text":"Art. 3º Os navios recebem registro especial.",
-             "title_path":"Anexo II > Navegação"}
-    seed(tmp_path, articles=[main, annex], text=main["text"]+"\n"+annex["text"])
+    main = {
+        "number": "3",
+        "text": "Art. 3º Regras de registro.",
+        "title_path": "Capítulo I",
+    }
+    annex = {
+        "number": "3",
+        "text": "Art. 3º Os navios recebem registro especial.",
+        "title_path": "Anexo II > Navegação",
+    }
+    seed(tmp_path, articles=[main, annex], text=main["text"] + "\n" + annex["text"])
     [file] = export_corpus(tmp_path, tmp_path / "state")
     primary, secondary = json.loads(file.read_text())["articles"]
     assert primary.get("num_key", "3") == "3"
     assert secondary["num_key"] != "3"
-    reply = answer("Quais registros de navios exige o art. 3 do Anexo II da Lei 100?", store_dir=tmp_path)
+    reply = answer(
+        "Quais registros de navios exige o art. 3 do Anexo II da Lei 100?",
+        store_dir=tmp_path,
+    )
     assert reply["citation_details"][0]["article_key"] == secondary["num_key"]
     assert reply["quotes"][0]["quote"] == annex["text"]
