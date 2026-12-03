@@ -787,3 +787,20 @@ def test_pdf_hexadecimal_text_is_searchable():
 
     pdf = article_pdf("Art. 1 Texto legal")
     assert sources.extract_text_from_pdf_bytes(bytes(pdf)).strip() == "Art. 1 Texto legal"
+
+
+def test_amending_instruction_only_uses_its_own_attachments(monkeypatch):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    base = "https://conteudo.cvm.gov.br/legislacao/instrucoes/"
+    wrapper = """<html><h2>Instrução CVM 553 (Revogada)</h2><p>Fri Oct 02 12:00:00 BRT 2015</p>
+    <p>Altera <a href="anexos/inst301consolid.docx">301/99</a>.</p>
+    <a href="anexos/inst553.docx">Instrução CVM 553 (redação original)</a></html>""".encode()
+    own = _make_minimal_docx_bytes(["Art. 1º Texto da instrução 553."])
+    other = _make_minimal_docx_bytes(["Art. 1º Texto da instrução 301."])
+    captures = {base + "inst553.html": wrapper, base + "anexos/inst553.docx": own,
+                base + "anexos/inst301consolid.docx": other}
+    monkeypatch.setattr(sources, "fetch_bytes_with_retry", captures.__getitem__)
+    doc = sources.fetch_and_parse_act_url(base + "inst553.html", _load_manifest())
+    assert doc["capture"]["sha256"] == hashlib.sha256(own).hexdigest()
+    assert not doc["consolidated"]

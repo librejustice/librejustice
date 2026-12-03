@@ -1173,6 +1173,8 @@ def derive_act_id_hint(act_url: str, manifest: dict[str, Any]) -> str | None:
 
 
 def _attachment_candidates(links: list[tuple[str, str, dict[str, str]]], base_url: str):
+    base = urllib.parse.urlsplit(base_url)
+    act_stem = Path(base.path).stem.lower()
     candidates = {}
     formats = {".docx": 0, ".htm": 1, ".html": 1, ".pdf": 2}
     for href, label, _ in links:
@@ -1180,11 +1182,16 @@ def _attachment_candidates(links: list[tuple[str, str, dict[str, str]]], base_ur
         parsed = urllib.parse.urlsplit(url)
         path = Path(parsed.path.lower())
         ext = path.suffix
-        if parsed.netloc != urllib.parse.urlsplit(base_url).netloc or ext not in formats:
+        if parsed.netloc != base.netloc or ext not in formats:
             continue
         if ext in {".htm", ".html"} and "/anexos/" not in parsed.path.lower():
             continue
-        if re.search(r"_(?:anexo|suplemento|parte)", path.stem, re.I):
+        # The wrapper also links cited acts, consultation documents and annex
+        # excerpts. Only the wrapper's own numbered instrument supplies text.
+        if not re.fullmatch(
+            re.escape(act_stem) + r"(?:consolid(?:ado|ada)?(?:_?atualiza[\w-]+|semmarcas|\d+)?|republicad[ao])?",
+            path.stem,
+        ):
             continue
         consolidated = "consolid" in (path.stem + label.lower())
         candidates[url] = (not consolidated, formats[ext], ext)
