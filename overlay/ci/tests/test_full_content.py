@@ -10,8 +10,8 @@ def write_store(path, docs):
     (path / "federal.jsonl").write_text("".join(json.dumps(doc) + "\n" for doc in docs))
 
 
-def check(tmp_path, docs):
-    original = dict(docs[0], id="law-1")
+def check(tmp_path, docs, original_id="law-1"):
+    original = dict(docs[0], id=original_id)
     baseline = tmp_path / "baseline"
     write_store(baseline, [original])
     write_store(tmp_path, docs)
@@ -46,3 +46,13 @@ def test_same_count_cannot_hide_swapped_id(tmp_path):
 def test_false_full_text_label_fails(tmp_path):
     result, gaps = check(tmp_path, [dict(law(), text=" ")])
     assert not result["complete"] and "empty_text" in gaps
+
+
+def test_corroborated_senate_date_correction_resolves_original_inventory_id(tmp_path):
+    old = "urn:lex:br:federal:lei:2000-01-01;42"
+    new = "urn:lex:br:federal:lei:2000-01-02;42"
+    lookup = {"url": "https://legis.senado.leg.br/dadosabertos/legislacao/lista?numero=42",
+              "sha256": hashlib.sha256(b"register").hexdigest()}
+    corrected = dict(law(), id=new, discovery={"id": old, "identity_lookup": lookup})
+    result, gaps = check(tmp_path, [corrected], original_id=old)
+    assert result["complete"] and not gaps

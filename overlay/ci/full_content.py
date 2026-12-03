@@ -32,6 +32,7 @@ def content_gap(doc):
 def audit_source(source, store, baseline, gaps):
     expected = {d["id"] for d in records(baseline, source)}
     seen = set()
+    aliases = {}
     problems = Counter()
     with_text = 0
 
@@ -48,6 +49,21 @@ def audit_source(source, store, baseline, gaps):
             gap("duplicate_store_id", identifier)
             continue
         seen.add(identifier)
+        discovery = doc.get("discovery", {})
+        old = discovery.get("id")
+        if source == "federal" and old in expected and old != identifier:
+            # The register corrects the discovery date; jurisdiction, type,
+            # signing year and number still identify the same act.
+            pattern = r"(urn:lex:br:federal:[^:]+:\d{4})-\d{2}-\d{2};(\d+)"
+            previous = re.fullmatch(pattern, old)
+            current = re.fullmatch(pattern, identifier)
+            lookup = discovery.get("identity_lookup", {})
+            if (previous and current and previous.groups() == current.groups()
+                    and lookup.get("url") == "https://legis.senado.leg.br/dadosabertos/legislacao/lista?numero=" + current[2]
+                    and re.fullmatch("[0-9a-f]{64}", str(lookup.get("sha256", "")))):
+                if old in aliases:
+                    gap("ambiguous_discovery_id", old)
+                aliases[old] = identifier
         reason = content_gap(doc)
         if doc.get("source_id") != source:
             reason = "wrong_source"
@@ -55,7 +71,9 @@ def audit_source(source, store, baseline, gaps):
             gap(reason, identifier, doc.get("source_url"))
         else:
             with_text += 1
-    for identifier in sorted(expected - seen):
+    for identifier in sorted(aliases.keys() & seen):
+        gap("duplicate_discovery_id", identifier)
+    for identifier in sorted(expected - seen - aliases.keys()):
         gap("missing_inventory_id", identifier)
     if not expected or not seen:
         gap("empty_inventory")
