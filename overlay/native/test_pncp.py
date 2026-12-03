@@ -10,6 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+if not os.environ.get("LIBREJUSTICE_DB_URL"):
+    raise unittest.SkipTest("PNCP integration requires a migrated disposable PostgreSQL database")
+
 import psycopg
 
 from overlay.native import pncp
