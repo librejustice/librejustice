@@ -259,7 +259,7 @@ pub fn rescoped(pathname: &str, query: &ParamsMap, code: &str) -> Option<String>
 /// The place the norm search reads from under a jurisdiction, when the URL names none.
 pub fn home_place(code: &str) -> String {
     match code {
-        "fr" => "FR-M".to_string(),
+        "fr" => lj_dtos::DEFAULT_READER_PLACE.to_string(),
         _ => code.to_ascii_uppercase(),
     }
 }

@@ -1880,7 +1880,12 @@ async fn place_corpus(
     State(state): State<AppState>,
     Query(q): Query<LegiDateQuery>,
 ) -> Result<Response> {
-    let body = legi::place_corpus(&state, q.place.as_deref(), None).await?;
+    let body = legi::place_corpus(
+        &state,
+        q.place.as_deref().or(lj_dtos::OVERLAY_READER_PLACE),
+        None,
+    )
+    .await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -1891,7 +1896,12 @@ async fn place_corpus_at_date(
     Query(q): Query<LegiDateQuery>,
 ) -> Result<Response> {
     let date = parse_legi_date(&date)?;
-    let body = legi::place_corpus(&state, q.place.as_deref(), Some(date)).await?;
+    let body = legi::place_corpus(
+        &state,
+        q.place.as_deref().or(lj_dtos::OVERLAY_READER_PLACE),
+        Some(date),
+    )
+    .await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -2497,9 +2507,14 @@ fn textes_args(p: &ArticleSearchQuery, raw: Option<&str>) -> Result<TextesArgs> 
             "valid_from must not be after as_of, which defaults to today",
         )));
     }
+    let mut places = repeated("place");
+    let jurisdictions = repeated("jurisdiction");
+    if places.is_empty() && jurisdictions.is_empty() && p.code.is_none() {
+        places.extend(lj_dtos::OVERLAY_READER_PLACE.map(str::to_owned));
+    }
     Ok(TextesArgs {
-        places: repeated("place"),
-        jurisdictions: repeated("jurisdiction")
+        places,
+        jurisdictions: jurisdictions
             .into_iter()
             .map(lj_norm::jurisdictions::union_as_eu)
             .collect(),

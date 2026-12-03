@@ -1300,7 +1300,10 @@ pub struct LawArticleVersion {
 }
 
 /// The place a reader resolves on when the URL names none.
-pub const DEFAULT_READER_PLACE: &str = if BRAZIL_OVERLAY { "BR" } else { "FR-M" };
+pub const DEFAULT_READER_PLACE: &str = "FR-M";
+
+/// Optional place for an unscoped request entering the overlay.
+pub const OVERLAY_READER_PLACE: Option<&str> = if BRAZIL_OVERLAY { Some("BR") } else { None };
 
 /// Set JL_OVERLAY=1 for both the server and hydration builds.
 pub const BRAZIL_OVERLAY: bool = match option_env!("JL_OVERLAY") {
