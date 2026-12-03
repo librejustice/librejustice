@@ -157,11 +157,12 @@ def http_verify():
                 with urlopen(req, timeout=90) as res:
                     return json.load(res)
             except HTTPError as error:
-                if error.code != 429 or attempt == 4:
+                if error.code not in {429, 502, 503, 504} or attempt == 4:
                     raise
-                time.sleep(int(error.headers.get("Retry-After", "60")))
+                delay = 60 if error.code == 429 else 2**attempt
+                time.sleep(int(error.headers.get("Retry-After", delay)))
 
-            except URLError:
+            except (URLError, TimeoutError):
                 if attempt == 4:
                     raise
                 time.sleep(2**attempt)
@@ -177,8 +178,15 @@ def http_verify():
         if sum(counts.values()) % 250 == 0:
             print(f"Verified {sum(counts.values())} reader bodies", flush=True)
         if source not in searched and term:
+            # Prefer a distinctive source word over a frequent institutional header.
+            words = re.findall(r"\b[^\W\d_]{8,24}\b", response["text"][:3000])
             query = urlencode(
-                {"query": term, "jurisdiction": "BR", "code": slug, "as_of": day}
+                {
+                    "query": max(words, key=len, default=term),
+                    "jurisdiction": "BR",
+                    "code": slug,
+                    "as_of": day,
+                }
             )
             hits = get("/api/search-textes?" + query)["hits"]
             if any(
@@ -273,7 +281,7 @@ def verify(db, api, state, paths):
                     for job in jobs:
                         request.write(job)
                     request.seek(0)
-                    subprocess.run(
+                    result = subprocess.run(
                         [
                             "docker",
                             "exec",
@@ -285,8 +293,12 @@ def verify(db, api, state, paths):
                             "--http",
                         ],
                         stdin=request,
-                        check=True,
+                        check=False,
                     )
+                    if result.returncode:
+                        raise RuntimeError(
+                            f"native HTTP verification exited {result.returncode}"
+                        )
             finally:
                 sql(f"DELETE FROM users WHERE sub='{user}'")
 
