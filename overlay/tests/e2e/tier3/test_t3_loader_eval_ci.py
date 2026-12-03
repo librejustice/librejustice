@@ -292,7 +292,7 @@ def answer(question: str, *, jurisdiction: str | None = None, as_of: str | None 
     eff_from = doc["date"]
     eff_to = None
 
-    article_number = "1"
+    article_number = str(doc["articles"][0]["number"]) if doc.get("articles") else "body"
     if as_of:
         article_number = (
             "52" if jurisdiction == "br.federal"

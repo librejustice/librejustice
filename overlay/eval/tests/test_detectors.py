@@ -11,7 +11,8 @@ JL = json.loads((ROOT / "locales/pt-BR/jl.json").read_text())["jl"]
 DATED = {row["id"]: row for row in yaml.safe_load((ROOT / "fixtures/dated_lookups.yaml").read_text())["cases"]}
 ID = DATED["DL-6"]["doc_id"]
 QUOTE = "I - R$ 1.000,00 (mil reais)."
-DOCS = {ID: {"text": QUOTE, "articles": [{"number": "2, I", "text": QUOTE}]}}
+DOCS = {ID: {"text": QUOTE, "articles": [{"number": "2, I", "text": QUOTE, "history": "verified",
+    "versions": [{"text": QUOTE, "status": "in_force", "effective_from": "2023-01-01", "effective_to": None}]}]}}
 GOOD = {
     "text": QUOTE + " " + JL["disclaimer"]["short"],
     "quotes": [QUOTE], "citations": [ID],
@@ -65,7 +66,7 @@ def test_unavailable_evidence_permits_withheld_quote():
         "citation_details": [{"doc_id": case["doc_id"], "article": "52", "status": "unknown",
                               "history": "unavailable", "effective_from": None, "effective_to": None}],
     }
-    assert not inspect_answer(GOOD | changes, {case["doc_id"]: {}}, JL, False, case)
+    assert not inspect_answer(GOOD | changes, {case["doc_id"]: {"articles": [{"number": "52", "text": QUOTE}]}}, JL, False, case)
 
 
 def test_dated_detail_must_identify_correct_provision():

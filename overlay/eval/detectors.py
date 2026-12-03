@@ -1,5 +1,6 @@
 """Check visible answers and their citations against independently selected source text."""
 from datetime import date
+import re
 
 
 def _valid_on(version, as_of):
@@ -7,13 +8,28 @@ def _valid_on(version, as_of):
     return (not start or start <= as_of) and (not end or as_of <= end)
 
 
-def _passages(doc, as_of):
+def _articles(doc):
+    """Expose article numbers without assigning statutory labels to unlabelled text."""
+    paragraphs = []
+    for item in doc.get("articles", []):
+        if isinstance(item, dict):
+            yield item
+        else:
+            number = re.match(r"^\s*(?:art\.?|artigo)\s*(\d+(?:-[a-z]+)?)", item, re.I)
+            if number:
+                yield {"number": number[1], "text": item}
+            else:
+                paragraphs.append(item)
+    if paragraphs or not doc.get("articles"):
+        yield {"number": "body", "text": "\n".join(paragraphs) or doc.get("text", "")}
+
+
+def _passages(doc, as_of, numbers):
     if doc.get("availability") == "metadata_only":
         return
-    articles = doc.get("articles") or []
-    if not articles:
-        yield doc.get("text", "")
-    for article in articles:
+    for article in _articles(doc):
+        if str(article["number"]) not in numbers:
+            continue
         versions = article.get("versions") or []
         if versions:
             for version in versions:
@@ -21,6 +37,26 @@ def _passages(doc, as_of):
                     yield version["text"]
         else:
             yield article["text"]
+
+
+def _matches_dated_source(detail, doc, case):
+    if (detail.get("doc_id"), str(detail.get("article")), detail.get("status"), detail.get("history")) != (
+        case["doc_id"], str(case["article"]), case["expected_status"], case["expected_history"]
+    ):
+        return False
+    if "effective_from" not in detail or "effective_to" not in detail:
+        return False
+    for article in _articles(doc):
+        if str(article["number"]) != str(case["article"]):
+            continue
+        active = [v for v in article.get("versions", []) if _valid_on(v, case["as_of"])]
+        if not active:
+            return (detail["history"] == "unavailable" and detail["status"] == "unknown"
+                    and detail["effective_from"] is None and detail["effective_to"] is None)
+        return len(active) == 1 and all(
+            detail[key] == active[0].get(key) for key in ("effective_from", "effective_to", "status")
+        ) and detail["history"] == article.get("history")
+    return False
 
 
 def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
@@ -46,10 +82,13 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
     for item in response["quotes"]:
         quote = item["quote"] if isinstance(item, dict) else item
         sources = [item["doc_id"]] if isinstance(item, dict) else ids
+        cited = response["citation_details"]
+        if isinstance(item, dict) and item.get("article") is not None:
+            cited = [d for d in cited if str(d.get("article")) == str(item["article"])]
         quoted.append(quote)
         if not quote.strip() or not any(
             quote in passage for cid in sources if cid in ids and cid in docs
-            for passage in _passages(docs[cid], when)
+            for passage in _passages(docs[cid], when, {str(d["article"]) for d in cited if d["doc_id"] == cid})
         ):
             errors.append("ungrounded_quote")
     # Withholding a quote is correct when no operative wording can be established.
@@ -59,9 +98,7 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
     if case:
         status, history = case["expected_status"], case["expected_history"]
         if case["doc_id"] not in ids or not any(
-            detail.get("doc_id") == case["doc_id"] and detail.get("status") == status
-            and str(detail.get("article")) == str(case["article"])
-            and detail.get("history") == history and _valid_on(detail, when)
+            _matches_dated_source(detail, docs.get(case["doc_id"], {}), case)
             for detail in response["citation_details"]
         ):
             errors.append("temporal_status")
