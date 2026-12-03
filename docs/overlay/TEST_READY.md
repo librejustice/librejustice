@@ -29,3 +29,15 @@ The ancestry checks require Git history. For native dependencies and configurati
 ## Release review
 
 The automated benchmark checks the seven dated cases against captured evidence. Its partial-evidence LGPD case uses a separate store so the same question and date can be tested with two different evidence sets. The release decision stays with a Brazilian lawyer under the [release gate](../../overlay/eval/RELEASE_GATE.md).
+
+## Dated HTTP replay
+
+Use two provisioned local Docker API containers, each with its own PostgreSQL database, JSONL store and state directory. Populate the full store with `overlay/ci/prepare_eval_store.py`. For the partial store, serialize `overlay/eval/dl7_partial.json` as one line in `federal.jsonl`. For each deployment, export the corpus, run the native importer and start the overlay server on port 3000 following the [loader integration notes](../../overlay/loader/UPSTREAM_PR.md).
+
+Export a read credential as `JL_HTTP_READ_KEY`. If the two databases use different keys, export the second as `JL_PARTIAL_HTTP_READ_KEY`. With the test image already built, run the following command from the checkout under review.
+
+```sh
+overlay/eval/check_http_dated.sh full-api-container partial-api-container
+```
+
+The verifier joins each API container’s network namespace and uses its loopback interface. It queries the answer route and authenticated native article route for all seven frozen cases. For DL-7 it checks that the historical native row is absent, then checks the source URL and dated observation returned for the capture day. Any discrepancy exits nonzero.
