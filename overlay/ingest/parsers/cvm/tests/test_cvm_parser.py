@@ -880,3 +880,15 @@ def test_portal_wrapper_summary_uses_act_content_only():
     )
     assert doc["availability"] == "metadata_only"
     assert doc["text"] == "Dispõe sobre o dever de adequação."
+
+
+def test_signed_act_heading_corrects_catalogue_timestamp():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    urn, _, _, signed, _ = sources.extract_identity_metadata(
+        title_candidates=["Deliberação CVM 564"],
+        html_paragraphs=["Mon Nov 17 00:00:00 BRT 2008"],
+        text="DELIBERAÇÃO CVM Nº 564, DE 17 DE DEZEMBRO DE 2008\nAprova o Pronunciamento Técnico.",
+    )
+    assert signed == "2008-12-17"
+    assert urn == "urn:jl:cvm:deliberacao:2008-12-17;564"

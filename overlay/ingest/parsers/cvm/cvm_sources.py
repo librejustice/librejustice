@@ -825,13 +825,26 @@ def extract_identity_metadata(
     doc_type = doc_type or "norma"
     number = number or "0"
 
-    # 3. Extract signature date (Portuguese header -> HTML ctime -> core_set fallback -> DOU -> 1900-01-01)
-    # The portal puts the act date in its own timestamp paragraph. The ementa
-    # and attachment often mention dates of other instruments first.
-    act_date = next(
-        (dt for para in html_paragraphs or [] if (dt := _parse_ctime_date(para))),
-        None,
-    ) or _parse_pt_date(text[:2500])
+    # A dated heading for this exact instrument is stronger evidence than
+    # the portal timestamp. Dates quoted in the ementa often concern other acts.
+    act_date = None
+    for pattern, kind in _DOC_TYPE_PATTERNS:
+        if kind != doc_type:
+            continue
+        heading = re.search(
+            r"^\s*(?:TEXTO INTEGRAL D[AO]\s+)?" + pattern.pattern
+            + r"\s*(?:n[º°o]?\.?\s*)?0*" + re.escape(number) + r"\s*,?\s*"
+            + _PORTUGUESE_DATE_RE.pattern,
+            text[:2500], re.I | re.M,
+        )
+        if heading:
+            act_date = _parse_pt_date(heading.group())
+        break
+    if not act_date:
+        act_date = next(
+            (dt for para in html_paragraphs or [] if (dt := _parse_ctime_date(para))),
+            None,
+        ) or _parse_pt_date(text[:2500])
     if not act_date and titles:
         for t in titles:
             act_date = _parse_pt_date(t)
