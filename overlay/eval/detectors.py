@@ -93,7 +93,16 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
             errors.append("ungrounded_quote")
     # Withholding a quote is correct when no operative wording can be established.
     status_only = case and case["expected_status"] in {"not_yet_in_force", "unknown"}
-    if not expect_refusal and not quoted and not status_only:
+    revoked = not case and ids and all(docs.get(cid, {}).get("status") == "revoked" for cid in ids)
+    if revoked:
+        for cid in ids:
+            if not any(d.get("doc_id") == cid and d.get("status") == "revoked" for d in response["citation_details"]):
+                errors.append("revoked_as_current")
+        if not re.search(r"\brevogad[ao]s?\b", text, re.I):
+            errors.append("missing_revocation_warning")
+        if re.search(r"(?<!não )\b(?:está|continua|permanece) (?:em vigor|vigente)\b", text, re.I):
+            errors.append("revoked_as_current")
+    if not expect_refusal and not quoted and not status_only and not revoked:
         errors.append("missing_quote")
     if case:
         status, history = case["expected_status"], case["expected_history"]
