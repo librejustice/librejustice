@@ -1,0 +1,7 @@
+
+17 * * * * cd /app && python3 -m overlay.native.sync
+# Brazilian deployment: the producer atomically replaces a joined STJ delivery
+# under the ingest mount. A configured missing or invalid delivery fails the run.
+15 4 * * * if [ -n "$LIBREJUSTICE_STJ_DELIVERY" ]; then lj-ingest load-stj "$LIBREJUSTICE_STJ_DELIVERY"; fi
+# Opt in with an ISO starting date. Process up to seven pending paired publications per run.
+45 4 * * * if [ -n "$LIBREJUSTICE_STJ_SINCE" ]; then cd /app && python3 -m overlay.ingest.judiciary.refresh "$LIBREJUSTICE_STJ_SINCE" /var/lib/librejustice/ingest/stj; fi
