@@ -40,6 +40,7 @@ def audit_source(source, store, baseline, gaps):
         print(json.dumps(dict(source=source, reason=reason, id=identifier, url=url),
                          ensure_ascii=False), file=gaps)
 
+    prior = json.loads((baseline / "reports" / f"{source}.json").read_text())
     report = json.loads((store / "reports" / f"{source}.json").read_text())
     for doc in records(store, source):
         identifier = doc["id"]
@@ -62,6 +63,8 @@ def audit_source(source, store, baseline, gaps):
     if (report.get("source_id") != source or report.get("status") != "ok"
             or report.get("store_count") != len(seen)
             or not isinstance(count, int) or count < len(seen)
+            or count < prior["inventory_count"]
+            or count - len(seen) > report.get("duplicate", 0) + report.get("updated", 0)
             or report.get("failed") != 0 or report.get("invalid") != 0
             or report.get("missing_core_set") != [] or report.get("full_text") != count
             or report.get("metadata_only") != 0):

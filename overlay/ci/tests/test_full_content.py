@@ -20,6 +20,8 @@ def check(tmp_path, docs):
                   store_count=len(docs), full_text=len(docs), metadata_only=0, failed=0,
                   invalid=0, missing_core_set=[])
     (tmp_path / "reports/federal.json").write_text(json.dumps(report))
+    (baseline / "reports").mkdir()
+    (baseline / "reports/federal.json").write_text(json.dumps(report))
     gaps = io.StringIO()
     result = audit_source("federal", tmp_path, baseline, gaps)
     return result, gaps.getvalue()
