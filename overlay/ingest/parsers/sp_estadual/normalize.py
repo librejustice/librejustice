@@ -135,6 +135,11 @@ def recover(db, root, doc, *, has_assets):
     try:
         result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement)
     except (ValueError, subprocess.TimeoutExpired) as exc:
+        doc = {**doc, "official_body_capture": {"url": url, "sha256": digest, "retrieved_at": stamp,
+                                                   "file": f"blobs/{digest[:2]}/{digest}.gz",
+                                                   "media_type": "application/pdf" if raw.startswith(b"%PDF-") else "text/html"}}
+        if sources:
+            doc["attachment_captures"] = sources
         return doc, str(exc)
     if sources:
         result["attachment_captures"] = sources
@@ -146,7 +151,7 @@ def recover(db, root, doc, *, has_assets):
 def enriched(root, documents):
     db = sqlite3.connect(f"{database_path(root).resolve().as_uri()}?mode=ro", uri=True, timeout=60)
     try:
-        has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='assets'").fetchone()
+        has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='archives'").fetchone()
         for doc in documents:
             updated, state = recover(db, root, doc, has_assets=bool(has_assets))
             if state not in ("verified", "previously_verified"):

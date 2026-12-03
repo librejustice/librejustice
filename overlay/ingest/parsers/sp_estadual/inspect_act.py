@@ -1,0 +1,80 @@
+"""Export hash-verifiable source files and an ordered local reader for one state act."""
+import argparse
+import gzip
+import hashlib
+import html
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+
+from .acquire import database_path
+from .assets import attachments, asset_urls, media_type
+
+
+def inspect(root, act_id, destination):
+    if destination.exists():
+        raise FileExistsError(f"Choose a new output directory: {destination}")
+    with sqlite3.connect(f"{database_path(root).resolve().as_uri()}?mode=ro", uri=True) as db:
+        row = db.execute("SELECT state,listing,url,sha,fetched FROM acts WHERE id=?", (act_id,)).fetchone()
+        if not row:
+            raise ValueError("Unknown ALESP idNorma")
+        state, listing, url, sha, stamp = row
+        if state != "captured":
+            raise ValueError(f"The official act response has not been captured: {state}")
+        blob = f"blobs/{sha[:2]}/{sha}.gz"
+        with gzip.open(root / blob) as source:
+            raw = source.read()
+        source = {"sequence": 0, "url": url, "sha256": sha, "retrieved_at": stamp,
+                  "file": blob, "media_type": media_type(raw) if raw.startswith(b"%PDF-") else "text/html",
+                  "status": "captured"}
+        expected = asset_urls(raw, url)
+        has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='archives'").fetchone()
+        _, existing = attachments(db, act_id) if has_assets else (None, [])
+        by_url = {r["url"]: r for r in existing}
+        ordered = [source]
+        for n, link in enumerate(expected, 1):
+            saved = by_url.get(link, {"url": link, "sha256": None, "retrieved_at": None,
+                                      "status": "awaiting_download", "media_type": None, "file": None})
+            ordered.append({**saved, "sequence": n})
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as folder:
+        stage = Path(folder) / "act"
+        stage.mkdir()
+        view = []
+        for row in ordered:
+            archive = row.pop("file")
+            link = html.escape(row["url"], quote=True)
+            if not archive:
+                view.append(f'<li><a href="{link}">Fonte oficial</a> — download pendente</li>')
+                continue
+            with gzip.open(root / archive) as saved:
+                payload = saved.read()
+            if hashlib.sha256(payload).hexdigest() != row["sha256"]:
+                raise ValueError(f"Source integrity check failed: {archive}")
+            suffix = {"text/html": "html", "application/pdf": "pdf", "image/jpeg": "jpg",
+                      "image/png": "png", "image/tiff": "tiff", "image/gif": "gif"}.get(row["media_type"], "bin")
+            name = f"{row['sequence']:04d}.{suffix}"
+            (stage / name).write_bytes(payload)
+            row["file"] = name
+            preview = (f'<img loading="lazy" src="{name}" alt="Anexo {row["sequence"]}">'
+                       if row["media_type"].startswith("image/") else "")
+            view.append(f'<li><a href="{name}">Arquivo {row["sequence"]}</a> · <a href="{link}">Fonte oficial</a>{preview}</li>')
+        manifest = {"idNorma": act_id, "inventory_record": json.loads(listing),
+                    "all_source_files_archived": all(r.get("file") for r in ordered), "files": ordered}
+        (stage / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+        (stage / "index.html").write_text('<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width"><style>img{display:block;max-width:100%;height:auto}'
+            'li{margin-bottom:1em}</style><title>Arquivos oficiais</title><h1>Arquivos oficiais</h1>'
+            '<a href="manifest.json">Manifesto de proveniência</a><ol>' + "".join(view) + '</ol></html>')
+        stage.rename(destination)
+    return manifest
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("id_norma")
+    cli.add_argument("destination", type=Path)
+    args = cli.parse_args()
+    inspect(args.directory, args.id_norma, args.destination)

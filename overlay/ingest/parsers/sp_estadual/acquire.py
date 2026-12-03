@@ -3,6 +3,9 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import gzip
+import http.client
+import threading
+import email.utils
 import hashlib
 import json
 import os
@@ -10,31 +13,70 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import time
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import quote, urljoin, urlsplit
 
 API = "https://baleg-api-prd.al.sp.gov.br"
 MAX_BYTES = 128 * 1024 * 1024
 
 
+_connections = threading.local()
+
+
+def http_get(url, redirects=4):
+    addr = urlsplit(url)
+    if addr.scheme not in ("http", "https") or not (addr.hostname or "").endswith(".sp.gov.br"):
+        raise ValueError("Source redirect leaves official state domains")
+    target = (addr.scheme, addr.netloc)
+    pool = getattr(_connections, "pool", None)
+    if pool is None:
+        pool = _connections.pool = {}
+    conn = pool.get(target)
+    if conn is None:
+        protocol = http.client.HTTPSConnection if addr.scheme == "https" else http.client.HTTPConnection
+        conn = pool[target] = protocol(addr.hostname, addr.port, timeout=35)
+    path = quote(addr.path or "/", safe="/%:@-._~!$&'()*+,;=")
+    if addr.query:
+        path += "?" + quote(addr.query, safe="=&/%:+;,@-._~")
+    try:
+        conn.request("GET", path, headers={"User-Agent": "LibreJustice/1.0 (public legislation archive)",
+                                            "Accept-Encoding": "gzip"})
+        response = conn.getresponse()
+        if response.status in (301, 302, 303, 307, 308) and redirects:
+            link = response.headers["Location"]
+            response.read()
+            return http_get(urljoin(url, link), redirects - 1)
+        if response.status != 200:
+            raise HTTPError(url, response.status, response.reason, response.headers, None)
+        stream = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
+        raw = stream.read(MAX_BYTES + 1)
+        if not raw or len(raw) > MAX_BYTES:
+            raise ValueError("Empty or oversized source response")
+        return raw
+    except Exception:
+        conn.close()
+        pool.pop(target, None)
+        raise
+
+
 def fetch_bytes(url):
     for attempt in range(3):
         try:
-            req = Request(url, headers={"User-Agent": "LibreJustice/1.0 (public legislation archive)",
-                                        "Accept-Encoding": "gzip"})
-            with urlopen(req, timeout=35) as response:
-                stream = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
-                raw = stream.read(MAX_BYTES + 1)
-            if not raw or len(raw) > MAX_BYTES:
-                raise ValueError("Empty or oversized source response")
-            return raw
+            return http_get(url)
         except HTTPError as exc:
             if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
                 raise
             retry = exc.headers.get("Retry-After", "")
-            time.sleep(int(retry) if retry.isdigit() else 2 ** attempt)
-        except (TimeoutError, URLError):
+            delay = 2 ** attempt
+            if retry.isdigit():
+                delay = int(retry)
+            elif retry:
+                try:
+                    delay = max(0, email.utils.parsedate_to_datetime(retry).timestamp() - time.time())
+                except (TypeError, ValueError):
+                    pass
+            time.sleep(delay)
+        except (OSError, http.client.HTTPException):
             if attempt == 2:
                 raise
             time.sleep(2 ** attempt)
@@ -129,7 +171,7 @@ def retrieve(root, row, fetch):
                     atomic_gzip(path, raw)
                 return ("captured", used, digest, datetime.now(timezone.utc).isoformat(), None, act_id)
         return ("unavailable" if tried else "no_link", used, None, None, None, act_id)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
         return ("error", used, None, None, str(exc), act_id)
 
 

@@ -49,3 +49,33 @@ def test_asset_capture_is_reusable_even_if_transcription_needs_review(tmp_path):
     assert first[-1] == "ocr_requires_review"
     second = asset(tmp_path, src, lambda _: pytest.fail(), lambda raw: ("anexo", "ocr_por"))
     assert second[3] == "anexo" and second[1] == first[1]
+
+
+def test_inspection_retains_duplicate_images_in_source_order_even_before_ocr(tmp_path):
+    import json
+    import sqlite3
+
+    from overlay.ingest.parsers.sp_estadual.acquire import atomic_gzip
+    from overlay.ingest.parsers.sp_estadual.assets import asset_path, schema
+    from overlay.ingest.parsers.sp_estadual.inspect_act import inspect
+
+    url = "https://www.al.sp.gov.br/repositorio/legislacao/norma.html"
+    img_url = url.replace("norma.html", "page.png")
+    raw = b'<html><h1>Ato</h1><img src="page.png"><img src="page.png"></html>'
+    image = b'\x89PNGexample'
+    sha = hashlib.sha256(raw).hexdigest()
+    img_sha = hashlib.sha256(image).hexdigest()
+    atomic_gzip(tmp_path / "blobs" / sha[:2] / (sha + ".gz"), raw)
+    atomic_gzip(tmp_path / asset_path(img_url), image)
+    db = sqlite3.connect(tmp_path / "acquisition.sqlite")
+    schema(db)
+    db.execute("CREATE TABLE acts (state,listing,url,sha,fetched,id)")
+    db.execute("INSERT INTO acts VALUES(?,?,?,?,?,?)", ("captured", "{}", url, sha, "2026-12-01", "1"))
+    db.executemany("INSERT INTO source_assets VALUES(?,?,?)", [("1", 0, img_url), ("1", 1, img_url)])
+    db.execute("INSERT INTO archives VALUES(?,?,?,?,?)", (img_url, img_sha, "image/png", "2026-12-01", None))
+    db.commit()
+    report = inspect(tmp_path, "1", tmp_path / "reader")
+    assert report["all_source_files_archived"]
+    assert [r["sequence"] for r in report["files"]] == [0, 1, 2]
+    assert report["files"][1]["status"] == "awaiting_transcription"
+    assert (tmp_path / "reader/0002.png").read_bytes() == image
