@@ -36,6 +36,7 @@ def test_native_unavailable_requires_provenance_and_withholds_historical_text():
         {"source_url": None}, {"status": "in_force"}, {"history": "verified"},
         {"valid_from": "2018-08-14"}, {"valid_to": observed}, {"versions": [{"status": "in_force"}]},
         {"text": "O artigo estava em vigor."}, {"note": ""},
+        {"note": "As sanções administrativas estavam em vigor na data consultada."},
     ):
         with pytest.raises(ValueError):
             gate.validate_unavailable(row | change, case, source_url, observed)
