@@ -1,0 +1,33 @@
+# Merge after infra/docker-compose.yml with the embed profile enabled.
+x-local-embedding: &local-embedding
+  LIBREJUSTICE_EMBED_BACKEND: openai-http
+  LIBREJUSTICE_EMBED_URL: http://embed:8080/v1/embeddings
+
+services:
+  app:
+    environment: *local-embedding
+  cron:
+    environment: *local-embedding
+  embed:
+    # A chunk with its document title and section prefix exceeds 512 tokens
+    # for some Brazilian articles. Keep the entire native request together.
+    command:
+      - -m
+      - /models/qwen3-embedding-0.6b-f16.gguf
+      - --embedding
+      - --pooling
+      - last
+      - --threads
+      - "6"
+      - --ctx-size
+      - "4096"
+      - --batch-size
+      - "4096"
+      - --ubatch-size
+      - "4096"
+      - --parallel
+      - "1"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
