@@ -1593,7 +1593,7 @@ def parse_alesp_normas_xml(
                 if re.search(r"\(\s*revogad[ao]\s*\)|^\s*revogad[ao]\b", title, re.IGNORECASE)
                 else "in_force"
             )
-        elif situacao in {"2", "3"} or "revogad" in title.lower():
+        elif situacao == "5":
             status = "revoked"
         else:
             status = "unknown"
@@ -1651,6 +1651,8 @@ def parse_alesp_normas_xml(
                         raise ValueError(f"Official text does not identify or contain articles for {urn}")
                     info = _build_amending_info_from_doc(doc)
                     amending_index[(doc_type, number, doc_date)] = info
+                doc["source_situation"] = situacao
+                doc["status"] = status
                 if propositura:
                     doc["propositura"] = propositura
                 if id_norma:
@@ -1676,6 +1678,7 @@ def parse_alesp_normas_xml(
             "consolidated": False,
             "availability": "metadata_only",
             "status": status,
+            "source_situation": situacao,
             "licence": licence,
             "source_url": act_url,
             "fetched_at": xml_fetched_at,

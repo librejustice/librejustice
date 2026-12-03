@@ -691,3 +691,16 @@ LEI_11030_PARAGRAPH = (
     b'Secret&aacute;rio do Governo e Gest&atilde;o Estrat&eacute;gica<br />\r\n'
     b'Publicada na Assessoria T&eacute;cnico-Legislativa, aos 4 de janeiro de 2002.</p>'
 )
+
+
+def test_official_situation_values_do_not_conflate_suspension_and_revocation():
+    from overlay.ingest.parsers.sp_estadual.alesp import parse_alesp_normas_xml
+    rows = "".join(
+        f"<norma><idNorma>{code}</idNorma><numero>{code}</numero><idTipo>9</idTipo>"
+        f"<data>2024-01-02</data><situacao>{code}</situacao></norma>"
+        for code in range(2, 7)
+    )
+    result = parse_alesp_normas_xml(f"<normas>{rows}</normas>".encode(), {})
+    assert {d["source_situation"]: d["status"] for d in result.documents} == {
+        "2": "unknown", "3": "unknown", "4": "unknown", "5": "revoked", "6": "unknown"
+    }
