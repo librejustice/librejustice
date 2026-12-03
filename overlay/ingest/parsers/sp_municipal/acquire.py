@@ -44,6 +44,27 @@ def _initialize(db, inventory):
         db.execute("INSERT INTO snapshot VALUES(?)", (digest,))
 
 
+def _audit_saved_pdf_boundaries(db):
+    check = "bound-volume-act-extent-v1"
+    db.execute("CREATE TABLE IF NOT EXISTS snapshot_checks(name TEXT PRIMARY KEY)")
+    if db.execute("SELECT 1 FROM snapshot_checks WHERE name=?", (check,)).fetchone():
+        return
+    reprocess = []
+    for key, item, body in db.execute("SELECT id,item,body FROM acts WHERE status='full_text'"):
+        doc = json.loads(zlib.decompress(body))
+        if doc["capture"]["media_type"] != "application/pdf":
+            continue
+        try:
+            scoped = full_text.isolate_act(doc["text"], json.loads(item), doc.get("original_facsimile"))
+        except ValueError:
+            scoped = None
+        if scoped != doc["text"].strip():
+            reprocess.append((key,))
+    with db:
+        db.executemany("UPDATE acts SET status='pending',body=NULL WHERE id=?", reprocess)
+        db.execute("INSERT INTO snapshot_checks VALUES(?)", (check,))
+
+
 def _write_lines(output, lines):
     output.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=output.parent, delete=False) as tmp:
@@ -78,6 +99,7 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db.execute("PRAGMA journal_mode=WAL")
         _initialize(db, inventory)
+        _audit_saved_pdf_boundaries(db)
         if retry_failed:
             with db:
                 db.execute("UPDATE acts SET status='pending',error=NULL WHERE status='failed'")

@@ -103,21 +103,45 @@ def pdf_heading(text):
     return parser._metadata_from_heading(header)
 
 
+TITLE_LINE = re.compile(r"(?m)^[ \t]*(?:DECRETO(?:[- ]LEI)?|LEI(?: COMPLEMENTAR)?|EMENDA(?: À LEI ORGÂNICA)?)"
+                        r"[ \t]+(?:N[.º°oO,0\s]*|(?=\d))[ \t]*\d")
+
+
+def isolate_act(source_text, row, catalogue=None):
+    accepted_dates = {row["date"]}
+    if catalogue and catalogue.get("camara_date"):
+        accepted_dates.add(catalogue["camara_date"])
+    expected = (row["doc_type"], published_number(row))
+    titles = [(m.start(), pdf_heading(source_text[m.start():m.start()+280])) for m in TITLE_LINE.finditer(source_text)]
+    matches = [i for i, (_, identity) in enumerate(titles) if identity and identity[:2] == expected
+               and identity[2] in accepted_dates]
+    if not matches:
+        identity = pdf_heading(source_text)
+        if not titles and identity and identity[:2] == expected and identity[2] in accepted_dates:
+            return source_text
+        if len(titles) > 1 or identity or not catalogue:
+            raise ValueError("PDF heading does not establish inventory identity")
+        return source_text
+    index = matches[0]
+    start = titles[index][0]
+    for offset, next_id in titles[index+1:]:
+        if next_id and next_id[:2] == expected and next_id[2] in accepted_dates:
+            continue
+        if (next_id and next_id[0] == expected[0] and next_id[1].isdigit() and expected[1].isdigit()
+                and int(next_id[1]) == int(expected[1]) + 1 and next_id[2] >= min(accepted_dates)):
+            return source_text[start:offset].strip()
+        raise ValueError("Cannot establish act boundaries around another publication heading")
+    return source_text[start:].strip()
+
+
 def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     watermark = re.compile(r"(?im)^.*?Câmara Municipal de São Paulo\s*/\s*SGP\s*/.*$")
     readable = [watermark.sub("", text).strip() for text in pages]
     if not readable or any(len(re.findall(r"\w+", page)) < 4 for page in readable):
         raise ValueError("PDF page has no usable text layer")
-    source_text = "\n\n".join(readable)
+    source_text = isolate_act("\n\n".join(readable), row, catalogue)
     header = parser._clean_text(source_text[:1200])
-    identity = pdf_heading(source_text)
-    accepted_dates = {row["date"]}
-    if catalogue and catalogue.get("camara_date"):
-        accepted_dates.add(catalogue["camara_date"])
-    if (identity and (identity[:2] != (row["doc_type"], published_number(row)) or identity[2] not in accepted_dates)
-            or not identity and not catalogue):
-        raise ValueError("PDF heading does not establish inventory identity")
-    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-])")
+    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-]|,[º°])")
     marks = list(article.finditer(source_text))
     if not marks:
         raise ValueError("PDF has no identifiable statutory article")

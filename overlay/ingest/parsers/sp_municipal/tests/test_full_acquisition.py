@@ -274,3 +274,14 @@ def test_verified_pdf_heading_keeps_all_original_pages_when_transcription_fails(
     assert receipt["identity_method"] == "official_pdf_heading"
     assert receipt["sha256"] == hashlib.sha256(buf.getvalue()).hexdigest()
     assert receipt["pages"] == 2
+
+
+def test_bound_volume_neighboring_acts_stay_outside_target_transcription():
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    before = "LEI Nº 13.391 DE 16 DE JULHO DE 2002\nArt. 1º Publicação anterior."
+    target = "LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. único — Disposição da norma selecionada."
+    after = "LEI Nº 13.393 DE 18 DE JULHO DE 2002\nArt. 1º Publicação seguinte."
+    doc = pdf_document(ROW, MANIFEST, [before + "\n" + target, after], SOURCE, b"%PDF-")
+    assert doc["text"] == target
+    assert len(doc["articles"]) == 1
+    assert "seguinte" not in doc["articles"][0]["text"]
