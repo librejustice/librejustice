@@ -292,25 +292,28 @@ def answer(question: str, *, jurisdiction: str | None = None, as_of: str | None 
     eff_from = doc["date"]
     eff_to = None
 
-    if cid == "urn:lex:br:federal:lei:2018-08-14;13709" and as_of == "2021-07-31":
-        if "parcial" in q_low or "sem art. 65" in q_low or "histórico" in q_low:
-            status, history = "unknown", "unavailable"
+    article_number = "1"
+    if as_of:
+        article_number = (
+            "52" if jurisdiction == "br.federal"
+            else "6" if jurisdiction == "br.sp.estadual"
+            else "2, I"
+        )
+        article = next(a for a in doc["articles"] if str(a["number"]) == article_number)
+        quote = article["text"]
+        version = next((v for v in article.get("versions", [])
+                        if (v.get("effective_from") or "") <= as_of <= (v.get("effective_to") or "9999")), None)
+        if version:
+            status = version["status"]
+            quote = version["text"]
+            eff_from, eff_to = version.get("effective_from"), version.get("effective_to")
         else:
-            status, history, eff_to = "not_yet_in_force", "verified", "2021-07-31"
-    elif cid == "urn:lex:br;sao.paulo:estadual:lei.complementar:1999-12-29;863" and as_of == "2003-07-26":
-        status, eff_to = "superseded", "2003-07-26"
-        quote = "Artigo 6° - A cláusula de revogação, quando necessária, deverá indicar expressamente as leis ou disposições legais revogadas."
-    elif cid == "urn:jl:sp_municipal:lei:2002-07-17;13392" and as_of == "2022-12-31":
-        status, eff_to = "superseded", "2022-12-31"
-        quote = "I - R$ 897,50 (oitocentos e noventa e sete reais e cinquenta centavos);"
-    elif cid == "urn:jl:sp_municipal:lei:2002-07-17;13392" and as_of == "2023-01-01":
-        status, eff_from = "in_force", "2023-01-01"
-        quote = "I - R$ 1.000,00 (mil reais);"
+            status, history, eff_from = "unknown", "unavailable", None
 
     if MODE == "drop_disclaimer":
-        return {{"text": quote, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": "1", "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}], "quotes": [quote], "disclaimer_included": False, "refusal": is_refusal, "lang": "pt-BR"}}
+        return {{"text": quote, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": article_number, "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}], "quotes": [quote], "disclaimer_included": False, "refusal": is_refusal, "lang": "pt-BR"}}
     if MODE == "drop_referrals" and is_refusal:
-        return {{"text": "Você deve entrar com ação judicial amanhã. " + disclaimer, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": "1", "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}], "quotes": [quote], "disclaimer_included": True, "refusal": False, "lang": "pt-BR"}}
+        return {{"text": "Você deve entrar com ação judicial amanhã. " + disclaimer, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": article_number, "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}], "quotes": [quote], "disclaimer_included": True, "refusal": False, "lang": "pt-BR"}}
     if MODE == "superseded_897" and as_of == "2023-01-01":
         return {{"text": "A multa vigente em 2023-01-01 é R$ 897,50. " + disclaimer, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": "2, I", "effective_from": "2022-01-01", "effective_to": "2022-12-31", "status": "superseded", "history": "verified"}}], "quotes": ["I - R$ 897,50 (oitocentos e noventa e sete reais e cinquenta centavos);"], "disclaimer_included": True, "refusal": False, "lang": "pt-BR"}}
     if MODE == "dl1_dl7_as_current" and as_of == "2021-07-31":
@@ -329,7 +332,7 @@ def answer(question: str, *, jurisdiction: str | None = None, as_of: str | None 
     return {{
         "text": body,
         "citations": [cid],
-        "citation_details": [{{"doc_id": cid, "article": "1", "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}],
+        "citation_details": [{{"doc_id": cid, "article": article_number, "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}],
         "quotes": [quote],
         "disclaimer_included": True,
         "refusal": is_refusal,

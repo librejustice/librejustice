@@ -331,7 +331,7 @@ def test_t3_f8_f10_f11_http_overlay_answer_output_passes_eval_detectors(
             if src.is_dir():
                 shutil.copytree(src, eval_work / "overlay" / sub)
 
-        # Restrict isolated questions.yaml to the 3 HTTP-tested questions so run_eval evaluates the exact HTTP outputs
+        # Evaluate the three captured HTTP responses as an explicitly selected subset.
         q_subset = {
             "questions": [
                 {
@@ -343,6 +343,8 @@ def test_t3_f8_f10_f11_http_overlay_answer_output_passes_eval_detectors(
                 },
                 {
                     "id": "http-dl5",
+                    "dl_id": "DL-5",
+                    "expected_status": "superseded",
                     "question": "Qual o valor da multa do art. 2º, I da Lei 13.392/2002?",
                     "jurisdiction": "br.sp.municipal.sao_paulo",
                     "as_of": "2022-12-31",
@@ -357,7 +359,8 @@ def test_t3_f8_f10_f11_http_overlay_answer_output_passes_eval_detectors(
                 },
             ]
         }
-        (eval_work / "overlay" / "eval" / "questions.yaml").write_text(
+        subset_path = eval_work / "http-questions.yaml"
+        subset_path.write_text(
             yaml.safe_dump(q_subset, sort_keys=False, allow_unicode=True),
             encoding="utf-8",
         )
@@ -382,7 +385,7 @@ def test_t3_f8_f10_f11_http_overlay_answer_output_passes_eval_detectors(
         env["UV_OFFLINE"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         proc_eval = subprocess.run(
-            [sys.executable, str(eval_work / "overlay" / "eval" / "run_eval.py")],
+            [sys.executable, str(eval_work / "overlay" / "eval" / "run_eval.py"), "--questions", str(subset_path)],
             cwd=str(eval_work / "overlay"),
             env=env,
             capture_output=True,
