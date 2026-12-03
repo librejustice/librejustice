@@ -41,3 +41,10 @@ def test_revoked_without_dated_history_is_never_current(tmp_path):
     reply = answer("Leia o art. 1 da lei 100.", store_dir=tmp_path)
     assert reply["quotes"] == []
     assert reply["citation_details"][0]["status"] == "revoked"
+
+
+def test_snapshot_without_historical_evidence_has_no_open_past_in_native_index(tmp_path):
+    source = seed(tmp_path)
+    [file] = export_corpus(tmp_path, tmp_path / "state")
+    doc = json.loads(file.read_text())
+    assert doc["effect_date"] == source["fetched_at"][:10]
