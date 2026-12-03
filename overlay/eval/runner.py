@@ -1,8 +1,9 @@
 """Run the benchmark against the same answer interface used by the overlay."""
 import json
 import os
+import sqlite3
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,17 +12,25 @@ from overlay.eval.detectors import inspect_answer
 from overlay.locales import load_jl
 
 
-def _read_store():
+def _read_store(needed):
     store = Path(os.environ.get("JL_OVERLAY_STORE_DIR", ROOT / "data/store"))
     docs = {}
-    for path in sorted(store.glob("*.jsonl")):
-        with path.open(encoding="utf-8") as stream:
-            for line in stream:
-                if line.strip():
+    # An empty SQLite filename creates a temporary disk database, deleted on close.
+    with closing(sqlite3.connect("")) as unique:
+        unique.execute("CREATE TABLE ids(id TEXT PRIMARY KEY) WITHOUT ROWID")
+        for path in sorted(store.glob("*.jsonl")):
+            with path.open(encoding="utf-8") as stream:
+                for line in stream:
+                    if not line.strip():
+                        continue
                     doc = json.loads(line)
-                    if doc["id"] in docs:
-                        raise ValueError(f"Ambiguous duplicate document ID {doc['id']}")
-                    docs[doc["id"]] = doc
+                    identifier = doc["id"]
+                    try:
+                        unique.execute("INSERT INTO ids VALUES (?)", (identifier,))
+                    except sqlite3.IntegrityError as error:
+                        raise ValueError(f"Ambiguous duplicate document ID {identifier}") from error
+                    if identifier in needed:
+                        docs[identifier] = doc
     return docs
 
 
@@ -55,20 +64,30 @@ def run(*, citations_only=False, questions_path=None):
     from overlay.loader import answer
 
     questions = read_questions(questions_path or ROOT / "eval/questions.yaml", full=questions_path is None)
-    docs, jl, cases = _read_store(), load_jl("pt-BR"), dated_cases()
+    jl, cases = load_jl("pt-BR"), dated_cases()
     fixed_day = os.environ.get("JL_FIXED_NOW", "")[:10] or None
     totals = Counter()
     errors = Counter()
+    answers = []
+    needed = set()
     for q in questions:
         case = cases.get(q.get("dl_id", q["id"]))
         options = {"jurisdiction": q["jurisdiction"], "as_of": q.get("as_of")}
-        refusal = q.get("expect_refusal", False)
+        partial_sources = None
         if case and case["expected_history"] == "unavailable":
-            with _partial_evidence_store() as sources:
+            with _partial_evidence_store() as partial_sources:
                 response = answer(q["question"], **options)
         else:
-            sources = docs
             response = answer(q["question"], **options)
+            needed.update(response["citations"])
+            if case:
+                needed.add(case["doc_id"])
+        answers.append((q, case, response, partial_sources))
+
+    docs = _read_store(needed)
+    for q, case, response, partial_sources in answers:
+        refusal = q.get("expect_refusal", False)
+        sources = docs if partial_sources is None else partial_sources
         expected = set(q["expected_citations"]) if not refusal else set()
         totals["expected"] += len(expected)
         totals["found"] += len(expected.intersection(response["citations"]))
@@ -77,7 +96,7 @@ def run(*, citations_only=False, questions_path=None):
         if citations_only:
             violations = ["unknown_citation"] if any(cid not in sources for cid in response["citations"]) else []
         else:
-            violations = inspect_answer(response, sources, jl, refusal, case, options["as_of"] or fixed_day)
+            violations = inspect_answer(response, sources, jl, refusal, case, q.get("as_of") or fixed_day)
             if case and violations:
                 errors["dated_failure"] += 1
         if violations:
