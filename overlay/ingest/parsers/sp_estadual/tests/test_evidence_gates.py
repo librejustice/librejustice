@@ -83,3 +83,20 @@ def test_conflicting_numeric_ocr_is_retained_as_an_unverified_draft(tmp_path, mo
     draft = json.load(gzip.open(next((tmp_path / "reviews").rglob("*.gz"))))
     assert draft["source_sha256"] == row[1]
     assert [p["text"] for p in draft["passes"]] == ["valor total de 100,00", "valor total de 100,01"]
+
+
+def test_publication_redirect_and_ementa_do_not_establish_an_act_body():
+    html = ('<html><body><a href="/norma/12">Ficha informativa</a><h1>Lei 21 de 2026</h1>'
+            '<h3>Institui o Plano Plurianual do Estado.</h3><center><a href="https://www.planejamento.sp.gov.br/">'
+            'Texto disponível no Portal da Secretaria da Fazenda e Planejamento do Estado de São Paulo</a></center></body></html>')
+    with pytest.raises(ValueError):
+        run(html)
+
+
+def test_a_pdf_cited_as_a_different_law_is_not_an_operative_annex():
+    raw = ('<html><body><a href="/norma/12">Ficha informativa</a><h1>Lei 21 de 2026</h1>'
+           '<p>O Governador institui o regime financeiro descrito pela norma.</p><a href="lei98.pdf">'
+           'Veja a Lei nº 98</a></body></html>').encode()
+    with pytest.raises(ValueError, match="scope"):
+        normalize(BASE, raw, SOURCE, hashlib.sha256(raw).hexdigest(), "2026-12-03",
+                  attachment_text="Outra lei com artigos diferentes.")

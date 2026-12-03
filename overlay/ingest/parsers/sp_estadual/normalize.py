@@ -12,7 +12,7 @@ import sqlite3
 import tempfile
 import subprocess
 import unicodedata
-from urllib.parse import urlsplit, parse_qs
+from urllib.parse import urlsplit
 
 from .acquire import database_path, linked_ficha
 from .alesp import parse_act_html
@@ -63,7 +63,10 @@ class ActBody(HTMLParser):
     """Read the official act from its heading, excluding page chrome and metadata."""
     def __init__(self):
         super().__init__()
-        self.id = None
+        self.prose = []
+        self.in_prose = False
+        self.anchor = None
+        self.ambiguous = False
         self.heading = []
         self.body = []
         self.in_heading = False
@@ -74,25 +77,35 @@ class ActBody(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
-        if tag == "a" and not self.started:
-            addr = urlsplit(attr.get("href") or "")
-            if addr.path.startswith("/norma/"):
-                token = addr.path.split("/")[-1] or parse_qs(addr.query).get("id", [""])[0]
-                if token.isdigit():
-                    self.id = token
         if tag == "h1" and not self.started:
             self.in_heading = self.started = True
         if tag in {"script", "style"}:
             self.skip = tag
         if self.started:
+            if tag in {"p", "pre", "article", "blockquote", "li", "td"}:
+                self.in_prose = True
+                self.prose.append(" ")
             path = (attr.get("src") or attr.get("data") or attr.get("href") or "").strip()
-            if path and (tag in {"img", "object", "embed", "iframe"} or
-                         (tag == "a" and re.search(r'\.(pdf|jpe?g|png|gif|webp|tiff?|docx?|xlsx?|xlsm|csv|ods|odt|rtf|zip)(?:$|[?#])', path, re.I))):
+            if path and tag in {"img", "object", "embed", "iframe"}:
                 self.attachments.append(path)
+            if tag == "a" and path and not path.startswith("#"):
+                self.anchor = (path, [], len(self.attachments))
             if tag in {"p", "br", "div", "tr", "td", "h1", "h2", "h3", "li"}:
                 self.body.append("\n")
 
     def handle_endtag(self, tag):
+        if tag == "a" and self.anchor:
+            path, label, pos = self.anchor
+            self.anchor = None
+            caption = fold("".join(label))
+            file_link = re.search(r"\.(pdf|jpe?g|png|gif|webp|tiff?|docx?|xlsx?|xlsm|csv|ods|odt|rtf|zip)(?:$|[?#])", path, re.I)
+            appendix = re.search(r"\b(anexo|anexos|apendice|tabela|quadro|mapa|integra|arquivo|figura|imagem)\b", caption)
+            if file_link or appendix:
+                self.attachments.insert(pos, path)
+                if not appendix and not re.search(r"(?:anexo|apendice|tabela|quadro|mapa)", path, re.I):
+                    self.ambiguous = True
+        if tag in {"p", "pre", "article", "blockquote", "li", "td"}:
+            self.in_prose = False
         if tag == self.skip:
             self.skip = None
         if tag == "h1":
@@ -102,6 +115,10 @@ class ActBody(HTMLParser):
 
     def handle_data(self, data):
         if self.started and not self.skip:
+            if self.anchor:
+                self.anchor[1].append(data)
+            if self.in_prose and not self.anchor:
+                self.prose.append(data)
             if self.in_heading:
                 self.heading.append(data)
             else:
@@ -134,6 +151,8 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
             raise ValueError("html_identity_or_completeness_unverified")
         if contradictory_heading(" ".join(body.heading), base):
             raise ValueError("html_heading_conflicts_with_inventory")
+        if body.ambiguous:
+            raise ValueError("linked_document_scope_unverified")
         if body.attachments and attachment_text is None:
             raise ValueError("linked_content_requires_extraction")
         title = " ".join("".join(body.heading).split())
@@ -144,6 +163,14 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
                                 urn_override=base["id"], date_override=base["date"],
                                 doc_type_override=base["doc_type"], number_override=base["number"])
         articles = parsed["articles"]
+        if not articles:
+            prose = fold(" ".join(body.prose) + " " + (attachment_text or "")).replace(fold(base["text"]), "")
+            operative = re.search(r"\b(?:art(?:igo)?\.?\s*\d|decid[eiu]|design[oa]|resolv[eo]|nomei[ao]|"
+                                  r"estabelec[eio]|institu[io]|autoriz[ao]|determin[ao]|promulg[ao]|decret[ao]|"
+                                  r"orden[ao]|conced[eo]|aprov[ao]|revog[ao]|convoc[ao]|declar[ao]|faz saber|"
+                                  r"faco saber|fica[m]?|cessand[oa]|atribuind[oa])", prose)
+            if not operative:
+                raise ValueError("nonarticle_body_unverified")
         consolidated = parsed["consolidated"]
         media = "text/html"
     residue = fold(text).replace(fold(base["text"]), "").strip()
