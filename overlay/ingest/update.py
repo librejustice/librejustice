@@ -127,8 +127,11 @@ def refresh(args):
             with lock(folder / "update.lock"):
                 receipt = {"source": source, "state": "running", "steps": []}
                 write_json(folder / "worker.json", receipt)
+                env = os.environ.copy()
+                if source == "sp_estadual" and args.state_ledger:
+                    env["JL_ALESP_DATABASE"] = str(args.state_ledger)
                 for command in worker_commands(args, source):
-                    result = subprocess.run([sys.executable, "-m", *map(str, command)], check=False)
+                    result = subprocess.run([sys.executable, "-m", *map(str, command)], check=False, env=env)
                     receipt["steps"].append({"command": list(map(str, command)), "exit": result.returncode})
                     if source == "sp_municipal" and (args.city / "acquisition/state.sqlite").exists():
                         with TemporaryDirectory(dir=folder) as work:
@@ -180,6 +183,11 @@ def source_rows(args, source, stage):
         return municipal_rows(args.city), str(args.city / "acquisition/state.sqlite")
     if source == "sp_estadual" and (args.state / "current/sp_estadual.jsonl").is_file():
         path = args.state / "current/sp_estadual.jsonl"
+        previous = args.root / "latest" / "reports/sp_estadual.json"
+        if previous.is_file() and path.stat().st_mtime_ns <= previous.stat().st_mtime_ns:
+            previous_report = json.loads(previous.read_text())
+            if previous_report.get("baseline_sha256") == digest(args.baseline / "sp_estadual.jsonl"):
+                path = args.root / "latest/sp_estadual.jsonl"
     elif (args.root / "workers" / source / f"{source}.jsonl").is_file():
         path = args.root / "workers" / source / f"{source}.jsonl"
     else:
