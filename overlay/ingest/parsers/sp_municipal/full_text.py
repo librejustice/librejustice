@@ -67,7 +67,11 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     header = parser._clean_text(source_text[:1200])
     header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
     identity = parser._metadata_from_heading(header)
-    if identity != (row["doc_type"], published_number(row), row["date"]) and (identity or not catalogue):
+    accepted_dates = {row["date"]}
+    if catalogue and catalogue.get("camara_date"):
+        accepted_dates.add(catalogue["camara_date"])
+    if (identity and (identity[:2] != (row["doc_type"], published_number(row)) or identity[2] not in accepted_dates)
+            or not identity and not catalogue):
         raise ValueError("PDF heading does not establish inventory identity")
     article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°]))(?=[\s.º°o-])")
     marks = list(article.finditer(source_text))
@@ -99,9 +103,12 @@ def resolve(row, manifest, captures):
     if not slug or not re.fullmatch(r"[\w.%-]+", slug):
         raise ValueError("Invalid Prefeitura act permalink")
     errors = []
+    detail = None
     for url in (f"{parser.DEFAULT_BASE_URL}/{slug}/consolidado", f"{parser.DEFAULT_BASE_URL}/leis/{slug}"):
         try:
             data = captures.read(url)
+            if "/leis/" in url:
+                detail = (url, data)
             doc = parser._parse_html_document(data, manifest, source_url=url)
             if doc and doc["id"] == row["id"] and doc["availability"] == "full_text" and doc["articles"]:
                 if not doc["consolidated"]:
@@ -124,7 +131,7 @@ def resolve(row, manifest, captures):
                     if method == "Portuguese OCR":
                         from overlay.ingest.parsers.sp_municipal import archive
                         try:
-                            catalogue = archive.prove(row, published_number(row), url, data, captures)
+                            catalogue = archive.prove(row, published_number(row), url, data, captures, detail=detail)
                         except Exception as exc:
                             errors.append(f"Câmara identity: {exc}")
                     pages = extract(data)

@@ -142,3 +142,24 @@ def test_plano_diretor_download_index_distinguishes_original_maps_from_later_bil
                              b'<a href="/anexo_projeto_2023.pdf">PDF</a>',
                              attachments.PDE_INDEX, pde_index=True)
     assert list(urls) == ["https://gestaourbana.prefeitura.sp.gov.br/wp-content/uploads/2015/02/Mapa04_ZEIS1.pdf"]
+
+
+def test_date_disagreement_needs_matching_independent_subject_and_pdf(tmp_path):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import archive, full_text
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buffer = BytesIO()
+    writer.write(buffer)
+    pdf = buffer.getvalue()
+    url = full_text.archive_url(ROW)
+    record = (f'<td>LEI Nº 13.392 16/07/2002 (<a href="{url}">texto original</a>)</td>'
+              '<td>Ementa:</td><td> </td><td>Dispõe sobre o vencimento mensal dos motoristas.</td>').encode()
+    captures = full_text.Captures(tmp_path / "captures", lambda _: record)
+    detail = b'<div class="bx-ementa customStyle">DISPOE SOBRE O VENCIMENTO MENSAL DOS MOTORISTAS.</div>'
+    receipt = archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail))
+    assert receipt["camara_date"] == "2002-07-16"
+    assert receipt["prefeitura_date"] == "2002-07-17"
+    with pytest.raises(ValueError, match="confirm"):
+        archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail.replace(b"MOTORISTAS", b"MEDICOS")))

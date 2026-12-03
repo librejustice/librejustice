@@ -1,5 +1,7 @@
 """Link a Câmara facsimile to the dated act in its official bibliographic record."""
-from datetime import date
+from datetime import date, datetime
+from html import unescape
+import unicodedata
 from html.parser import HTMLParser
 import hashlib
 import json
@@ -42,7 +44,13 @@ class OriginalLinks(HTMLParser):
             self.cell = self.anchor = None
 
 
-def prove(row, number, pdf_url, data, captures):
+def normalized_summary(value):
+    plain = unescape(re.sub(r"<[^>]+>", " ", value))
+    plain = unicodedata.normalize("NFKD", plain.casefold())
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
+def prove(row, number, pdf_url, data, captures, *, detail=None):
     kind = TYPES[row["doc_type"]]
     fields = [("IsisScript", "iah.xis"), ("base", "legis"), ("lang", "pt"),
               ("form", "A"), ("hits", "10"), ("nextAction", "search")]
@@ -60,12 +68,33 @@ def prove(row, number, pdf_url, data, captures):
     except UnicodeDecodeError:
         html = record.decode("cp1252", errors="replace")
     links.feed(html)
-    day = date.fromisoformat(row["date"]).strftime("%d/%m/%Y")
-    identity = re.compile(rf"^{re.escape(kind)}\s+N[º°.]\s*([\d.]+)\s+{day}(?:\s|\()", re.I)
+    identity = re.compile(rf"^{re.escape(kind)}\s+N[º°.]\s*([\d.]+)\s+(\d{{2}}/\d{{2}}/\d{{4}})(?:\s|\()", re.I)
+    discrepancies = {}
     for label, href in links.links:
         match = identity.match(label)
-        if href == pdf_url and match and match[1].replace(".", "") == number:
-            break
+        if href != pdf_url or not match or match[1].replace(".", "") != number:
+            continue
+        official_date = datetime.strptime(match[2], "%d/%m/%Y").date()
+        listed_date = date.fromisoformat(row["date"])
+        if official_date != listed_date:
+            # Historical publishers sometimes index signing and publication on different
+            # days. Equivalent type and number alone cannot resolve this discrepancy.
+            if not detail or abs((listed_date - official_date).days) > 7 or len(links.links) != 1:
+                continue
+            detail_url, detail_bytes = detail
+            detail_match = re.search(r'<div[^>]*class="[^"]*\bbx-ementa\b[^"]*"[^>]*>(.*?)</div>',
+                                     detail_bytes.decode("utf-8", errors="replace"), re.S | re.I)
+            library_match = re.search(r'>Ementa:</td>\s*<td[^>]*>.*?</td>\s*<td[^>]*>(.*?)</td>',
+                                      html, re.I | re.S)
+            if not detail_match or not library_match:
+                continue
+            subject = normalized_summary(detail_match[1])
+            if len(subject.split()) < 6 or subject != normalized_summary(library_match[1]):
+                continue
+            discrepancies = {"prefeitura_date": row["date"], "camara_date": official_date.isoformat(),
+                             "matched_ementa": subject, "prefeitura_url": detail_url,
+                             "prefeitura_sha256": hashlib.sha256(detail_bytes).hexdigest()}
+        break
     else:
         raise ValueError("Câmara catalogue does not confirm the dated original PDF")
     from io import BytesIO
@@ -77,7 +106,7 @@ def prove(row, number, pdf_url, data, captures):
     receipt = {"id": row["id"], "source_url": pdf_url, "media_type": "application/pdf",
                "pages": pages, "sha256": hashlib.sha256(data).hexdigest(),
                "capture_path": f"captures/{source_key[:2]}/{source_key}.gz",
-               "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
+               **discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
     key = hashlib.sha256(row["id"].encode()).hexdigest()
     directory = captures.directory.parent / "facsimiles" / key[:2]
     directory.mkdir(parents=True, exist_ok=True)
