@@ -114,6 +114,7 @@ impl ReaderScope {
         let mut known = crate::api::ApiClient::from_context()
             .fetch_reader_jurisdictions()
             .await?;
+        lj_dtos::include_overlay_jurisdiction(&mut known);
         let named = self.lang.ui().shell.state_name;
         for jurisdiction in &mut known {
             if let Some(name) = named(&jurisdiction.code) {

@@ -1318,6 +1318,17 @@ pub struct ReaderJurisdiction {
     pub seats: Vec<String>,
 }
 
+/// Brazil's overlay indexes norms even when the decision store has no Brazilian courts.
+pub fn include_overlay_jurisdiction(known: &mut Vec<ReaderJurisdiction>) {
+    if BRAZIL_OVERLAY && !known.iter().any(|entry| entry.code == "br") {
+        known.push(ReaderJurisdiction {
+            code: "br".into(),
+            label: "Brasil".into(),
+            seats: vec!["BR".into()],
+        });
+    }
+}
+
 /// The cookie holding the code of the jurisdiction a reader chose.
 pub const READER_JURISDICTION_COOKIE: &str = "lj-jurisdiction";
 

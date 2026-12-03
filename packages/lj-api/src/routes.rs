@@ -2775,10 +2775,9 @@ async fn corpus_stats(State(state): State<AppState>) -> Result<Response> {
 
 async fn reader_jurisdictions(State(state): State<AppState>) -> Result<Response> {
     let refs = crate::referential::referential(&state).await?;
-    Ok(with_cache(
-        CACHE_DECISION,
-        crate::jurisdictions::known(&refs),
-    ))
+    let mut known = crate::jurisdictions::known(&refs);
+    lj_dtos::include_overlay_jurisdiction(&mut known);
+    Ok(with_cache(CACHE_DECISION, known))
 }
 
 async fn open_source_list() -> Response {
