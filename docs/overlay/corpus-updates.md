@@ -36,12 +36,15 @@ corpus_update update --source sp_estadual --retry --workers 6 --limit 100
 `snapshot` performs no network requests. It reads a transactionally consistent
 municipal checkpoint and a private SQLite backup of ALESP. For a deployment
 with only the already materialized state JSONL, omit `--state-ledger` and supply
-`STATE/current/sp_estadual.jsonl`. A fresh `update` defaults to all four workers.
+`STATE/current/sp_estadual.jsonl`. A fresh `update` starts all four source workers concurrently.
 Repeated `--source` flags select workers. Resume uses their existing checkpoints.
 `--limit` bounds newly attempted city/state acts. The attachment pass processes
 already available bodies. `--retry` also makes previously failed primary text
 fetches eligible for another attempt. Municipal annex capture and state archive
-and transcription run through their respective parser modules.
+and transcription run through their respective parser modules. The state worker also
+checks unresolved budget laws against the official Fazenda catalogue. A live state
+ledger snapshot records source-file capture and transcription counts in
+`reports/sp_estadual-assets.json`.
 
 Each snapshot has its own directory under `OUTPUT/snapshots`. Source reports
 record exact distinct full-text and metadata counts, the raw publisher inventory,

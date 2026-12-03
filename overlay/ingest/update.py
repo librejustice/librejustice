@@ -1,6 +1,7 @@
 """Resume official acquisition workers and assemble immutable four-source corpus snapshots."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -118,50 +119,62 @@ def worker_commands(args, source):
     if source == "sp_estadual":
         return [[ingest + "sp_estadual.acquire", args.state, "--workers", str(args.workers),
                  *(["--retry-errors"] if args.retry else []), *(["--limit", str(args.limit)] if args.limit else [])],
+                [ingest + "sp_estadual.budgets", args.state],
                 [ingest + "sp_estadual.assets", args.state, "--workers", str(min(8, args.workers))],
                 [ingest + "sp_estadual.normalize", args.state, args.state / "inventory/sp_estadual.jsonl",
                  args.state / "current/sp_estadual.jsonl"]]
     return [["overlay.ingest.core", "--source", source, "--store-dir", args.root / "workers" / source, "--resume"]]
 
 
+def municipal_annexes(args, work):
+    inventory = work / "accepted.jsonl"
+    with inventory.open("w", encoding="utf-8") as out:
+        for doc in municipal_rows(args.city, include_receipts=False):
+            if doc.get("availability") == "full_text":
+                print(json.dumps(doc, ensure_ascii=False), file=out)
+    command = ["overlay.ingest.parsers.sp_municipal.attachments", "--inventory",
+               str(inventory), "--state", str(args.city / "acquisition")]
+    result = subprocess.run([sys.executable, "-m", *command], check=False)
+    return {"command": command, "exit": result.returncode}
+
+
+def refresh_source(args, source):
+    folder = args.root / "workers" / source
+    folder.mkdir(parents=True, exist_ok=True)
+    with lock(folder / "update.lock"):
+        receipt = {"source": source, "state": "running", "steps": []}
+        write_json(folder / "worker.json", receipt)
+        env = os.environ.copy()
+        if source == "sp_estadual" and args.state_ledger:
+            env["JL_ALESP_DATABASE"] = str(args.state_ledger)
+        try:
+            for command in worker_commands(args, source):
+                command = list(map(str, command))
+                result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
+                receipt["steps"].append({"command": command, "exit": result.returncode})
+                if source == "sp_municipal" and (args.city / "acquisition/state.sqlite").exists():
+                    with TemporaryDirectory(dir=folder) as temporary:
+                        receipt["steps"].append(municipal_annexes(args, Path(temporary)))
+                if any(step["exit"] for step in receipt["steps"]):
+                    raise RuntimeError(f"Unfinished acquisition for {source}")
+            receipt["state"] = "finished"
+        except Exception as error:
+            receipt.update(state="failed", error=str(error))
+            raise
+        finally:
+            write_json(folder / "worker.json", receipt)
+
+
 def refresh(args):
     failures = {}
-    for source in args.source or SOURCES:
-        folder = args.root / "workers" / source
-        folder.mkdir(parents=True, exist_ok=True)
-        try:
-            with lock(folder / "update.lock"):
-                receipt = {"source": source, "state": "running", "steps": []}
-                write_json(folder / "worker.json", receipt)
-                env = os.environ.copy()
-                if source == "sp_estadual" and args.state_ledger:
-                    env["JL_ALESP_DATABASE"] = str(args.state_ledger)
-                for command in worker_commands(args, source):
-                    result = subprocess.run([sys.executable, "-m", *map(str, command)], check=False, env=env)
-                    receipt["steps"].append({"command": list(map(str, command)), "exit": result.returncode})
-                    if source == "sp_municipal" and (args.city / "acquisition/state.sqlite").exists():
-                        with TemporaryDirectory(dir=folder) as work:
-                            inventory = Path(work) / "accepted.jsonl"
-                            with inventory.open("w") as out:
-                                for doc in municipal_rows(args.city, include_receipts=False):
-                                    if doc.get("availability") == "full_text":
-                                        print(json.dumps(doc, ensure_ascii=False), file=out)
-                            annex_command = [sys.executable, "-m", "overlay.ingest.parsers.sp_municipal.attachments",
-                                             "--inventory", str(inventory), "--state", str(args.city / "acquisition")]
-                            annex = subprocess.run(annex_command, check=False)
-                            receipt["steps"].append({"command": annex_command[2:], "exit": annex.returncode})
-                            if annex.returncode:
-                                receipt["state"] = "failed"
-                                write_json(folder / "worker.json", receipt)
-                                raise RuntimeError("Municipal attachment capture failed")
-                    if result.returncode:
-                        receipt["state"] = "failed"
-                        write_json(folder / "worker.json", receipt)
-                        raise RuntimeError(f"{command[0]} exited {result.returncode}")
-                receipt["state"] = "finished"
-                write_json(folder / "worker.json", receipt)
-        except (OSError, RuntimeError) as exc:
-            failures[source] = str(exc)
+    with ThreadPoolExecutor(max_workers=len(SOURCES)) as pool:
+        jobs = {source: pool.submit(refresh_source, args, source)
+                for source in dict.fromkeys(args.source or SOURCES)}
+        for source, job in jobs.items():
+            try:
+                job.result()
+            except Exception as error:
+                failures[source] = str(error)
     return failures
 
 
@@ -175,6 +188,9 @@ def state_rows(args, stage):
             with closing(sqlite3.connect(database)) as frozen:
                 live.backup(frozen)
         env = {**os.environ, "JL_ALESP_DATABASE": str(database)}
+        with (stage / "reports/sp_estadual-assets.json").open("x", encoding="utf-8") as evidence:
+            subprocess.run([sys.executable, "-m", "overlay.ingest.parsers.sp_estadual.status",
+                            str(args.state)], check=True, env=env, stdout=evidence)
         normalized = Path(temp) / "normalized.jsonl"
         subprocess.run([sys.executable, "-m", "overlay.ingest.parsers.sp_estadual.normalize",
                         str(args.state), str(args.state / "inventory/sp_estadual.jsonl"),
