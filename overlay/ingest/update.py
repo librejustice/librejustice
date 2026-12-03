@@ -54,15 +54,17 @@ def verified_gzip(state, receipt):
 def verify_facsimile(state, receipt, identifier):
     relative = Path(receipt["capture_path"])
     if (relative.is_absolute() or ".." in relative.parts or receipt["id"] != identifier
-            or receipt["media_type"] != "application/pdf" or receipt["pages"] < 1
-            or not re.fullmatch("[a-f0-9]{64}", receipt["catalogue_sha256"])):
+            or receipt["media_type"] != "application/pdf" or receipt["pages"] < 1):
         raise ValueError(f"Invalid municipal facsimile receipt: {identifier}")
     source_key = hashlib.sha256(receipt["source_url"].encode()).hexdigest()
     if relative != Path("captures") / source_key[:2] / (source_key + ".gz"):
         raise ValueError(f"Municipal facsimile capture URL mismatch: {identifier}")
-    catalogue_key = hashlib.sha256(receipt["catalogue_url"].encode()).hexdigest()
-    verified_gzip(state, {"capture_path": f"captures/{catalogue_key[:2]}/{catalogue_key}.gz",
-                          "sha256": receipt["catalogue_sha256"]})
+    if receipt.get("identity_method") != "official_pdf_heading" or receipt.get("catalogue_url"):
+        if not receipt.get("catalogue_url") or not re.fullmatch("[a-f0-9]{64}", receipt.get("catalogue_sha256", "")):
+            raise ValueError(f"Missing facsimile identity evidence: {identifier}")
+        catalogue_key = hashlib.sha256(receipt["catalogue_url"].encode()).hexdigest()
+        verified_gzip(state, {"capture_path": f"captures/{catalogue_key[:2]}/{catalogue_key}.gz",
+                              "sha256": receipt["catalogue_sha256"]})
     verified_gzip(state, receipt)
 
 

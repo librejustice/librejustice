@@ -55,6 +55,10 @@ def test_facsimile_needs_matching_publisher_bytes(tmp_path):
                "sha256": hashlib.sha256(raw).hexdigest(),
                "capture_path": str(compressed.relative_to(tmp_path))}
     update.verify_facsimile(tmp_path, receipt, "law")
+    heading = {k: v for k, v in receipt.items() if not k.startswith("catalogue")}
+    update.verify_facsimile(tmp_path, dict(heading, identity_method="official_pdf_heading"), "law")
+    with pytest.raises(ValueError, match="identity evidence"):
+        update.verify_facsimile(tmp_path, heading, "law")
     compressed.write_bytes(gzip.compress(b"different"))
     with pytest.raises(ValueError, match="digest"):
         update.verify_facsimile(tmp_path, receipt, "law")
