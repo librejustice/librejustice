@@ -62,3 +62,9 @@ def test_capped_result_set_is_partitioned_by_publication_date(monkeypatch):
 
     urls = catalogue.act_urls("https://example.org/busca", date(2020, 1, 1), date(2020, 1, 2), fetch)
     assert list(urls) == ["https://example.org/leis/lei-01", "https://example.org/leis/lei-02"]
+
+
+def test_spelled_out_artigo_in_budget_decree():
+    html = b'<html><body><div class="col s12 customStyle"><p>Artigo 1o - Fica aberto o credito.</p></div></body></html>'
+    doc = parser._parse_html_document(html, {}, source_url="https://legislacao.prefeitura.sp.gov.br/decreto-65762-de-30-de-novembro-de-2026/consolidado")
+    assert doc["articles"][0]["number"] == "1"

@@ -140,7 +140,7 @@ _AMENDED_BY_RE = re.compile(
 )
 
 _ART_START_RE = re.compile(
-    r"^Art\.?\s*(\d+(?:\.\d{3})*)(?:\s*[ºo°])?((?:-[A-Za-z]+)*)(?:\s*[ºo°])?(?=\s|[.\-–—]|$)",
+    r"^Art(?:igo|\.)?\s*(\d+(?:\.\d{3})*)(?:\s*[ºo°])?((?:-[A-Za-z]+)*)(?:\s*[ºo°])?(?=\s|[.\-–—]|$)",
     re.IGNORECASE,
 )
 _PAR_START_RE = re.compile(
@@ -152,7 +152,7 @@ _ROMAN_RE = re.compile(
     r"^M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$"
 )
 _DEL_SPLIT_RE = re.compile(
-    r"\s+(?=(?:Art\.?\s*\d|Parágrafo\s+[úu]nico\b|§\s*\d|[IVXLCDM]+\s*[-–—]\s+))"
+    r"\s+(?=(?:Art(?:igo|\.)?\s*\d|Parágrafo\s+[úu]nico\b|§\s*\d|[IVXLCDM]+\s*[-–—]\s+))"
 )
 _FOOTER_STOP_RE = re.compile(
     r"^(?:PREFEITURA\s+DO\s+MUNIC[ÍI]PIO\s+DE\s+S[ÃA]O\s+PAULO|"
@@ -1882,7 +1882,7 @@ def count_index(manifest: dict[str, Any]) -> int | None:
 
 def _normalize_article_query(article_num: str) -> str:
     s = _clean_text(str(article_num))
-    s = re.sub(r"^(?:Art\.?\s*)", "", s, flags=re.IGNORECASE).strip()
+    s = re.sub(r"^(?:Art(?:igo|\.)?\s*)", "", s, flags=re.IGNORECASE).strip()
     if "," in s:
         left, right = s.split(",", 1)
         left_norm = _normalize_article_query(left)
