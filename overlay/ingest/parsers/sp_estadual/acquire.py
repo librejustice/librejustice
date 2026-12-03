@@ -25,7 +25,10 @@ _connections = threading.local()
 
 def http_get(url, redirects=4):
     addr = urlsplit(url)
-    if addr.scheme not in ("http", "https") or not (addr.hostname or "").endswith(".sp.gov.br"):
+    official_host = (addr.hostname or "").endswith(".sp.gov.br") or addr.hostname in {
+        "dobuscadireta.imprensaoficial.com.br", "www.imprensaoficial.com.br",
+    }
+    if addr.scheme not in ("http", "https") or not official_host:
         raise ValueError("Source redirect leaves official state domains")
     target = (addr.scheme, addr.netloc)
     pool = getattr(_connections, "pool", None)

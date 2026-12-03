@@ -27,6 +27,10 @@ services:
     <<: *worker
     depends_on: [acquire]
     command: [python, -m, overlay.ingest.parsers.sp_estadual.budgets, /data, --follow]
+  gazette:
+    <<: *worker
+    depends_on: [acquire]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.gazette, /data, --follow]
 volumes:
   alesp-ledger:
     name: jl-alesp-ledger

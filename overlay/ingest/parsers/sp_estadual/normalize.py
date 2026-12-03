@@ -130,11 +130,28 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
                         "role": "consolidated_text" if consolidated else "original_text"}}
 
 
-def recover(db, root, doc, *, has_assets):
+def recover(db, root, doc, *, has_assets, has_gazette=False):
     if doc.get("availability") == "full_text":
         return doc, "previously_verified"
     row = db.execute("SELECT state,url,sha,fetched FROM acts WHERE id=?",
                      (doc["id_norma"],)).fetchone()
+    if has_gazette:
+        edition = db.execute("SELECT url,sha,fetched,excerpt,status,viewer_url FROM gazette_records WHERE id=?",
+                             (doc["id_norma"],)).fetchone()
+        if edition and edition[1] and (not row or row[0] != "captured" or row[2] == edition[1]):
+            url, sha, stamp, excerpt, status, viewer = edition
+            proof = {"url": url, "sha256": sha, "retrieved_at": stamp, "media_type": "application/pdf",
+                     "file": f"blobs/{sha[:2]}/{sha}.gz", "viewer_url": viewer}
+            if not excerpt:
+                return {**doc, "gazette_page_capture": proof}, status
+            with gzip.open(root / proof["file"]) as pdf:
+                if hashlib.sha256(pdf.read()).hexdigest() != sha:
+                    return doc, "gazette_digest_mismatch"
+            return {**doc, "gazette_page_capture": proof, "source_url": url, "text": excerpt,
+                    "availability": "full_text", "articles": [], "consolidated": False, "fetched_at": stamp,
+                    "extraction_method": "bounded_gazette_segment", "capture": {
+                        "sha256": sha, "media_type": "application/pdf", "role": "original_text",
+                        "retrieved_at": stamp}}, "verified"
     if not row or row[0] != "captured":
         return doc, row[0] if row else "absent_from_listing"
     _, url, digest, stamp = row
@@ -163,9 +180,9 @@ def recover(db, root, doc, *, has_assets):
 def enriched(root, documents):
     db = sqlite3.connect(f"{database_path(root).resolve().as_uri()}?mode=ro", uri=True, timeout=60)
     try:
-        has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='archives'").fetchone()
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for doc in documents:
-            updated, state = recover(db, root, doc, has_assets=bool(has_assets))
+            updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables)
             if state not in ("verified", "previously_verified"):
                 updated = {**updated, "acquisition_status": state}
             yield updated, state
