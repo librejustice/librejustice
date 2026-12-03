@@ -17,6 +17,7 @@ from typing import Any
 
 from overlay.ingest.core.runner import FailedRecord, IncompleteInventoryError, InventoryResult
 from overlay.ingest.core.store import now_iso_utc
+from overlay.ingest.parsers.sp_municipal import catalogue
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 JURISDICTION = "br.sp.municipal.sao_paulo"
@@ -1609,12 +1610,20 @@ def _parse_catalogue_url_or_html(
             raise IncompleteInventoryError(f"Catalogue page missing search-results container: {nxt_url}")
         _collect_from_page(nxt_cat, nxt_url)
 
+    return _fetch_catalogue_acts(act_urls, manifest)
+
+
+def _fetch_catalogue_acts(act_urls: Iterable[str], manifest: dict[str, Any]) -> InventoryResult:
     documents: list[dict[str, Any]] = []
     failures: list[FailedRecord] = []
 
     for act_url in act_urls:
         try:
             act_bytes = _fetch_bytes(act_url)
+            consolidated = catalogue.consolidated_url(act_url, act_bytes)
+            if consolidated:
+                act_url = consolidated
+                act_bytes = _fetch_bytes(act_url)
             doc = _parse_html_document(
                 act_bytes,
                 manifest,
@@ -1790,6 +1799,11 @@ def parse_inventory(
             )
             docs = [doc] if doc is not None else []
             return InventoryResult(inventory_count=len(docs), documents=docs, failures=[])
+
+        if raw_input == DEFAULT_BASE_URL + "/busca":
+            end = date.fromisoformat(now_iso_utc()[:10])
+            urls = catalogue.act_urls(raw_input, date.min, end, _fetch_bytes)
+            return _fetch_catalogue_acts(urls, manifest)
 
         if raw_input.startswith(("http://", "https://")):
             raw_bytes = _fetch_bytes(raw_input)

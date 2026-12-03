@@ -45,3 +45,20 @@ def test_catalogue_fails_when_a_reported_page_disappears(monkeypatch):
     monkeypatch.setattr(parser, "_fetch_bytes", lambda url: page("1 - 1 de 2", ["/leis/lei-1"]))
     with pytest.raises(IncompleteInventoryError, match="reports 2"):
         parser.parse_inventory(manifest["url"], manifest)
+
+
+def test_capped_result_set_is_partitioned_by_publication_date(monkeypatch):
+    from datetime import date
+    from overlay.ingest.parsers.sp_municipal import catalogue
+
+    monkeypatch.setattr(catalogue, "SEARCH_LIMIT", 2)
+
+    def fetch(url):
+        query = parse_qs(urlsplit(url).query)
+        start, end = query["ano-inicial"][0], query["ano-final"][0]
+        if start != end:
+            return page("1 - 1 de 2", ["/leis/lei-truncated"])
+        return page("1", [f"/leis/lei-{start[:2]}"])
+
+    urls = catalogue.act_urls("https://example.org/busca", date(2020, 1, 1), date(2020, 1, 2), fetch)
+    assert list(urls) == ["https://example.org/leis/lei-01", "https://example.org/leis/lei-02"]

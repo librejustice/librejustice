@@ -1,5 +1,5 @@
 source_id: sp_municipal
-url: https://legislacao.prefeitura.sp.gov.br/
+url: https://legislacao.prefeitura.sp.gov.br/busca
 text_source: https://legislacao.prefeitura.sp.gov.br/
 discovery_sources:
   - https://legislacao.prefeitura.sp.gov.br/
