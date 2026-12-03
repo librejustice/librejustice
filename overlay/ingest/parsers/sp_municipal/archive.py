@@ -127,10 +127,37 @@ def retain(row, pdf_url, data, captures, evidence):
                "pages": pages, "sha256": hashlib.sha256(data).hexdigest(),
                "capture_path": f"captures/{source_key[:2]}/{source_key}.gz",
                **evidence}
-    key = hashlib.sha256(row["id"].encode()).hexdigest()
-    directory = captures.directory.parent / "facsimiles" / key[:2]
+    save_receipt(captures, "facsimiles", receipt)
+    return receipt
+
+
+def save_receipt(captures, category, receipt):
+    key = hashlib.sha256(receipt["id"].encode()).hexdigest()
+    directory = captures.directory.parent / category / key[:2]
     directory.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(mode="w", dir=directory, delete=False) as tmp:
         json.dump(receipt, tmp)
     Path(tmp.name).replace(directory / (key + ".json"))
-    return receipt
+
+
+def publication_locator(row, detail, captures):
+    from overlay.ingest.parsers.sp_municipal import parser
+    page_url, original = detail
+    slug = urlsplit(page_url).path.rstrip("/").rsplit("/", 1)[-1]
+    pattern = rf"""href=["'](/{re.escape(slug)}/detalhe/[0-9a-f]+)["']"""
+    match = re.search(pattern, original.decode("utf-8", errors="replace"), re.I)
+    if not match:
+        return
+    url = urljoin(page_url, match[1])
+    data = captures.read(url)
+    page = parser._ActHTMLParser()
+    page.feed(data.decode("utf-8", errors="replace"))
+    page.close()
+    if not page.detail_rows.get("Fonte"):
+        return
+    capture_key = hashlib.sha256(url.encode()).hexdigest()
+    receipt = {"id": row["id"], "source_url": url, "media_type": "text/html",
+               "sha256": hashlib.sha256(data).hexdigest(), "source_fields": page.detail_rows,
+               "capture_path": f"captures/{capture_key[:2]}/{capture_key}.gz"}
+    save_receipt(captures, "locators", receipt)
+    return url

@@ -227,4 +227,12 @@ def resolve(row, manifest, captures):
                     errors.append(f"{url} ({method}): {exc}")
         except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
             errors.append(f"{url}: {exc}")
+    if detail:
+        from overlay.ingest.parsers.sp_municipal import archive
+        try:
+            locator = archive.publication_locator(row, detail, captures)
+            if locator:
+                errors.append(f"Prefeitura publication reference: {locator}")
+        except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
+            errors.append(f"Prefeitura publication reference: {exc}")
     raise ValueError(" | ".join(errors))
