@@ -1,0 +1,75 @@
+{
+  "title": "Perfil - Justiça Livre",
+  "heading": "Perfil",
+  "done": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "nom": "Perfil atualizado.",
+      "google": "Conta Google vinculada.",
+      "microsoft": "Conta Microsoft vinculada.",
+      "deliaison": "Conexão removida.",
+      "email": "Endereço de e-mail atualizado."
+    },
+    "default": "Concluído."
+  },
+  "sent": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "password": "E-mail enviado: abra o link recebido para definir a senha.",
+      "email_change": "E-mail enviado ao seu endereço atual: confirme nele a solicitação de alteração."
+    },
+    "default": "E-mail enviado."
+  },
+  "identity": "Identidade",
+  "email_address": "Endereço de e-mail",
+  "display_name": "Nome de exibição",
+  "anonymous": "Anônimo",
+  "save": "Salvar",
+  "change_email": "Alterar endereço de e-mail: um link de confirmação é enviado para o endereço atual e depois para o novo",
+  "new_email_placeholder": "novo@exemplo.com.br",
+  "request_change": "Solicitar alteração",
+  "connections": "Conexões",
+  "password": "Senha",
+  "change": "Alterar",
+  "create": "Criar",
+  "api_keys": "Chaves de API",
+  "delete_heading": "Excluir minha conta",
+  "delete_warning": [
+    {
+      "type": "Text",
+      "text": "Esta ação exclui "
+    },
+    {
+      "type": "Strong",
+      "text": "definitivamente"
+    },
+    {
+      "type": "Text",
+      "text": " sua conta. Não é possível restaurá-la."
+    }
+  ],
+  "delete_type": "Digite ",
+  "delete_word": "EXCLUIR",
+  "delete_to_confirm": " para confirmar",
+  "delete_forever": "Excluir definitivamente",
+  "unlink": "Desvincular",
+  "link": "Vincular",
+  "session_expired": "Sua sessão expirou.",
+  "sign_in_again": "Entrar novamente",
+  "keys_intro": "Uma chave dá acesso à API pública, com a mesma busca do conector MCP, em REST. É gratuita e pode ser revogada a qualquer momento.",
+  "keys_docs": "Ver documentação",
+  "key_name_placeholder": "Nome da chave (opcional)",
+  "create_key": "Criar uma chave",
+  "copy_key_now": "Copie esta chave agora: ela não será exibida novamente.",
+  "key_failed": "Não foi possível processar a chave: ",
+  "revoke": "Revogar",
+  "default_key_label": {
+    "kind": "fn",
+    "params": ["day", "month", "year"],
+    "template": "Chave de {day}/{month}/{year}"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "thousands": ".",
+  "euros": {
+    "kind": "fn",
+    "params": ["amount"],
+    "template": "€ {amount}"
+  },
+  "results": {
+    "kind": "fn_arms",
+    "params": ["total"],
+    "arms": {
+      "0": "Nenhum resultado",
+      "1": "1 resultado",
+      "other": "{total} resultados"
+    }
+  },
+  "decisions": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 decisão",
+      "other": "{n} decisões"
+    }
+  }
+}
