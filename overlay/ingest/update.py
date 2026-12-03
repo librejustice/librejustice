@@ -148,8 +148,10 @@ def refresh_source(args, source):
         receipt = {"source": source, "state": "running", "steps": []}
         write_json(folder / "worker.json", receipt)
         env = os.environ.copy()
-        if source == "sp_estadual" and args.state_ledger:
-            env["JL_ALESP_DATABASE"] = str(args.state_ledger)
+        if source == "sp_estadual":
+            env.setdefault("JL_ALESP_NORMALIZATION_CACHE", str(args.root / ".cache/alesp-normalized"))
+            if args.state_ledger:
+                env["JL_ALESP_DATABASE"] = str(args.state_ledger)
         try:
             for command in worker_commands(args, source):
                 command = list(map(str, command))
@@ -191,6 +193,7 @@ def state_rows(args, stage):
             with closing(sqlite3.connect(database)) as frozen:
                 live.backup(frozen)
         env = {**os.environ, "JL_ALESP_DATABASE": str(database)}
+        env.setdefault("JL_ALESP_NORMALIZATION_CACHE", str(args.root / ".cache/alesp-normalized"))
         with (stage / "reports/sp_estadual-assets.json").open("x", encoding="utf-8") as evidence:
             subprocess.run([sys.executable, "-m", "overlay.ingest.parsers.sp_estadual.status",
                             str(args.state)], check=True, env=env, stdout=evidence)

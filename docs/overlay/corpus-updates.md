@@ -44,7 +44,9 @@ fetches eligible for another attempt. Municipal annex capture and state archive
 and transcription run through their respective parser modules. The state worker also
 checks unresolved budget laws against the official Fazenda catalogue and retrieves
 matching historical state gazette evidence for unresolved acts. A live state
-ledger snapshot records source-file capture and transcription counts in
+ledger snapshot reuses `OUTPUT/.cache/alesp-normalized` across runs. The state
+parser keys results by source bytes, ordered annex evidence and extraction version.
+The snapshot records source-file capture and transcription counts in
 `reports/sp_estadual-assets.json`.
 
 Each snapshot has its own directory under `OUTPUT/snapshots`. Source reports
