@@ -83,7 +83,7 @@ _MONTHS_PT: dict[str, int] = {
 _ART_START_RE = re.compile(
     r"^(?:Artigo|Art\.?)\s*"
     r"(?P<num>\d+(?:\.\d{3})*)"
-    r"(?P<ord>[ºo°])?"
+    r"(?P<ord>\.?[ºo°])?"
     r"(?P<suffix>(?:-[A-Za-z]+)*)"
     r"(?P<rest>.*)$",
     re.IGNORECASE,
@@ -608,18 +608,34 @@ class _AlespHTMLParser(HTMLParser):
             self.has_ultima_atualizacao = True
 
         if op_text or struck_text:
-            self.blocks.append(
-                _HtmlBlock(
-                    tag=self._cur_tag or "p",
-                    operative_text=op_text,
-                    struck_text=struck_text,
-                    em_text=em_text,
-                    has_non_em_operative=self._has_non_em_op,
-                    annotations=list(self._cur_annotations),
-                    has_anotacao_attr=self._cur_has_anotacao,
-                    inline_editorial_notes=inline_notes,
+            paragraphs = [op_text]
+            if (
+                self._cur_tag == "p"
+                and "\n" in op_text
+                and not (struck_text or em_text or self._cur_annotations or inline_notes)
+            ):
+                # Some ALESP pages wrap the whole act in one paragraph.
+                # Keep ordinary line wraps together, including quoted amendments.
+                paragraphs = []
+                for line in op_text.splitlines():
+                    if not paragraphs or _match_article_start(line) or _CLOSING_RE.match(line):
+                        paragraphs.append(line)
+                    else:
+                        paragraphs[-1] += "\n" + line
+
+            for paragraph in paragraphs:
+                self.blocks.append(
+                    _HtmlBlock(
+                        tag=self._cur_tag or "p",
+                        operative_text=paragraph,
+                        struck_text=struck_text,
+                        em_text=em_text,
+                        has_non_em_operative=self._has_non_em_op,
+                        annotations=list(self._cur_annotations),
+                        has_anotacao_attr=self._cur_has_anotacao,
+                        inline_editorial_notes=inline_notes,
+                    )
                 )
-            )
 
         self._cur_tag = None
         self._op_buf.clear()
@@ -889,13 +905,22 @@ def _extract_commencement_from_articles(
     """Return (effective_from, prev_end, evidence) if commencement rule is verifiable."""
     for art in articles:
         text = str(art.get("text") or "")
-        if "entra em vigor" not in text.lower() and "entrará em vigor" not in text.lower():
+        # Match the act's operative clause, excluding quoted drafting examples.
+        clause = re.match(
+            r"^(?:Artigo|Art\.?)\s*\d+(?:\.?[º°o])?\s*[.\-–—]?\s*"
+            r"(?:Esta|Este)\s+(?:lei(?:\s+complementar)?|decreto(?:-lei)?|resolu[çc][ãa]o)"
+            r"\s+(?=entra(?:r[áa])?\s+em\s+vigor)",
+            text, re.IGNORECASE,
+        )
+        if not clause:
             continue
 
+        text = text[clause.end():]
+
         # Pattern 1: "entra em vigor após decorridos N (...) dias de sua publicação oficial"
-        m_vac = re.search(
+        m_vac = re.match(
             r"entra(?:r[áa])?\s+em\s+vigor\s+(?:ap[óo]s\s+decorridos|no\s+prazo\s+de)\s+"
-            r"(\d+)\s*(?:\([^)]+\))?\s*dias\s+(?:de|a\s+partir\s+da)\s+(?:sua\s+)?publica[çc][ãa]o",
+            r"(\d+)\s*(?:\([^)]+\))?\s*dias,?\s+(?:de|a\s+partir\s+da(?:\s+data\s+de)?)\s+(?:sua\s+)?publica[çc][ãa]o",
             text,
             re.IGNORECASE,
         )
@@ -909,7 +934,7 @@ def _extract_commencement_from_articles(
             return eff_date.isoformat(), prev_end.isoformat(), "commencement_clause"
 
         # Pattern 2: "entra em vigor na data de sua publicação"
-        if re.search(
+        if re.match(
             r"entra(?:r[áa])?\s+em\s+vigor\s+na\s+data\s+de\s+sua\s+publica[çc][ãa]o",
             text,
             re.IGNORECASE,
@@ -920,7 +945,7 @@ def _extract_commencement_from_articles(
                 return pub.isoformat(), prev_end.isoformat(), "commencement_clause"
 
         # Pattern 3: explicit calendar date "entra em vigor em DD de <mes> de YYYY"
-        m_date = re.search(
+        m_date = re.match(
             r"entra(?:r[áa])?\s+em\s+vigor\s+(?:em|no\s+dia)\s+(\d{1,2})[ºo°]?\s+de\s+"
             r"([A-Za-zÀ-ÖØ-öø-ÿ]+)\s+de\s+(\d{4})",
             text,
@@ -1026,7 +1051,7 @@ def _reconstruct_article_versions(
     articles: list[dict[str, Any]],
     article_segments: list[list[_ParaSegment]],
     *,
-    orig_effective_from: str,
+    orig_effective_from: str | None,
     amending_index: dict[tuple[str, str, str], _AmendingActInfo],
 ) -> None:
     """Populate versions[] and history='verified' only when verified amending evidence exists."""
@@ -1071,14 +1096,6 @@ def _reconstruct_article_versions(
         art["history"] = "verified"
         art["versions"] = [
             {
-                "text": prior_text,
-                "effective_from": orig_effective_from,
-                "effective_to": amending_act.prev_end,
-                "status": "superseded",
-                "amended_by": None,
-                "evidence": "publication",
-            },
-            {
                 "text": art["text"],
                 "effective_from": amending_act.effective_from,
                 "effective_to": None,
@@ -1087,6 +1104,15 @@ def _reconstruct_article_versions(
                 "evidence": amending_act.evidence,
             },
         ]
+        if orig_effective_from and orig_effective_from <= amending_act.prev_end:
+            art["versions"].insert(0, {
+                "text": prior_text,
+                "effective_from": orig_effective_from,
+                "effective_to": amending_act.prev_end,
+                "status": "superseded",
+                "amended_by": None,
+                "evidence": "publication",
+            })
 
 
 def parse_act_html(
@@ -1223,10 +1249,15 @@ def parse_act_html(
         if amending_acts:
             combined_index.update(amending_acts)
         if combined_index:
+            if not pub_date:
+                same_act = combined_index.get((doc_type, number, doc_date))
+                if same_act:
+                    pub_date = same_act.publication_date
+            commencement = _extract_commencement_from_articles(articles, pub_date)
             _reconstruct_article_versions(
                 articles,
                 article_segments,
-                orig_effective_from=pub_date or doc_date,
+                orig_effective_from=commencement[0] if commencement else None,
                 amending_index=combined_index,
             )
 
@@ -1831,7 +1862,7 @@ def resolve_article_at(
             }
 
     first_ver = sorted_versions[0]
-    if as_of < str(first_ver.get("effective_from", "")):
+    if not first_ver.get("amended_by") and as_of < str(first_ver.get("effective_from", "")):
         return {
             "doc_id": doc.get("id"),
             "article": matched_art["number"],
