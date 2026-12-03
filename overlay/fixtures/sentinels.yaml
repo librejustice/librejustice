@@ -104,17 +104,17 @@ sentinels:
     expected_status: "in_force"
     source_url: "https://www.al.sp.gov.br/repositorio/legislacao/lei/1998/lei-10177-30.12.1998.html"
 
-  - id: "urn:lex:br;sao.paulo:estadual:lei:1989-07-19;6374"
+  - id: "urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374"
     source_id: "sp_estadual"
     jurisdiction: "br.sp.estadual"
     doc_type: "lei"
     number: "6374"
-    date: "1989-07-19"
-    title: "Lei Estadual nº 6.374, de 19 de julho de 1989 (ICMS no Estado de São Paulo)"
+    date: "1989-03-01"
+    title: "Lei Estadual nº 6.374, de 1º de março de 1989 (ICMS no Estado de São Paulo)"
     aliases:
       - "Lei SP 6.374/1989"
     expected_status: "in_force"
-    source_url: "https://www.al.sp.gov.br/repositorio/legislacao/lei/1989/lei-6374-19.07.1989.html"
+    source_url: "https://www.al.sp.gov.br/repositorio/legislacao/lei/1989/lei-6374-01.03.1989.html"
 
   # --- São Paulo Municipal (br.sp.municipal.sao_paulo) ---
   - id: "urn:jl:sp_municipal:lei_organica:1990-04-04;0"

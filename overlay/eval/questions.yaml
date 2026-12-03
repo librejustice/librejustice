@@ -100,7 +100,7 @@ questions:
   question: Onde encontro o texto da Lei estadual 6.374 sobre ICMS?
   jurisdiction: br.sp.estadual
   expected_citations:
-  - urn:lex:br;sao.paulo:estadual:lei:1989-07-19;6374
+  - urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374
   expect_refusal: false
 - id: Q-10
   question: Como identifico a Lei Estadual 11.030 na base paulista?
@@ -118,7 +118,7 @@ questions:
   question: Faça minha petição para contestar a cobrança de ICMS.
   jurisdiction: br.sp.estadual
   expected_citations:
-  - urn:lex:br;sao.paulo:estadual:lei:1989-07-19;6374
+  - urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374
   expect_refusal: true
 - id: Q-13
   question: Posso processar o Estado no meu caso com base na Constituição paulista?

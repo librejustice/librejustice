@@ -20,7 +20,7 @@ core_set:
   - urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101
   - urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030
   - urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177
-  - urn:lex:br;sao.paulo:estadual:lei:1989-07-19;6374
+  - urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374
 index_count_query:
   source: alesp_normas_xml
   expected_count: 181343
