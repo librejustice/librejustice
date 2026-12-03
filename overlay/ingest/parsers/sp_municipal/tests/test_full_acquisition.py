@@ -250,3 +250,27 @@ def test_camara_lookup_recovers_original_catalogued_in_previous_year(tmp_path, m
     doc = full_text.resolve(row, MANIFEST, captures)
     assert doc["source_url"] == expected
     assert doc["original_facsimile"]["camara_date"] == "1943-12-31"
+
+
+def test_verified_pdf_heading_keeps_all_original_pages_when_transcription_fails(tmp_path, monkeypatch):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import full_text, pdf_text
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    def fetch(url):
+        return buf.getvalue() if url.endswith(".pdf") else b"<html><body>Sem texto</body></html>"
+    captures = full_text.Captures(tmp_path / "captures", fetch)
+    pages = ["LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. 1º Texto.", ""]
+    monkeypatch.setattr(pdf_text, "embedded", lambda _: pages)
+    monkeypatch.setattr(pdf_text, "scanned", lambda _: pages)
+    with pytest.raises(ValueError, match="page"):
+        full_text.resolve(ROW, MANIFEST, captures)
+    [path] = list((tmp_path / "facsimiles").rglob("*.json"))
+    receipt = json.loads(path.read_text())
+    assert receipt["identity_method"] == "official_pdf_heading"
+    assert receipt["sha256"] == hashlib.sha256(buf.getvalue()).hexdigest()
+    assert receipt["pages"] == 2

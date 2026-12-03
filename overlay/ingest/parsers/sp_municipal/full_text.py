@@ -97,6 +97,12 @@ def archive_url(row):
     return f"https://www.saopaulo.sp.leg.br/iah/fulltext/{path}" if path else None
 
 
+def pdf_heading(text):
+    header = parser._clean_text(text[:1200])
+    header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
+    return parser._metadata_from_heading(header)
+
+
 def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     watermark = re.compile(r"(?im)^.*?Câmara Municipal de São Paulo\s*/\s*SGP\s*/.*$")
     readable = [watermark.sub("", text).strip() for text in pages]
@@ -104,8 +110,7 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
         raise ValueError("PDF page has no usable text layer")
     source_text = "\n\n".join(readable)
     header = parser._clean_text(source_text[:1200])
-    header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
-    identity = parser._metadata_from_heading(header)
+    identity = pdf_heading(source_text)
     accepted_dates = {row["date"]}
     if catalogue and catalogue.get("camara_date"):
         accepted_dates.add(catalogue["camara_date"])
@@ -185,6 +190,10 @@ def resolve(row, manifest, captures):
                         except Exception as exc:
                             errors.append(f"Câmara identity: {exc}")
                     pages = extract(data)
+                    if not catalogue and pages and pdf_heading(pages[0]) == (
+                            row["doc_type"], published_number(row), row["date"]):
+                        catalogue = archive.retain(row, url, data, captures, {
+                            "identity_method": "official_pdf_heading", "heading_transcription": method})
                     doc = pdf_document(row, manifest, pages, url, data, catalogue=catalogue)
                     if catalogue:
                         doc["original_facsimile"] = catalogue

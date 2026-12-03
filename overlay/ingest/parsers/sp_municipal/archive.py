@@ -113,6 +113,10 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
 def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None):
     if evidence is None:
         _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url)
+    return retain(row, pdf_url, data, captures, {"identity_method": "camara_catalogue", **evidence})
+
+
+def retain(row, pdf_url, data, captures, evidence):
     from io import BytesIO
     from pypdf import PdfReader
     pages = len(PdfReader(BytesIO(data)).pages)

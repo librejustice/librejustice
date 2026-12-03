@@ -134,7 +134,8 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
                 doc = json.loads(line)
                 sources = [(doc["source_url"], doc["capture"]["sha256"])]
                 if receipt := doc.get("original_facsimile"):
-                    sources.append((receipt["catalogue_url"], receipt["catalogue_sha256"]))
+                    if "catalogue_url" in receipt:
+                        sources.append((receipt["catalogue_url"], receipt["catalogue_sha256"]))
                     if "prefeitura_url" in receipt:
                         sources.append((receipt["prefeitura_url"], receipt["prefeitura_sha256"]))
                 for source_url, expected_hash in sources:
