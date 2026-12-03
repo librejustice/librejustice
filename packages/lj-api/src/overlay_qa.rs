@@ -95,9 +95,16 @@ fn extractive_answer(reply: &mut Value, paragraphs: &[&str], selection: &str) {
     if quote.is_empty() || !quote.lines().map(str::trim).any(|line| line == *selected) {
         return;
     }
-    if let Some(text) = reply["text"].as_str() {
-        reply["text"] = Value::String(text.replacen(quote, selected, 1));
-    }
+    let Some((heading, rest)) = reply["text"]
+        .as_str()
+        .and_then(|text| text.split_once("\n\n"))
+    else {
+        return;
+    };
+    let Some(qualifiers) = rest.strip_prefix(quote) else {
+        return;
+    };
+    reply["text"] = Value::String(format!("{heading}\n\n{selected}{qualifiers}"));
 }
 
 async fn use_native_evidence(
@@ -136,7 +143,10 @@ async fn use_native_evidence(
     // Mono-version upstream rows use VIGUEUR and a sentinel start date.
     if !detail["effective_from"].is_null() || !detail["effective_to"].is_null() {
         for (field, day) in [
-            ("effective_from", row.date_debut),
+            (
+                "effective_from",
+                row.date_debut.filter(|d| d.to_string() != "0001-01-01"),
+            ),
             ("effective_to", row.date_fin),
         ] {
             if detail[field].as_str().map(str::to_owned) != day.map(|d| d.to_string()) {
@@ -231,7 +241,7 @@ mod tests {
 
     #[test]
     fn synthesis_selects_only_verbatim_evidence_and_preserves_metadata() {
-        let reply = serde_json::json!({"text":"Título. A.\nB. Aviso.", "quotes":[{"quote":"A.\nB."}], "citations":["id"], "refusal":false});
+        let reply = serde_json::json!({"text":"Título.\n\nA.\nB.\n\nAviso.", "quotes":[{"quote":"A.\nB."}], "citations":["id"], "refusal":false});
         for invalid in ["invented law", "-1", "99", "0.5"] {
             let mut actual = reply.clone();
             extractive_answer(&mut actual, &["A.", "B."], invalid);
@@ -239,7 +249,7 @@ mod tests {
         }
         let mut actual = reply.clone();
         extractive_answer(&mut actual, &["A.", "B."], "1");
-        assert_eq!(actual["text"], "Título. B. Aviso.");
+        assert_eq!(actual["text"], "Título.\n\nB.\n\nAviso.");
         actual["text"] = reply["text"].clone();
         assert_eq!(actual, reply);
     }
