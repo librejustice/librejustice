@@ -28,7 +28,7 @@
     "returns_option": false,
     "arms": {
       "adresse_invalide": "Este endereço de e-mail não é válido.",
-      "envoi_impossible": "Não foi possível enviar sua mensagem. Escreva para contato@justicalivre.org.",
+      "envoi_impossible": "Não foi possível enviar sua mensagem. Escreva para contact@librejustice.fr.",
       "message_trop_court": "Descreva o problema com mais algumas palavras.",
       "message_trop_long": "Mensagem muito longa: no máximo 4.000 caracteres.",
       "trop_de_signalements": "Muitos envios seguidos. Tente novamente em um minuto."

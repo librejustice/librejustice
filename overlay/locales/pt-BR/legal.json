@@ -16,7 +16,7 @@
               },
               {
                 "type": "Strong",
-                "text": "justicalivre.org"
+                "text": "librejustice.fr"
               },
               {
                 "type": "Text",
@@ -24,8 +24,8 @@
               },
               {
                 "type": "Local",
-                "label": "contato@justicalivre.org",
-                "href": "mailto:contato@justicalivre.org"
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
               },
               {
                 "type": "Text",
@@ -227,7 +227,7 @@
               },
               {
                 "type": "Strong",
-                "text": "justicalivre.org"
+                "text": "librejustice.fr"
               },
               {
                 "type": "Text",
@@ -235,8 +235,8 @@
               },
               {
                 "type": "Local",
-                "label": "contato@justicalivre.org",
-                "href": "mailto:contato@justicalivre.org"
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
               },
               {
                 "type": "Text",
@@ -438,8 +438,8 @@
               },
               {
                 "type": "Local",
-                "label": "contato@justicalivre.org",
-                "href": "mailto:contato@justicalivre.org"
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
               },
               {
                 "type": "Text",
@@ -488,8 +488,8 @@
               },
               {
                 "type": "Local",
-                "label": "contato@justicalivre.org",
-                "href": "mailto:contato@justicalivre.org"
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
               },
               {
                 "type": "Text",
@@ -550,8 +550,8 @@
                 },
                 {
                   "type": "Local",
-                  "label": "contato@justicalivre.org",
-                  "href": "mailto:contato@justicalivre.org"
+                  "label": "contact@librejustice.fr",
+                  "href": "mailto:contact@librejustice.fr"
                 }
               ]
             ]
