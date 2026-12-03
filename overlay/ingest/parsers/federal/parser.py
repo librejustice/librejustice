@@ -5,7 +5,9 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from overlay.ingest.core.runner import FailedRecord, IncompleteInventoryError, InventoryResult
 from overlay.ingest.parsers.federal import legalize_br, official_sources
+from overlay.ingest.parsers.federal.official_sources import resolve_article_at
 
 
 def _should_gap_fill(manifest: dict[str, Any]) -> bool:
@@ -51,14 +53,31 @@ def _parse_path(path: Path, manifest: dict[str, Any]) -> Iterable[dict[str, Any]
         payload = json.loads(path.read_text(encoding="utf-8"))
         yield from _parse_json_payload(payload, manifest)
         return
+    if path.suffix.lower() in {".html", ".htm"}:
+        yield official_sources.parse_camara_html_document(
+            path.read_bytes(),
+            manifest,
+            source_path=path,
+        )
+        return
     if path.suffix.lower() == ".md":
-        doc = legalize_br.markdown_to_normalized_doc(path.read_text(encoding="utf-8"), manifest)
+        raw_bytes = path.read_bytes()
+        doc = legalize_br.markdown_to_normalized_doc(
+            raw_bytes.decode("utf-8", errors="replace"),
+            manifest,
+            raw_bytes=raw_bytes,
+        )
         if doc is not None:
             yield doc
         return
     if path.is_dir():
         for md_file in sorted(path.rglob("*.md")):
-            doc = legalize_br.markdown_to_normalized_doc(md_file.read_text(encoding="utf-8"), manifest)
+            raw_bytes = md_file.read_bytes()
+            doc = legalize_br.markdown_to_normalized_doc(
+                raw_bytes.decode("utf-8", errors="replace"),
+                manifest,
+                raw_bytes=raw_bytes,
+            )
             if doc is not None:
                 yield doc
         return
@@ -100,7 +119,10 @@ def parse(
         if stripped.startswith(("{", "[")):
             yield from _parse_json_payload(json.loads(text), manifest)
             return
-        doc = legalize_br.markdown_to_normalized_doc(text, manifest)
+        if stripped.lower().startswith(("<!doctype", "<html")):
+            yield official_sources.parse_camara_html_document(raw_input, manifest)
+            return
+        doc = legalize_br.markdown_to_normalized_doc(text, manifest, raw_bytes=raw_input)
         if doc is not None:
             yield doc
         return
@@ -113,6 +135,9 @@ def parse(
         stripped = raw_input.lstrip()
         if stripped.startswith(("{", "[")):
             yield from _parse_json_payload(json.loads(raw_input), manifest)
+            return
+        if stripped.lower().startswith(("<!doctype", "<html")):
+            yield official_sources.parse_camara_html_document(raw_input, manifest)
             return
         if stripped.startswith("---"):
             doc = legalize_br.markdown_to_normalized_doc(raw_input, manifest)
@@ -140,13 +165,104 @@ def parse(
     raise TypeError(f"Unsupported raw_input type for federal parser: {type(raw_input)!r}")
 
 
+def _resolve_tarball_input(
+    raw_input: Path | str | bytes | Iterable[Any] | None,
+    manifest: dict[str, Any],
+) -> Path | None:
+    if raw_input is None:
+        url = str(manifest.get("url") or "").strip()
+        if not url:
+            raise ValueError("Federal manifest missing 'url'")
+        return legalize_br.ensure_tarball(url)
+
+    if isinstance(raw_input, Path):
+        if "".join(raw_input.suffixes).lower().endswith((".tar.gz", ".tgz")):
+            if not raw_input.exists():
+                raise FileNotFoundError(f"Federal raw input path not found: {raw_input}")
+            return raw_input
+        return None
+
+    if isinstance(raw_input, str):
+        stripped = raw_input.lstrip()
+        if stripped.startswith(("{", "[", "---")) or stripped.lower().startswith(("<!doctype", "<html")):
+            return None
+        if raw_input.startswith(("http://", "https://")):
+            return legalize_br.ensure_tarball(raw_input)
+        path = legalize_br.resolve_local_path(raw_input)
+        if "".join(path.suffixes).lower().endswith((".tar.gz", ".tgz")):
+            if not path.exists():
+                raise FileNotFoundError(f"Federal raw input path not found: {path}")
+            return path
+        return None
+
+    return None
+
+
+def parse_inventory(
+    raw_input: Path | str | bytes | Iterable[Any] | None,
+    manifest: dict[str, Any],
+) -> InventoryResult:
+    """Parse federal inventory returning InventoryResult with documents and per-URN failures."""
+    tar_path = _resolve_tarball_input(raw_input, manifest)
+    if tar_path is None:
+        docs = list(parse(raw_input, manifest))
+        return InventoryResult(inventory_count=len(docs), documents=docs, failures=[])
+
+    documents: list[dict[str, Any]] = []
+    failures: list[FailedRecord] = []
+    skip_ids: set[str] = set()
+
+    if _should_gap_fill(manifest):
+        for raw_urn in manifest.get("core_set", []):
+            urn = str(raw_urn)
+            skip_ids.add(urn)
+            try:
+                doc = official_sources.fetch_and_parse_urn(urn, manifest)
+                documents.append(doc)
+            except Exception as exc:  # noqa: BLE001 — per-URN official fetch failure belongs in failed bucket
+                failures.append(
+                    FailedRecord(
+                        id=urn,
+                        error=str(exc),
+                        source_url=official_sources.SENADO_URN_URL.format(urn=urn),
+                    )
+                )
+
+    for doc in legalize_br.iter_tarball_records(tar_path, manifest, skip_ids=skip_ids):
+        documents.append(doc)
+
+    return InventoryResult(
+        inventory_count=len(documents) + len(failures),
+        documents=documents,
+        failures=failures,
+    )
+
+
+def count_inventory(
+    raw_input: Path | str | bytes | Iterable[Any] | None,
+    manifest: dict[str, Any],
+) -> int | None:
+    """Return exact non-PL Federal inventory count for resolved raw input."""
+    tar_path = _resolve_tarball_input(raw_input, manifest)
+    if tar_path is None:
+        return len(list(parse(raw_input, manifest)))
+    ids = legalize_br.collect_tarball_ids(tar_path, manifest)
+    if _should_gap_fill(manifest):
+        for urn in manifest.get("core_set", []):
+            ids.add(str(urn))
+    return len(ids)
+
+
 def count_index(manifest: dict[str, Any]) -> int | None:
     """Return the exact non-PL Federal dataset count (bulk archive + gap-filled core_set)."""
     url = str(manifest.get("url") or "").strip()
     if not url:
         return None
-    tar_path = legalize_br.ensure_tarball(url)
-    ids = legalize_br.collect_tarball_ids(tar_path, manifest)
+    try:
+        tar_path = legalize_br.ensure_tarball(url)
+        ids = legalize_br.collect_tarball_ids(tar_path, manifest)
+    except IncompleteInventoryError as exc:
+        raise ValueError(str(exc)) from exc
     if _should_gap_fill(manifest):
         for urn in manifest.get("core_set", []):
             ids.add(str(urn))

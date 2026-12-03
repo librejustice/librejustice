@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+import gzip
+import hashlib
 import os
 import re
 import tarfile
 import tempfile
+import unicodedata
 import urllib.request
+import zlib
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from overlay.ingest.core.runner import IncompleteInventoryError
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -21,6 +27,18 @@ SYNTHETIC_URN_RE = re.compile(
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 DEFAULT_EXCLUDE_RANGOS = frozenset({"PL", "PLP", "PEC", "MPV", "PDC", "PLC", "PDS", "REQ", "PLV"})
+
+_AUTORIDADE_FEDERAL_RE = re.compile(
+    r'^\s*autoridade\s*:\s*["\']?Federal["\']?[ \t\r]*$',
+    re.MULTILINE,
+)
+
+_BILL_PHRASES = (
+    "projeto de lei",
+    "projeto de decreto",
+    "projeto de resolucao",
+    "proposta de emenda",
+)
 
 _RANGO_TO_DOC_TYPE = {
     "lei": "lei",
@@ -68,6 +86,19 @@ def resolve_local_path(raw: str) -> Path:
     return candidate if candidate.exists() else REPO_ROOT / raw
 
 
+def _validate_tar_gz(path: Path) -> None:
+    """Verify gzip and tar archive integrity, raising IncompleteInventoryError if corrupt."""
+    try:
+        with gzip.open(path, "rb") as gz:
+            while gz.read(1024 * 1024):
+                pass
+        with tarfile.open(path, "r:gz") as tf:
+            for _ in tf:
+                pass
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile, OSError) as exc:
+        raise IncompleteInventoryError(f"Corrupt or truncated tarball {path}: {exc}") from exc
+
+
 def ensure_tarball(url: str, cache_dir: str | Path | None = None) -> Path:
     """Return path to a local or cached legalize-br tarball."""
     if not url.startswith(("http://", "https://")):
@@ -77,10 +108,15 @@ def ensure_tarball(url: str, cache_dir: str | Path | None = None) -> Path:
         return local_path
 
     cdir = resolve_cache_dir(cache_dir)
-    target = cdir / "legalize-br-main.tar.gz"
+    url_key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+    target = cdir / f"legalize-br-{url_key}.tar.gz"
     refresh = os.environ.get("JL_REFRESH_CACHE", "").strip() == "1"
     if target.exists() and target.stat().st_size > 0 and not refresh:
-        return target
+        try:
+            _validate_tar_gz(target)
+            return target
+        except IncompleteInventoryError:
+            target.unlink(missing_ok=True)
 
     req = urllib.request.Request(url, headers={"User-Agent": "JusticaLivre/1.0"})
     fd, tmp_name = tempfile.mkstemp(prefix=".legalize-br-", suffix=".tar.gz", dir=str(cdir))
@@ -92,6 +128,7 @@ def ensure_tarball(url: str, cache_dir: str | Path | None = None) -> Path:
                 if not chunk:
                     break
                 out_fh.write(chunk)
+        _validate_tar_gz(tmp_path)
         os.replace(tmp_path, target)
     except Exception:
         if tmp_path.exists():
@@ -166,15 +203,30 @@ def _exclude_rangos_from_manifest(manifest: dict[str, Any]) -> set[str]:
     return excluded
 
 
+def _strip_accents_lower(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+
 def is_bill_record(meta: dict[str, Any], exclude_rangos: set[str] | None = None) -> bool:
     excluded = exclude_rangos if exclude_rangos is not None else set(DEFAULT_EXCLUDE_RANGOS)
+    ident = str(meta.get("identificador") or "").strip().upper()
+    if ident.startswith("CAMARA-"):
+        return True
+
     rango = str(meta.get("rango") or "").strip()
     if not rango:
-        ident = str(meta.get("identificador") or "").strip().upper()
-        return ident.startswith("CAMARA-")
+        return False
+
+    norm_rango = _strip_accents_lower(rango)
+    if any(phrase in norm_rango for phrase in _BILL_PHRASES):
+        return True
 
     for part in re.split(r"[,;/]+", rango):
-        token = part.strip().split()[0].upper() if part.strip() else ""
+        part_s = part.strip()
+        if not part_s:
+            continue
+        token = re.split(r"[\s\-]+", part_s)[0].upper()
         if token in excluded:
             return True
     return False
@@ -249,6 +301,7 @@ def markdown_to_normalized_doc(
     manifest: dict[str, Any],
     *,
     fetched_at: str | None = None,
+    raw_bytes: bytes | None = None,
 ) -> dict[str, Any] | None:
     """Convert one legalize-br markdown file into a normalized-document dict, or None if filtered."""
     meta, body = parse_frontmatter(raw_text)
@@ -277,6 +330,7 @@ def markdown_to_normalized_doc(
         or str(meta.get("fetched_at") or "").strip()
         or now_iso_utc()
     )
+    capture_bytes = raw_bytes if raw_bytes is not None else raw_text.encode("utf-8")
 
     return {
         "id": doc_id,
@@ -289,6 +343,7 @@ def markdown_to_normalized_doc(
         "text": text,
         "articles": [],
         "consolidated": False,
+        "availability": "metadata_only",
         "status": derive_status(str(meta.get("estado") or "")),
         "licence": str(
             manifest.get("licence_note")
@@ -296,7 +351,13 @@ def markdown_to_normalized_doc(
         ),
         "source_url": source_url,
         "fetched_at": doc_fetched_at,
-        "schema_version": "1.0.0",
+        "capture": {
+            "sha256": hashlib.sha256(capture_bytes).hexdigest(),
+            "media_type": "text/markdown",
+            "role": "act_record",
+            "retrieved_at": doc_fetched_at,
+        },
+        "schema_version": "1.1.0",
     }
 
 
@@ -307,46 +368,55 @@ def iter_tarball_records(
     skip_ids: set[str] | None = None,
 ) -> Iterable[dict[str, Any]]:
     """Stream normalized non-PL Federal documents from a legalize-br .tar.gz archive."""
+    _validate_tar_gz(tar_path)
     skipped = skip_ids or set()
-    with tarfile.open(tar_path, "r:gz") as tf:
-        for member in tf:
-            if not member.isfile() or not member.name.endswith(".md"):
-                continue
-            if "/br/" not in f"/{member.name}":
-                continue
-            fh = tf.extractfile(member)
-            if fh is None:
-                continue
-            raw_text = fh.read().decode("utf-8", errors="replace")
-            if "autoridade: Federal" not in raw_text:
-                continue
-            doc = markdown_to_normalized_doc(raw_text, manifest)
-            if doc is None:
-                continue
-            if doc["id"] in skipped:
-                continue
-            yield doc
+    try:
+        with tarfile.open(tar_path, "r:gz") as tf:
+            for member in tf:
+                if not member.isfile() or not member.name.endswith(".md"):
+                    continue
+                if "/br/" not in f"/{member.name}":
+                    continue
+                fh = tf.extractfile(member)
+                if fh is None:
+                    continue
+                raw_bytes = fh.read()
+                raw_text = raw_bytes.decode("utf-8", errors="replace")
+                if not _AUTORIDADE_FEDERAL_RE.search(raw_text):
+                    continue
+                doc = markdown_to_normalized_doc(raw_text, manifest, raw_bytes=raw_bytes)
+                if doc is None:
+                    continue
+                if doc["id"] in skipped:
+                    continue
+                yield doc
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile, OSError) as exc:
+        raise IncompleteInventoryError(f"Corrupt or truncated tarball {tar_path}: {exc}") from exc
 
 
 def collect_tarball_ids(tar_path: Path, manifest: dict[str, Any]) -> set[str]:
     """Return unique non-PL Federal document IDs present in a legalize-br tarball."""
+    _validate_tar_gz(tar_path)
     exclude_rangos = _exclude_rangos_from_manifest(manifest)
     ids: set[str] = set()
-    with tarfile.open(tar_path, "r:gz") as tf:
-        for member in tf:
-            if not member.isfile() or not member.name.endswith(".md"):
-                continue
-            if "/br/" not in f"/{member.name}":
-                continue
-            fh = tf.extractfile(member)
-            if fh is None:
-                continue
-            raw_text = fh.read().decode("utf-8", errors="replace")
-            if "autoridade: Federal" not in raw_text:
-                continue
-            meta, _ = parse_frontmatter(raw_text)
-            if not is_federal_enacted(meta, exclude_rangos=exclude_rangos):
-                continue
-            doc_id, _, _, _ = normalize_lexml_urn(meta)
-            ids.add(doc_id)
+    try:
+        with tarfile.open(tar_path, "r:gz") as tf:
+            for member in tf:
+                if not member.isfile() or not member.name.endswith(".md"):
+                    continue
+                if "/br/" not in f"/{member.name}":
+                    continue
+                fh = tf.extractfile(member)
+                if fh is None:
+                    continue
+                raw_text = fh.read().decode("utf-8", errors="replace")
+                if not _AUTORIDADE_FEDERAL_RE.search(raw_text):
+                    continue
+                meta, _ = parse_frontmatter(raw_text)
+                if not is_federal_enacted(meta, exclude_rangos=exclude_rangos):
+                    continue
+                doc_id, _, _, _ = normalize_lexml_urn(meta)
+                ids.add(doc_id)
+    except (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile, OSError) as exc:
+        raise IncompleteInventoryError(f"Corrupt or truncated tarball {tar_path}: {exc}") from exc
     return ids
