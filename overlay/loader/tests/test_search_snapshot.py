@@ -49,3 +49,16 @@ def test_explicit_document_type_filters_before_the_candidate_limit(tmp_path):
     with sqlite3.connect(database) as db:
         build(db, store, lambda doc: None, "signature")
     assert list(query(database, {"licenciamento"}, jurisdiction="br.sp.estadual", kind="lei")) == [statute]
+
+
+def test_older_search_snapshot_still_filters_by_kind(tmp_path):
+    import sqlite3
+    from overlay.loader.snapshot import query
+
+    database = tmp_path / "legacy.sqlite"
+    doc = {"id": "a", "doc_type": "lei"}
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE docs(id TEXT, jurisdiction TEXT, number TEXT, payload TEXT)")
+        db.execute("INSERT INTO docs VALUES(?,?,?,?)", ("a", "br.federal", "10", json.dumps(doc)))
+    assert list(query(database, number="10", kind="lei")) == [doc]
+    assert not list(query(database, number="10", kind="decreto"))

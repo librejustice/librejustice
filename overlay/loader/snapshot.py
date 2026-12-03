@@ -37,9 +37,11 @@ def build(db, root, validate, signature):
     db.execute("CREATE TABLE snapshot(signature TEXT)")
     db.execute("INSERT INTO snapshot VALUES (?)", (signature,))
     db.execute(
-        "CREATE TABLE docs(id TEXT PRIMARY KEY, jurisdiction TEXT, number TEXT, payload TEXT)"
+        "CREATE TABLE docs(id TEXT PRIMARY KEY, jurisdiction TEXT, number TEXT, payload TEXT, kind TEXT)"
     )
     db.execute("CREATE INDEX by_number ON docs(number, jurisdiction)")
+    db.execute("CREATE INDEX by_kind ON docs(kind, jurisdiction)")
+    db.execute("PRAGMA user_version=2")
     for source in sorted(root.glob("*.jsonl")):
         with source.open(encoding="utf-8") as lines:
             for raw in lines:
@@ -51,12 +53,13 @@ def build(db, root, validate, signature):
                     db.execute("DELETE FROM docs WHERE id=?", (doc["id"],))
                 else:
                     db.execute(
-                        "INSERT OR REPLACE INTO docs VALUES(?,?,?,?)",
+                        "INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?)",
                         (
                             doc["id"],
                             doc["jurisdiction"],
                             doc["number"].replace(".", ""),
                             raw,
+                            doc["doc_type"],
                         ),
                     )
     db.execute("CREATE VIRTUAL TABLE terms USING fts5(title, body, number, content='')")
@@ -114,16 +117,18 @@ def query(path, words=None, number=None, jurisdiction=None, kind=None):
                 for word in sorted(words, key=lambda word: (-len(word), word))[:128]
             )
         )
-    if kind is not None:
-        sql += " AND json_extract(payload, '$.doc_type')=?"
-        params.append(kind)
     if jurisdiction is not None:
         sql += " AND jurisdiction=?"
         params.append(jurisdiction)
-    if words is not None and not number:
-        sql += " ORDER BY bm25(terms,3,1,12), id LIMIT 64"
-    else:
-        sql += " ORDER BY id"
     with closing(open_database(path)) as db:
+        if kind is not None:
+            # Older snapshots stored the type only inside the complete JSON body.
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            sql += " AND kind=?" if version >= 2 else " AND json_extract(payload, '$.doc_type')=?"
+            params.append(kind)
+        if words is not None and not number:
+            sql += " ORDER BY bm25(terms,3,1,12), id LIMIT 64"
+        else:
+            sql += " ORDER BY id"
         for (payload,) in db.execute(sql, params):
             yield json.loads(payload)
