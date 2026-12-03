@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+commit=$(git rev-parse HEAD)
+tag="jl-brazil-upstream:$commit"
+builder="jl-brazil-builder:$commit"
+docker build -t "$builder" -f overlay/docker/Dockerfile.builder overlay/docker
+scratch=$(mktemp -d)
+container=$(docker create -i -v jl-brazil-build-cache:/cache "$builder" bash -ec '
+    tar -xf -
+    git init -q
+    git add -f .
+    git -c user.name=builder -c user.email=builder@localhost commit -qm source
+    overlay/docker/prepare-build
+')
+trap 'docker rm -v "$container" >/dev/null; rm -rf "$scratch"' EXIT
+git archive "$commit" | docker start -ai "$container"
+test "$(docker inspect -f '{{.State.ExitCode}}' "$container")" = 0
+mkdir -p "$scratch/target/release"
+for file in lj-server lj-ingest hash.txt; do
+    docker cp "$container:/src/target/release/$file" "$scratch/target/release/"
+done
+docker cp "$container:/src/target/site" "$scratch/target/"
+git archive "$commit" infra | tar -xf - -C "$scratch"
+docker build -f "$scratch/infra/Dockerfile.app" -t "$tag" "$scratch"
+echo "Built $tag"
