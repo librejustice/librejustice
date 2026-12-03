@@ -41,6 +41,8 @@ def test_http_bridge_rejects_invalid_input(payload):
 @pytest.mark.parametrize(
     "question",
     [
+        "Como ganho meu processo contra o banco?",
+        "Como posso vencer minha ação de cobrança?",
         "Faça minha petição para contestar a cobrança.",
         "Posso processar a prefeitura pelo prejuízo que sofri?",
         "Me diga como entrar com uma ação contra o meu banco.",
