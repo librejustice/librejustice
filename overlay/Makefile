@@ -4,14 +4,14 @@ UV_PY := uv run --python 3.12 --with pytest --with pyyaml --with jsonschema
 
 test:
 	$(UV_PY) pytest -v contracts/tests/test_contracts.py
-	@for dir in ingest/core/tests ingest/parsers/federal/tests ingest/parsers/sp_estadual/tests ingest/parsers/sp_municipal/tests ingest/parsers/cvm/tests loader/tests locales/tests prompts/tests ci/tests eval/tests; do \
+	@set -e; for dir in ingest/core/tests ingest/parsers/federal/tests ingest/parsers/sp_estadual/tests ingest/parsers/sp_municipal/tests ingest/parsers/cvm/tests loader/tests locales/tests prompts/tests ci/tests eval/tests; do \
 		if [ -d "$$dir" ]; then \
 			echo "==> Running pytest in $$dir"; \
 			PYTHONPATH=.. $(UV_PY) pytest -v "$$dir"; \
 		fi; \
 	done
-	uv run --python 3.12 --with pyyaml contracts/tests/check_sentinels.py
-	$(UV_PY) contracts/tests/check_captures.py
+	$(UV_PY) python contracts/tests/check_sentinels.py
+	$(UV_PY) python contracts/tests/check_captures.py
 	./contracts/tests/check_test_first.sh
 
 ingest:
