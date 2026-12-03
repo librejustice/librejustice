@@ -31,3 +31,15 @@ def test_genuine_quote_from_another_provision_fails_grounding():
 
 def test_fabricated_temporal_bounds_fail_even_when_status_is_correct():
     assert "temporal_status" in check(DOC, TEXT, DETAIL | {"effective_from": None}, CASE)
+
+
+def test_revoked_status_only_answer_must_disclose_revocation():
+    doc = {"status": "revoked", "articles": [{"number": "1", "text": "Texto histórico."}]}
+    response = {"citations": [ID], "citation_details": [DETAIL | {"status": "revoked", "article": "1"}],
+                "quotes": [], "text": "Esta norma foi revogada. " + JL["disclaimer"]["short"],
+                "refusal": False, "disclaimer_included": True}
+    assert not inspect_answer(response, {ID: doc}, JL, False)
+    response["text"] += " Sua redação está em vigor."
+    assert "revoked_as_current" in inspect_answer(response, {ID: doc}, JL, False)
+    response["text"] = JL["disclaimer"]["short"]
+    assert "missing_revocation_warning" in inspect_answer(response, {ID: doc}, JL, False)
