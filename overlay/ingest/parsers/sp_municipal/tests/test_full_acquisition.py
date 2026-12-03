@@ -1,0 +1,59 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from overlay.ingest.parsers.sp_municipal import parser
+
+DIR = Path(__file__).resolve().parents[1]
+MANIFEST = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+ACT = parser.REPO_ROOT / "overlay/fixtures/raw/sp_municipal/lei13392_2002_consolidated.html"
+SOURCE = "https://legislacao.prefeitura.sp.gov.br/leis/lei-13392-de-17-de-julho-de-2002"
+ROW = {"source_id": "sp_municipal", "id": "urn:jl:sp_municipal:lei:2002-07-17;13392",
+       "number": "13392", "date": "2002-07-17", "doc_type": "lei", "source_url": SOURCE}
+
+
+def test_resume_snapshot_does_not_refetch_full_text(tmp_path):
+    assert (DIR / "acquire.py").exists(), "missing resumable full-text acquisition"
+    from overlay.ingest.parsers.sp_municipal.acquire import acquire
+    inventory = tmp_path / "inventory.jsonl"
+    inventory.write_text(json.dumps(ROW) + "\n")
+    out = tmp_path / "full.jsonl"
+    seen = []
+    def fetch(url):
+        seen.append(url)
+        return ACT.read_bytes()
+    args = dict(inventory=inventory, state=tmp_path / "state", output=out,
+                manifest=MANIFEST, workers=1, fetch=fetch)
+    first = acquire(**args)
+    assert first["full_text"] == 1 and first["pending"] == first["failed"] == 0
+    doc = json.loads(out.read_text())
+    assert doc["id"] == ROW["id"]
+    assert doc["capture"]["sha256"] == hashlib.sha256(ACT.read_bytes()).hexdigest()
+    before = list(seen)
+    assert acquire(**args) == first
+    assert seen == before
+
+
+def test_textless_wrapper_preserves_output_and_failure_reason(tmp_path):
+    assert (DIR / "acquire.py").exists(), "missing full-text publication gate"
+    from overlay.ingest.parsers.sp_municipal.acquire import acquire
+    inv = tmp_path / "inventory.jsonl"
+    inv.write_text(json.dumps(ROW) + "\n")
+    out = tmp_path / "full.jsonl"
+    out.write_text("previous corpus")
+    report = acquire(inventory=inv, state=tmp_path / "state", output=out, manifest=MANIFEST,
+                     workers=1, fetch=lambda _: b"<html><body>Sem texto</body></html>")
+    assert report["failed"] == 1 and report["full_text"] == 0
+    assert out.read_text() == "previous corpus"
+    assert ROW["id"] in (tmp_path / "state/failures.jsonl").read_text()
+
+
+def test_wrong_official_pdf_edition_is_rejected():
+    assert (DIR / "full_text.py").exists(), "missing edition check"
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    text = "LEI Nº 13.392 DE 17 DE JULHO DE 2001\nArt. 1º Fica instituído o exemplo."
+    with pytest.raises(ValueError, match="identity"):
+        pdf_document(ROW, MANIFEST, [text], "https://www.saopaulo.sp.leg.br/iah/fulltext/leis/L13392.pdf", b"%PDF-")
