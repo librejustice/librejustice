@@ -33,6 +33,7 @@ const COUNTRIES: &[(&str, &[&str])] = &[
     ("BG", &["bulgar*"]),
     ("BI", &["burundi", "burundais*"]),
     ("BJ", &["benin", "beninois*"]),
+    ("BR", &["brasil", "brasileir*", "bresil*"]),
     ("CA", &["canada", "canadien*"]),
     ("CD", &["congo", "congolais*", "kinshasa", "rdc", "zaire*"]),
     ("CF", &["centrafri*"]),
