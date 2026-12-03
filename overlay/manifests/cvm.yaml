@@ -21,7 +21,7 @@ invalid_ratio_threshold: 0.05
 core_set:
   - urn:jl:cvm:resolucao:2022-07-13;160
   - urn:jl:cvm:resolucao:2022-12-23;175
-  - urn:jl:cvm:resolucao:2021-05-26;30
+  - urn:jl:cvm:resolucao:2021-05-11;30
   - urn:jl:cvm:instrucao:2003-12-29;400
 index_count_query:
   category_urls:

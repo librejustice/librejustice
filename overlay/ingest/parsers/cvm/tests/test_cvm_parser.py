@@ -111,7 +111,7 @@ def test_cvm_manifest_and_readme() -> None:
     assert cvm_sentinel_ids == {
         "urn:jl:cvm:resolucao:2022-07-13;160",
         "urn:jl:cvm:resolucao:2022-12-23;175",
-        "urn:jl:cvm:resolucao:2021-05-26;30",
+        "urn:jl:cvm:resolucao:2021-05-11;30",
         "urn:jl:cvm:instrucao:2003-12-29;400",
     }
     assert cvm_sentinel_ids.issubset(set(manifest["core_set"]))
@@ -231,7 +231,7 @@ def test_revoked_status(tmp_path: Path) -> None:
                 "extracted_text": "INSTRUÇÃO CVM Nº 480, DE 15 DE MARÇO DE 2010.\nArt. 1º Registro de emissores.",
             },
             {
-                "synthetic_id": "urn:jl:cvm:resolucao:2021-05-26;30",
+                "synthetic_id": "urn:jl:cvm:resolucao:2021-05-11;30",
                 "url": "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol030.html",
                 "raw_html": (
                     "<html><head><title>Resolução CVM 30</title></head>"
@@ -240,7 +240,7 @@ def test_revoked_status(tmp_path: Path) -> None:
                     "</body></html>"
                 ),
                 "extracted_text": (
-                    "RESOLUÇÃO CVM Nº 30, DE 26 DE MAIO DE 2021.\n"
+                    "RESOLUÇÃO CVM Nº 30, DE 11 DE MAIO DE 2021.\n"
                     "Art. 1º Esta Resolução dispõe sobre o dever de verificação.\n"
                     "Art. 2º REVOGADO\n"
                     "Art. 3º Fica revogada a Instrução CVM nº 539."
@@ -264,7 +264,7 @@ def test_revoked_status(tmp_path: Path) -> None:
 
     assert docs["urn:jl:cvm:instrucao:2005-01-10;415"]["status"] == "revoked"
     assert docs["urn:jl:cvm:instrucao:2010-03-15;480"]["status"] == "revoked"
-    assert docs["urn:jl:cvm:resolucao:2021-05-26;30"]["status"] == "in_force"
+    assert docs["urn:jl:cvm:resolucao:2021-05-11;30"]["status"] == "in_force"
     assert docs["urn:jl:cvm:deliberacao:2018-06-01;799"]["status"] == "unknown"
 
 
@@ -276,10 +276,10 @@ def test_cvm_capture_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("JL_FIXED_NOW", "2026-12-02T00:00:00Z")
 
     item = {
-        "synthetic_id": "urn:jl:cvm:resolucao:2021-05-26;30",
+        "synthetic_id": "urn:jl:cvm:resolucao:2021-05-11;30",
         "url": "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol030.html",
         "raw_html": "<html><head><title>Resolução CVM 30</title></head><body><h2>Resolução CVM 30</h2></body></html>",
-        "extracted_text": "RESOLUÇÃO CVM Nº 30, DE 26 DE MAIO DE 2021.\nArt. 1º Teste de captura.",
+        "extracted_text": "RESOLUÇÃO CVM Nº 30, DE 11 DE MAIO DE 2021.\nArt. 1º Teste de captura.",
     }
     fixture_file = tmp_path / "cvm_cap.json"
     fixture_file.write_text(json.dumps({"source_id": "cvm", "items": [item]}), encoding="utf-8")
@@ -341,7 +341,7 @@ def test_cvm_wrapper_only_and_docx_pdf_offline(
     # 1) Offline .docx parsing with deleted/strikeout run skipped
     docx_bytes = _make_minimal_docx_bytes(
         [
-            "RESOLUÇÃO CVM Nº 30, DE 26 DE MAIO DE 2021.",
+            "RESOLUÇÃO CVM Nº 30, DE 11 DE MAIO DE 2021.",
             "CAPÍTULO I – OBJETO",
             "Art. 1º Esta Resolução regula o dever de adequação.",
         ],
@@ -353,7 +353,7 @@ def test_cvm_wrapper_only_and_docx_pdf_offline(
     assert len(docx_docs) == 1
     d_docx = docx_docs[0]
     validator.validate(d_docx)
-    assert d_docx["id"] == "urn:jl:cvm:resolucao:2021-05-26;30"
+    assert d_docx["id"] == "urn:jl:cvm:resolucao:2021-05-11;30"
     assert d_docx["availability"] == "full_text"
     assert d_docx["consolidated"] is True
     assert d_docx["capture"]["sha256"] == hashlib.sha256(docx_bytes).hexdigest()

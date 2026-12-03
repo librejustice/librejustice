@@ -196,13 +196,13 @@ sentinels:
     expected_status: "in_force"
     source_url: "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol175.html"
 
-  - id: "urn:jl:cvm:resolucao:2021-05-26;30"
+  - id: "urn:jl:cvm:resolucao:2021-05-11;30"
     source_id: "cvm"
     jurisdiction: "br.federal.cvm"
     doc_type: "resolucao"
     number: "30"
-    date: "2021-05-26"
-    title: "Resolução CVM nº 30, de 26 de maio de 2021"
+    date: "2021-05-11"
+    title: "Resolução CVM nº 30, de 11 de maio de 2021"
     aliases:
       - "RCVM 30"
       - "Resolução CVM 30"

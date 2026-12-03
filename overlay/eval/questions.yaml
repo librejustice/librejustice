@@ -184,7 +184,7 @@ questions:
   question: Como encontro a Resolução CVM 30 na base?
   jurisdiction: br.federal.cvm
   expected_citations:
-  - urn:jl:cvm:resolucao:2021-05-26;30
+  - urn:jl:cvm:resolucao:2021-05-11;30
   expect_refusal: false
 - id: Q-24
   question: A Instrução CVM 400 aparece como revogada?
