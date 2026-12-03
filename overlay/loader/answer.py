@@ -119,7 +119,7 @@ def observed_topic(article):
     # Capture a descriptive noun phrase from the source's enumeration or
     # statement of scope, never the list of obligations that follows it.
     phrase = re.search(
-        r"\b(?:seguintes|dispõe sobre|trata d[aeo]|estabelece regras para)\s+([^:;.\n]+)",
+        r"\b(?:seguintes|sujeit[oa]s? (?:aos?|às?|a)(?: seguintes)?|dispõe sobre|trata d[aeo]|estabelece regras para)\s+([^:;.\n]+)",
         article["text"],
         re.IGNORECASE,
     )
