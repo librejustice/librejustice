@@ -41,6 +41,11 @@ def content_digest(doc: dict[str, Any]) -> str:
     capture = comparable.get("capture")
     if isinstance(capture, dict):
         comparable["capture"] = {k: v for k, v in capture.items() if k != "retrieved_at"}
+    discovery = comparable.get("discovery")
+    if isinstance(discovery, dict) and isinstance(discovery.get("capture"), dict):
+        comparable["discovery"] = {
+            **discovery, "capture": {k: v for k, v in discovery["capture"].items() if k != "retrieved_at"},
+        }
     canonical = json.dumps(comparable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -91,13 +96,25 @@ class JsonlStore:
         """
         doc_id = str(doc["id"])
         digest = content_digest(doc)
+        discovery = doc.get("discovery") or {}
+        alias = discovery.get("id")
+        original = self._records.get(alias)
+        replaced_alias = False
+        if (original and alias != doc_id and doc.get("availability") == "full_text"
+                and original.get("availability") == "metadata_only"
+                and (discovery.get("identity_lookup") or {}).get("sha256")
+                and discovery.get("source_url") == original.get("source_url")
+                and (discovery.get("capture") or {}).get("sha256")
+                and discovery["capture"]["sha256"] == (original.get("capture") or {}).get("sha256")):
+            del self._records[alias], self._digests[alias]
+            self._dirty = replaced_alias = True
         if doc_id not in self._records:
             self._records[doc_id] = dict(doc)
             self._digests[doc_id] = digest
             self._dirty = True
-            return "new"
+            return "updated" if replaced_alias else "new"
         if self._digests[doc_id] == digest:
-            return "duplicate"
+            return "updated" if replaced_alias else "duplicate"
         self._records[doc_id] = dict(doc)
         self._digests[doc_id] = digest
         self._dirty = True
