@@ -367,6 +367,44 @@ def fetch_senado_urn_xml(urn: str, cache_dir: Path | None = None) -> bytes:
     return data
 
 
+def corrected_discovery_identity(record: dict[str, Any], xml: bytes) -> str | None:
+    """Match an archive entry against the Senate's descriptions independently of its date."""
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[A-Z0-9]+", _strip_accents_upper(text)))
+
+    subject = words(record["text"])
+    matches = set()
+    for act in ET.fromstring(xml).findall("./documentos/documento"):
+        act_type = (act.findtext("tipo") or "").split("-")[0]
+        signed = _parse_ddmmyyyy(act.findtext("dataassinatura"))
+        if (_SENADO_TIPO_TO_DOC_TYPE.get(act_type) != record["doc_type"]
+                or act.findtext("numero") != record["number"] or not signed
+                or signed[:4] != record["date"][:4]):
+            continue
+        official_subject = words(act.findtext("ementa") or "")
+        common = subject & official_subject
+        if len(common) >= 5 and len(common) / len(subject | official_subject) >= 0.8:
+            matches.add(f"urn:lex:br:federal:{record['doc_type']}:{signed};{record['number']}")
+    return matches.pop() if len(matches) == 1 else None
+
+
+def resolve_discovery_alias(record: dict[str, Any]) -> tuple[str | None, dict[str, str]]:
+    number = record["number"]
+    if not number.isdecimal():
+        return None, {}
+    url = f"https://legis.senado.leg.br/dadosabertos/legislacao/lista?numero={number}"
+    path = resolve_cache_dir(None) / f"senado_numero_{number}.xml"
+    data = path.read_bytes() if path.exists() else b""
+    if not _is_valid_xml(data):
+        data = _fetch_bytes_with_retry(url)
+        if ET.fromstring(data).tag != "ListaDocumento":
+            raise ValueError(f"Unexpected Senate number lookup for {number}")
+        _atomic_write_bytes(path, data)
+    return corrected_discovery_identity(record, data), {
+        "url": url, "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 def fetch_senado_publication_html(
     doc_id: str,
     id_binario: str,

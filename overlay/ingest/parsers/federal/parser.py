@@ -98,14 +98,22 @@ def _discovered_documents(tar_path, manifest, skip_ids):
         return
 
     def hydrate(record):
+        alias_evidence = {}
         try:
             doc = official_sources.fetch_and_parse_urn(record["id"], manifest)
+            if (doc["availability"] != "full_text"
+                    and doc["source_url"] == official_sources.SENADO_URN_URL.format(urn=record["id"])):
+                canonical, lookup = official_sources.resolve_discovery_alias(record)
+                if canonical and canonical != record["id"]:
+                    doc = official_sources.fetch_and_parse_urn(canonical, manifest)
+                    alias_evidence = {"identity_lookup": lookup}
             if doc["availability"] != "full_text" or not doc["articles"]:
                 raise ValueError("No official article text in the selected publication")
         except (OSError, ValueError) as exc:
             return {**record, "text_acquisition_error": str(exc)}
         doc["discovery"] = {
             "id": record["id"], "source_url": record["source_url"], "capture": record["capture"],
+            **alias_evidence,
         }
         return doc
 
