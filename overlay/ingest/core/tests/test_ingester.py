@@ -811,3 +811,56 @@ def test_checkpoint_bytes_scale_with_records(tmp_path, monkeypatch):
     snapshot_bytes = (tmp_path / "fixture_stub.jsonl").stat().st_size
     print(f"checkpoint={written} bytes snapshot={snapshot_bytes} bytes")
     assert written < 2 * snapshot_bytes
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_replay_after_interrupted_checkpoint_replacement(tmp_path, monkeypatch, legacy):
+    from overlay.ingest.core.runner import run_ingest
+    from overlay.ingest.core.store import JsonlStore
+
+    first, last = _load_fixture_records()
+    records = [first, {}, first, dict(first, title="Updated"), last]
+    manifest = _write_manifest(tmp_path, {"invalid_ratio_threshold": 0.5})
+    store_dir = tmp_path / "store"
+    args = dict(manifest_path=manifest, raw_input=records, batch_size=2, store_dir=store_dir)
+    store = JsonlStore("fixture_stub", store_dir)
+    snapshots = []
+
+    def interrupt(number, state):
+        assert state == store.load_checkpoint()
+        snapshots.append(state)
+        raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        run_ingest(**args, on_batch_commit=interrupt)
+    if legacy:
+        store.save_checkpoint(snapshots[0])
+        for batch in store.checkpoint_dir.glob("*.batch.json"):
+            batch.unlink()
+    original = store.checkpoint_path.read_bytes()
+
+    def fail_publish(self, state):
+        raise OSError("interrupted before replace")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JsonlStore, "save_checkpoint", fail_publish)
+        with pytest.raises(OSError, match="interrupted before replace"):
+            run_ingest(**args, resume=True)
+    assert store.checkpoint_path.read_bytes() == original
+    assert not store.path.exists()
+
+    with pytest.raises(InterruptedError):
+        run_ingest(**args, resume=True, on_batch_commit=interrupt)
+    state = snapshots[-1]
+    assert state["batch_num"] == 2
+    assert state["committed_docs"] == [first, first, records[3]]
+    assert state["errors"] == snapshots[0]["errors"]
+    assert state["failed_records"] == snapshots[0]["failed_records"]
+
+    monkeypatch.setenv("JL_FIXED_NOW", "2026-01-01T00:00:00Z")
+    resumed = run_ingest(**args, resume=True)
+    clean = tmp_path / "clean"
+    assert resumed[0] == 0
+    assert resumed == run_ingest(**dict(args, store_dir=clean))
+    assert store.path.read_bytes() == (clean / store.path.name).read_bytes()
+    assert not store.checkpoint_dir.exists()

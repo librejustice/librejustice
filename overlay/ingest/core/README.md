@@ -51,7 +51,8 @@ make -C overlay ingest SOURCE=federal
 - **Deduplication, Incremental Updates & Replay Equivalence**:
   - Documents failing JSON Schema (`normalized-document.schema.json`) or strict `re.fullmatch` ID grammar (`lexml_urn_regex` / `synthetic_urn_regex`) are rejected and never written to the store.
   - `content_digest` ignores fetch/run timestamps (`fetched_at` and `capture.retrieved_at`) while preserving `capture.sha256`, `media_type`, `role`, and `articles[].versions[]`. Identical content is counted as `duplicate` without modifying the store; changed content updates the record in place and increments `updated`.
-  - Batch checkpoints are written atomically to `<store_dir>/.checkpoints/<source_id>.checkpoint.json` every `--batch-size` items so interrupted runs can resume cleanly with `--resume` without mutating the live `.jsonl` store mid-run.
+  - Every `--batch-size` items, the runner writes a batch file with the new documents, failures, and errors. It then atomically replaces `<store_dir>/.checkpoints/<source_id>.checkpoint.json` with the counters, manifest digest, and a reference to that batch. Each batch references its predecessor. Replay follows only the committed chain, so a process interruption before replacement leaves the previous checkpoint usable.
+  - Resume also accepts legacy single-file checkpoints and carries their contents into the first incremental commit. The optional `on_batch_commit(batch_num, state)` callback receives cumulative state after the checkpoint is visible. Successful ingestion publishes the live JSONL snapshot and clears the source's checkpoint files.
 - **Reports**: The latest JSON report is also written to `<store_dir>/reports/<source_id>.json`.
 
 ## Licence Gate
