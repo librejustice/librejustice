@@ -1164,6 +1164,9 @@ struct LangQuery {
 }
 
 fn checked_lang(v: &str) -> Result<&str> {
+    if matches!(v, "pt-BR" | "pt_BR") {
+        return Ok("pt");
+    }
     if v.len() == 2 && v.bytes().all(|b| b.is_ascii_lowercase()) {
         Ok(v)
     } else {
@@ -1727,6 +1730,10 @@ fn publique(state: AppState) -> Router<AppState> {
             crate::api_keys::garde,
         ))
         .route("/texte/{*rest}", get(texte_moved))
+        .route(
+            "/overlay/answer",
+            post(crate::overlay_qa::answer).layer(axum::extract::DefaultBodyLimit::max(32768)),
+        )
 }
 
 /// One `Auth` token per network, before any session exists.
