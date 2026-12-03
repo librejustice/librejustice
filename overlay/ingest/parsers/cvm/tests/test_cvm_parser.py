@@ -760,3 +760,21 @@ def test_portal_search_requires_all_unique_result_rows(monkeypatch):
         sources.collect_category_act_urls(url)
     page = page.replace("</body>", '<h3><a href="/legislacao/resolucoes/resol001.html">Resolução 1</a></h3></body>')
     assert len(sources.collect_category_act_urls(url)) == 2
+
+
+def test_html_attachment_preserves_wrapper_identity_and_status(monkeypatch):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    url = "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol253.html"
+    attachment = "/legislacao/resolucoes/anexos/200/resol253.htm"
+    wrapper = f"""<html><h2>Resolução CVM 253 (Revogada)</h2>
+    <p>Mon Nov 30 12:00:00 BRST 2026</p>
+    <p>Altera a Resolução CVM 251, de 5 de novembro de 2026.</p>
+    <a href="{attachment}">[HTML]</a></html>""".encode()
+    body = "<html><p>Art. 1º Altera a norma de 5 de novembro de 2026.</p></html>".encode()
+    monkeypatch.setattr(sources, "fetch_bytes_with_retry", lambda u: wrapper if u == url else body)
+    doc = sources.fetch_and_parse_act_url(url, _load_manifest())
+    assert doc["availability"] == "full_text"
+    assert doc["date"] == "2026-11-30"
+    assert doc["status"] == "revoked"
+    assert doc["capture"]["sha256"] == hashlib.sha256(body).hexdigest()

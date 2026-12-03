@@ -848,7 +848,12 @@ def extract_identity_metadata(
     number = number or "0"
 
     # 3. Extract signature date (Portuguese header -> HTML ctime -> core_set fallback -> DOU -> 1900-01-01)
-    act_date = _parse_pt_date(text[:2500])
+    # The portal puts the act date in its own timestamp paragraph. The ementa
+    # and attachment often mention dates of other instruments first.
+    act_date = next(
+        (dt for para in html_paragraphs or [] if (dt := _parse_ctime_date(para))),
+        None,
+    ) or _parse_pt_date(text[:2500])
     if not act_date and titles:
         for t in titles:
             act_date = _parse_pt_date(t)
@@ -1227,20 +1232,30 @@ def derive_act_id_hint(act_url: str, manifest: dict[str, Any]) -> str | None:
     return None
 
 
-def _select_attachment_links(links: list[tuple[str, str, dict[str, str]]], base_url: str) -> tuple[str | None, str | None]:
-    docx_url: str | None = None
-    pdf_url: str | None = None
-    for href, text, _ in links:
-        abs_url = urllib.parse.urljoin(base_url, href.strip())
-        path_lower = urllib.parse.urlparse(abs_url).path.lower()
-        is_consolid = "consolid" in path_lower or "consolid" in text.lower()
-        if path_lower.endswith(".docx"):
-            if docx_url is None or is_consolid:
-                docx_url = abs_url
-        elif path_lower.endswith(".pdf"):
-            if pdf_url is None or is_consolid:
-                pdf_url = abs_url
-    return docx_url, pdf_url
+def _attachment_candidates(links: list[tuple[str, str, dict[str, str]]], base_url: str):
+    candidates = {}
+    formats = {".docx": 0, ".htm": 1, ".html": 1, ".pdf": 2}
+    for href, label, _ in links:
+        url = urllib.parse.urljoin(base_url, href.strip())
+        parsed = urllib.parse.urlsplit(url)
+        path = Path(parsed.path.lower())
+        ext = path.suffix
+        if parsed.netloc != urllib.parse.urlsplit(base_url).netloc or ext not in formats:
+            continue
+        if ext in {".htm", ".html"} and "/anexos/" not in parsed.path.lower():
+            continue
+        if re.search(r"_(?:anexo|suplemento|parte)", path.stem, re.I):
+            continue
+        consolidated = "consolid" in (path.stem + label.lower())
+        candidates[url] = (not consolidated, formats[ext], ext)
+    return sorted(candidates.items(), key=lambda item: item[1][:2])
+
+
+def _decode_act_html(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
 
 
 def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str, Any]:
@@ -1289,43 +1304,39 @@ def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str,
             raw_html=html_text,
         )
 
-    # Check wrapper links for consolidated .docx / .pdf
-    docx_url, pdf_url = _select_attachment_links(parsed_html.links, act_url)
-    if docx_url:
+    for url, (original, _, ext) in _attachment_candidates(parsed_html.links, act_url):
         try:
-            docx_bytes = fetch_binary_cached(docx_url)
-            docx_text = extract_text_from_docx_bytes(docx_bytes)
-            if docx_text.strip():
-                return build_normalized_document(
-                    raw_bytes=docx_bytes,
-                    capture_media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    capture_role="consolidated_text" if "consolid" in docx_url.lower() else "original_text",
-                    manifest=manifest,
-                    source_url=act_url,
-                    raw_html=html_text,
-                    extracted_text=docx_text,
-                    has_consolidated_attachment="consolid" in docx_url.lower(),
-                )
-        except Exception:
-            pass
-
-    if pdf_url:
-        try:
-            pdf_bytes = fetch_binary_cached(pdf_url)
-            pdf_text = extract_text_from_pdf_bytes(pdf_bytes)
-            if pdf_text.strip():
-                return build_normalized_document(
-                    raw_bytes=pdf_bytes,
-                    capture_media_type="application/pdf",
-                    capture_role="consolidated_text" if "consolid" in pdf_url.lower() else "original_text",
-                    manifest=manifest,
-                    source_url=act_url,
-                    raw_html=html_text,
-                    extracted_text=pdf_text,
-                    has_consolidated_attachment="consolid" in pdf_url.lower(),
-                )
-        except Exception:
-            pass
+            data = fetch_binary_cached(url)
+            if ext == ".docx":
+                media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                text = extract_text_from_docx_bytes(data)
+            elif ext == ".pdf":
+                media_type = "application/pdf"
+                if not is_complete_pdf(data):
+                    continue
+                text = extract_text_from_pdf_bytes(data)
+            else:
+                media_type = "text/html"
+                body = _decode_act_html(data)
+                if not is_complete_html(body):
+                    continue
+                text = "\n".join(parse_html_structure(body).paragraphs)
+            if not text.strip():
+                continue
+            doc = build_normalized_document(
+                raw_bytes=data,
+                capture_media_type=media_type,
+                capture_role="original_text" if original else "consolidated_text",
+                manifest=manifest,
+                source_url=act_url,
+                raw_html=html_text,
+                extracted_text=text,
+                has_consolidated_attachment=not original,
+            )
+            if doc["availability"] == "full_text":
+                return doc
+        except (OSError, ValueError, IncompleteInventoryError, http.client.HTTPException):
+            continue
 
     return build_normalized_document(
         raw_bytes=raw_bytes,
