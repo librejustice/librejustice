@@ -1,0 +1,163 @@
+"""Verify acquired ALESP sources and materialize an inventory-preserving JSONL."""
+import argparse
+from collections import Counter
+import gzip
+import hashlib
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import subprocess
+import unicodedata
+from urllib.parse import urlsplit, parse_qs
+
+from .acquire import database_path
+from .alesp import parse_act_html
+
+
+def fold(text):
+    return " ".join(unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower().split())
+
+
+class ActBody(HTMLParser):
+    """Read the official act from its heading, excluding page chrome and metadata."""
+    def __init__(self):
+        super().__init__()
+        self.id = None
+        self.heading = []
+        self.body = []
+        self.in_heading = False
+        self.started = False
+        self.complete = False
+        self.skip = None
+        self.attachments = []
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        if tag == "a" and not self.started:
+            addr = urlsplit(attr.get("href") or "")
+            if addr.path.startswith("/norma/"):
+                token = addr.path.split("/")[-1] or parse_qs(addr.query).get("id", [""])[0]
+                if token.isdigit():
+                    self.id = token
+        if tag == "h1" and not self.started:
+            self.in_heading = self.started = True
+        if tag in {"script", "style"}:
+            self.skip = tag
+        if self.started:
+            path = (attr.get("src") or attr.get("data") or attr.get("href") or "").strip()
+            if path and (tag in {"img", "object", "embed", "iframe"} or
+                         (tag == "a" and re.search(r'\.(pdf|jpe?g|png|tiff?)(?:$|[?#])', path, re.I))):
+                self.attachments.append(path)
+            if tag in {"p", "br", "div", "tr", "td", "h1", "h2", "h3", "li"}:
+                self.body.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag == self.skip:
+            self.skip = None
+        if tag == "h1":
+            self.in_heading = False
+        if tag in {"body", "html"}:
+            self.complete = True
+
+    def handle_data(self, data):
+        if self.started and not self.skip:
+            if self.in_heading:
+                self.heading.append(data)
+            else:
+                self.body.append(data)
+
+
+def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("source_digest_mismatch")
+    method = "html"
+    if raw.startswith(b"%PDF-"):
+        from .transcribe import extract
+        text, method = extract(raw)
+        header = fold(text[:1800]).replace(".", "")
+        if not all(t in header for t in fold(base["doc_type"]).replace(".", " ").split()) or not re.search(
+            r"(?<!\d)" + re.escape(base["number"]) + r"(?!\d)", header
+        ) or base["date"][:4] not in header:
+            raise ValueError("pdf_identity_unverified")
+        title = next(line.strip() for line in text.splitlines() if line.strip())
+        articles = []
+        consolidated = False
+        media = "application/pdf"
+    else:
+        enc = re.search(rb'charset\s*=\s*["\x27]?([\w-]+)', raw[:2000], re.I)
+        try:
+            html = raw.decode(enc[1].decode() if enc else "utf-8")
+        except (LookupError, UnicodeDecodeError):
+            html = raw.decode("windows-1252")
+        body = ActBody()
+        body.feed(html)
+        if not body.complete or body.id != base["id_norma"] or not body.heading:
+            raise ValueError("html_identity_or_completeness_unverified")
+        if body.attachments and attachment_text is None:
+            raise ValueError("linked_content_requires_extraction")
+        title = " ".join("".join(body.heading).split())
+        text = "\n".join(" ".join(line.split()) for line in "".join(body.body).splitlines() if line.strip())
+        if attachment_text:
+            text += "\n" + attachment_text
+        parsed = parse_act_html(html, {}, source_url=url, discover_siblings=False,
+                                urn_override=base["id"], date_override=base["date"],
+                                doc_type_override=base["doc_type"], number_override=base["number"])
+        articles = parsed["articles"]
+        consolidated = parsed["consolidated"]
+        media = "text/html"
+    residue = fold(text).replace(fold(base["text"]), "").strip()
+    if len(residue.split()) < 8:
+        raise ValueError("no_independent_act_body")
+    return {**base, "extraction_method": method, "source_url": url, "fetched_at": fetched, "title": title, "text": text,
+            "articles": articles, "availability": "full_text", "consolidated": consolidated,
+            "capture": {"sha256": digest, "media_type": media, "retrieved_at": fetched,
+                        "role": "consolidated_text" if consolidated else "original_text"}}
+
+
+def materialize(root, inventory, destination):
+    db = sqlite3.connect(database_path(root))
+    db.execute("PRAGMA busy_timeout=60000")
+    summary = Counter()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, mode="w", delete=False) as out:
+        temporary = Path(out.name)
+        try:
+            with inventory.open() as source:
+                for line in source:
+                    doc = json.loads(line)
+                    row = db.execute("SELECT state,url,sha,fetched FROM acts WHERE id=?",
+                                     (doc["id_norma"],)).fetchone()
+                    state = row[0] if row else "absent_from_listing"
+                    if doc.get("availability") == "full_text":
+                        state = "previously_verified"
+                    elif row and state == "captured":
+                        _, url, digest, stamp = row
+                        with gzip.open(root / "blobs" / digest[:2] / (digest + ".gz")) as blob:
+                            raw = blob.read()
+                        try:
+                            doc = normalize(doc, raw, url, digest, stamp)
+                            state = "verified"
+                        except (ValueError, subprocess.TimeoutExpired) as exc:
+                            state = str(exc)
+                    summary[state] += 1
+                    if state not in ("verified", "previously_verified"):
+                        doc["acquisition_status"] = state
+                    out.write(json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n")
+            out.flush()
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return dict(summary)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("inventory", type=Path)
+    cli.add_argument("output", type=Path)
+    args = cli.parse_args()
+    print(json.dumps(materialize(args.directory, args.inventory, args.output), sort_keys=True))

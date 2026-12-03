@@ -53,9 +53,13 @@ def atomic_gzip(path, raw):
             Path(name).unlink(missing_ok=True)
 
 
+def database_path(root):
+    return Path(os.environ.get("JL_ALESP_DATABASE", root / "acquisition.sqlite"))
+
+
 def discover(root, fetch=fetch_bytes):
     root.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(root / "acquisition.sqlite")
+    db = sqlite3.connect(database_path(root))
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("""CREATE TABLE IF NOT EXISTS acts(
         id TEXT PRIMARY KEY, listing TEXT NOT NULL, state TEXT DEFAULT 'pending',
