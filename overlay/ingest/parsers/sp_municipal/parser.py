@@ -1628,9 +1628,10 @@ def _fetch_live_inventory(entries: Iterable[catalogue.Entry], manifest: dict[str
     hydrate = set(manifest.get("core_set", [])) | set(query.get("full_text_ids", []))
     act_urls = []
     metadata = []
-    failures = []
+    inventory_count = 0
     retrieved = now_iso_utc()
     for entry in entries:
+        inventory_count += 1
         doc_type, number, signed = _extract_slug_metadata(entry.url)
         urn = _infer_urn_from_url(entry.url)
         if query.get("fetch_all_acts") or urn in hydrate or not urn:
@@ -1647,8 +1648,7 @@ def _fetch_live_inventory(entries: Iterable[catalogue.Entry], manifest: dict[str
         })
     full = _fetch_catalogue_acts(act_urls, manifest)
     metadata.extend(full.documents)
-    failures.extend(full.failures)
-    return InventoryResult(len(metadata) + len(failures), metadata, failures)
+    return InventoryResult(inventory_count, metadata, full.failures)
 
 
 def _fetch_catalogue_acts(act_urls: Iterable[str], manifest: dict[str, Any]) -> InventoryResult:

@@ -108,3 +108,13 @@ def test_two_identical_published_rows_count_as_two_inventory_records(monkeypatch
     rows = list(result.documents)
     assert rows[0] == rows[1]
     assert rows[0]["id"] == "urn:jl:sp_municipal:decreto:2026-03-03;64991"
+
+
+def test_inventory_denominator_survives_unemitted_act(monkeypatch):
+    manifest = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+    href = "/leis/lei-13392-de-17-de-julho-de-2002"
+    monkeypatch.setattr(parser, "_fetch_bytes", lambda _: page("1", [href]))
+    monkeypatch.setattr(parser, "_parse_html_document", lambda *args, **kwargs: None)
+    result = parser.parse_inventory(manifest["url"], manifest)
+    assert result.inventory_count == 1
+    assert list(result.documents) == []
