@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Verify the packaged site and exercise the loader using its real runtime UID."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, "/app")
+from overlay.loader.snapshot import snapshot
+from overlay.loader.corpus import VALIDATOR
+
+if os.getuid() == 0:
+    sys.exit("run check-runtime as the application user")
+site = Path("/app/site")
+hashes = dict(line.split() for line in Path("/usr/local/bin/hash.txt").read_text().splitlines())
+assets = [f"pkg/lj-web.{hashes[ext + ':']}.{ext}" for ext in ("css", "js", "wasm")]
+assets += """redact.js ocr.js htr.js htr-worker.js redactor/lj_redact.js
+redactor/lj_redact_bg.wasm redactor/htr/lj_htr.js redactor/htr/lj_htr_bg.wasm
+redactor/htr/models/det.onnx redactor/htr/models/rec.onnx redactor/htr/models/laia.onnx
+redactor/htr/models/dict.txt redactor/htr/models/syms.txt redactor/htr/models/lexicon-pt.txt
+ocr/tesseract.esm.min.js ocr/worker.min.js ocr/tesseract-core-simd-lstm.js
+ocr/tesseract-core-simd-lstm.wasm ocr/fra.traineddata redactor/NOTICE.txt
+skills/legal-research.zip""".split()
+for glob in ("redactor/fonts/*.ttf", "redactor/cmaps/*.cmap", "licenses/crates/*.txt"):
+    if not any(site.glob(glob)):
+        sys.exit(f"missing {glob}")
+for asset in assets:
+    with (site / asset).open("rb") as stream:
+        if not stream.read(1):
+            sys.exit(f"empty {asset}")
+# Exercise schema loading and SQLite FTS/atomic publication on the real mount.
+with tempfile.TemporaryDirectory(dir=Path(os.environ["LIBREJUSTICE_STATE_DIR"]) / "ingest") as temp:
+    snapshot(Path(temp), Path(temp), VALIDATOR.validate)
+subprocess.run(["lj-ingest", "--help"], check=True, stdout=subprocess.DEVNULL)

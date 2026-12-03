@@ -1,0 +1,19 @@
+ARG UPSTREAM_IMAGE
+FROM ${UPSTREAM_IMAGE}
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-jsonschema python3-yaml python3-pypdf \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 1000 -g 1000 /var/lib/jl-snapshot/ingest
+ENV PYTHONDONTWRITEBYTECODE=1 JL_OVERLAY_STORE_DIR=/data/store
+COPY overlay/loader /app/overlay/loader
+COPY overlay/ingest /app/overlay/ingest
+COPY overlay/config /app/overlay/config
+COPY overlay/contracts /app/overlay/contracts
+COPY overlay/locales /app/overlay/locales
+COPY overlay/manifests /app/overlay/manifests
+COPY overlay/docker/check-runtime /usr/local/bin/check-runtime
+USER 1000:1000
+ENV LIBREJUSTICE_STATE_DIR=/var/lib/jl-snapshot
+RUN check-runtime
+# Upstream compose selects the appropriate user for each service.
+USER root
