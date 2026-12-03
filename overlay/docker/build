@@ -6,7 +6,7 @@ tag="jl-brazil-upstream:$commit"
 builder="jl-brazil-builder:$commit"
 docker build -t "$builder" -f overlay/docker/Dockerfile.builder overlay/docker
 scratch=$(mktemp -d)
-container=$(docker create -i -v jl-brazil-build-cache:/cache "$builder" bash -ec '
+container=$(docker create -i -v jl-brazil-build-cache:/cache -v jl-brazil-rustup:/root/.rustup -v jl-brazil-cargo:/root/.cargo/registry -v jl-brazil-target:/src/target "$builder" bash -ec '
     tar -xf -
     git init -q
     git add -f .
