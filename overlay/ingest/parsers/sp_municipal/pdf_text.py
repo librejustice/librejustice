@@ -1,10 +1,13 @@
 """Extract complete PDF pages, with local Portuguese OCR for scanned publications."""
+from functools import lru_cache
+import gzip
+import hashlib
 import io
 import os
 from pathlib import Path
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from pypdf import PdfReader
 
@@ -20,23 +23,46 @@ def embedded(data):
     return [p.extract_text(extraction_mode="layout") for p in PdfReader(io.BytesIO(data)).pages]
 
 
-def scanned(data):
+@lru_cache(maxsize=1)
+def _ocr_profile():
+    version = subprocess.check_output(["tesseract", "--version"], timeout=10).decode().splitlines()[0]
+    return hashlib.sha256(("por-gray-2400-v1:" + version).encode()).hexdigest()[:16]
+
+
+def scanned(data, cache_dir=None):
     if not shutil.which("pdftoppm") or not shutil.which("tesseract"):
         raise ValueError("scanned original requires pdftoppm and Portuguese tesseract")
     count = len(PdfReader(io.BytesIO(data)).pages)
     if count == 0:
         raise ValueError("PDF has no pages")
+    directory = None
+    if cache_dir is not None:
+        digest = hashlib.sha256(data).hexdigest()
+        directory = cache_dir / digest[:2] / digest / _ocr_profile()
+        directory.mkdir(parents=True, exist_ok=True)
     pages = []
     with TemporaryDirectory(prefix="jl-municipal-ocr-") as tmp:
         source = Path(tmp) / "source.pdf"
         source.write_bytes(data)
         image = Path(tmp) / "page"
         for number in range(1, count + 1):
+            cached = directory / f"{number:06}.txt.gz" if directory else None
+            if cached and cached.exists():
+                try:
+                    pages.append(gzip.decompress(cached.read_bytes()).decode("utf-8"))
+                    continue
+                except (gzip.BadGzipFile, EOFError, UnicodeDecodeError):
+                    pass
             subprocess.run(["pdftoppm", "-f", str(number), "-l", str(number), "-singlefile",
                             "-scale-to", "2400", "-gray", "-png", str(source), str(image)],
                            capture_output=True, check=True, timeout=120)
             result = subprocess.run(["tesseract", str(image.with_suffix(".png")), "stdout", "-l", "por"],
                                     capture_output=True, check=True, timeout=120,
                                     env={**os.environ, "OMP_THREAD_LIMIT": "1"})
-            pages.append(result.stdout.decode("utf-8"))
+            text = result.stdout.decode("utf-8")
+            if cached:
+                with NamedTemporaryFile(dir=directory, delete=False) as tmp_page:
+                    tmp_page.write(gzip.compress(result.stdout, mtime=0))
+                Path(tmp_page.name).replace(cached)
+            pages.append(text)
     return pages

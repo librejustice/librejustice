@@ -64,3 +64,5 @@ To capture annexes as the resumable full-text worker advances, replace the inven
 A Câmara PDF whose own heading matches the inventory act type, number and full date also receives a facsimile receipt (`identity_method=official_pdf_heading`). A reliable heading identifies the facsimile even if later pages or article markers cannot be transcribed. Catalogue-backed receipts use `identity_method=camara_catalogue` and include the separate catalogue capture.
 
 When a text remains unresolved, the worker follows the Prefeitura act's published details link. Where the publisher lists a source reference, `<state>/locators/<first two hex>/<SHA-256 of inventory ID>.json` preserves its exact publication reference, dates, subject, original metadata URL and hashed HTML. A locator supports archival research and never increments facsimile or full-text coverage.
+
+Portuguese OCR saves each completed page under `<state>/transcriptions`, keyed by the original PDF SHA-256 and the OCR recipe/engine version. An interrupted long scan resumes at the first missing page. OCR text is a machine transcription awaiting review and the original PDF is preserved.

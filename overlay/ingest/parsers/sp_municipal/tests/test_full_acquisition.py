@@ -266,7 +266,7 @@ def test_verified_pdf_heading_keeps_all_original_pages_when_transcription_fails(
     captures = full_text.Captures(tmp_path / "captures", fetch)
     pages = ["LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. 1º Texto.", ""]
     monkeypatch.setattr(pdf_text, "embedded", lambda _: pages)
-    monkeypatch.setattr(pdf_text, "scanned", lambda _: pages)
+    monkeypatch.setattr(pdf_text, "scanned", lambda _, **kwargs: pages)
     with pytest.raises(ValueError, match="page"):
         full_text.resolve(ROW, MANIFEST, captures)
     [path] = list((tmp_path / "facsimiles").rglob("*.json"))
@@ -285,3 +285,31 @@ def test_bound_volume_neighboring_acts_stay_outside_target_transcription():
     assert doc["text"] == target
     assert len(doc["articles"]) == 1
     assert "seguinte" not in doc["articles"][0]["text"]
+
+
+def test_interrupted_scan_resumes_at_first_unfinished_page(tmp_path, monkeypatch):
+    from io import BytesIO
+    from subprocess import CompletedProcess
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import pdf_text
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    monkeypatch.setattr(pdf_text, "_ocr_profile", lambda: "test-engine")
+    rendered = []
+    interrupted = True
+    def run(args, **kwargs):
+        nonlocal interrupted
+        if args[0] == "pdftoppm":
+            rendered.append(int(args[args.index("-f") + 1]))
+        elif rendered[-1] == 2 and interrupted:
+            interrupted = False
+            raise RuntimeError("interrupted OCR")
+        return CompletedProcess(args, 0, f"Page {rendered[-1]}".encode(), b"")
+    monkeypatch.setattr(pdf_text.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        pdf_text.scanned(buf.getvalue(), cache_dir=tmp_path)
+    assert pdf_text.scanned(buf.getvalue(), cache_dir=tmp_path) == ["Page 1", "Page 2"]
+    assert rendered == [1, 2, 2]

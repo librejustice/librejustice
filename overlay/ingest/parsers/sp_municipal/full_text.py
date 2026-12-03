@@ -213,7 +213,10 @@ def resolve(row, manifest, captures):
                             catalogue = archive.prove(row, published_number(row), url, data, captures, detail=detail)
                         except Exception as exc:
                             errors.append(f"Câmara identity: {exc}")
-                    pages = extract(data)
+                    if method == "Portuguese OCR":
+                        pages = extract(data, cache_dir=captures.directory.parent / "transcriptions")
+                    else:
+                        pages = extract(data)
                     if not catalogue and pages and pdf_heading(pages[0]) == (
                             row["doc_type"], published_number(row), row["date"]):
                         catalogue = archive.retain(row, url, data, captures, {
@@ -222,6 +225,8 @@ def resolve(row, manifest, captures):
                     if catalogue:
                         doc["original_facsimile"] = catalogue
                     doc["transcription"] = {"method": method, "pages": len(pages)}
+                    if method == "Portuguese OCR":
+                        doc["transcription"]["quality"] = "machine_transcription_unreviewed"
                     return doc
                 except Exception as exc:
                     errors.append(f"{url} ({method}): {exc}")
