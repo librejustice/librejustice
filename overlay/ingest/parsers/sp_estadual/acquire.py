@@ -9,6 +9,7 @@ import email.utils
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -143,15 +144,51 @@ def source_urls(record):
     return urls
 
 
+def linked_ficha(raw):
+    match = re.search(rb"""<a\b[^>]*href=["']([^"']+)["'][^>]*>\s*Ficha\s+informativa\s*</a>""",
+                      raw[:128_000], re.I)
+    if not match:
+        return None
+    link = match[1].decode("ascii", "ignore")
+    return id_match[1] if (id_match := re.search(r"/norma(?:/|/?\?id=)(\d+)(?:$|[?&#])", link)) else None
+
+
+def dated_alternatives(record, official_urls):
+    date = str(record.get("data") or "").replace("/", ".")
+    if not re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", date):
+        return []
+    found = []
+    for url in official_urls:
+        parts = urlsplit(url)
+        if parts.hostname != "www.al.sp.gov.br" or not parts.path.startswith("/repositorio/legislacao/"):
+            continue
+        parent, _, file = parts.path.rpartition("/")
+        if not re.search(r"\d{2}\.\d{2}\.\d{4}\.html$", file):
+            continue
+        parent = re.sub(r"/\d{4}$", "/" + date[-4:], parent)
+        file = re.sub(r"^(?:original-|compilacao-)", "", file)
+        file = re.sub(r"\d{2}\.\d{2}\.\d{4}\.html$", date + ".html", file)
+        for prefix in ("", "original-", "compilacao-"):
+            found.append(parts._replace(path=parent + "/" + prefix + file, query="", fragment="").geturl())
+    return list(dict.fromkeys(found))
+
+
 def retrieve(root, row, fetch):
     act_id, listing = row
     record = json.loads(listing)
     urls = source_urls(record)
     tried = set()
+    mismatched = False
+    inferred = set()
     used = ""
     try:
-        for detail in (False, True):
-            if detail:
+        for stage in ("listing", "detail", "alternatives"):
+            if stage == "alternatives":
+                if not mismatched:
+                    break
+                urls = dated_alternatives(record, urls)
+                inferred.update(urls)
+            if stage == "detail":
                 payload = fetch(f"{API}/norma/{act_id}")
                 record = json.loads(payload)
                 if str(record["idNorma"]) != act_id:
@@ -172,6 +209,14 @@ def retrieve(root, row, fetch):
                 path = root / "blobs" / digest[:2] / (digest + ".gz")
                 if not path.exists():
                     atomic_gzip(path, raw)
+                ficha = linked_ficha(raw) if not raw.startswith(b"%PDF-") else None
+                if used in inferred and ficha != act_id:
+                    continue
+                if ficha and ficha != act_id:
+                    mismatched = True
+                    rejected = {"url": used, "sha256": digest, "expected_id": act_id, "observed_id": ficha}
+                    atomic_gzip(root / "mismatches" / act_id / (digest + ".json.gz"), json.dumps(rejected).encode())
+                    continue
                 return ("captured", used, digest, datetime.now(timezone.utc).isoformat(), None, act_id)
         return ("unavailable" if tried else "no_link", used, None, None, None, act_id)
     except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:

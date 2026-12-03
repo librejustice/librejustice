@@ -37,3 +37,32 @@ def test_annex_writer_can_commit_while_a_source_fetch_is_in_flight(tmp_path):
             other.execute("INSERT INTO concurrent_archive VALUES(?)", (site,))
         return b"<html>source</html>"
     assert acquire(tmp_path, db, fetch=fetch) == {"captured": 1}
+
+
+def test_wrong_act_html_falls_through_to_authenticated_original_edition(tmp_path):
+    from overlay.ingest.parsers.sp_estadual.acquire import retrieve
+    wrong = "https://www.al.sp.gov.br/repositorio/legislacao/wrong.html"
+    original = "https://www.al.sp.gov.br/repositorio/legislacao/original.html"
+    def fetch(url):
+        if url == wrong:
+            return b'<html><a href="/norma/98">Ficha informativa</a><h1>Ato 98</h1></html>'
+        if url == original:
+            return b'<html><a href="/norma/?id=1">Ficha informativa</a><h1>Ato 1</h1></html>'
+        return json.dumps({"idNorma": "1", "urlIntegraOriginal": original}).encode()
+    row = retrieve(tmp_path, ("1", json.dumps({"urlIntegraListaPesquisa": wrong})), fetch)
+    assert row[0:2] == ("captured", original)
+
+
+def test_misdirected_link_can_use_a_corrected_date_only_with_reciprocal_ficha(tmp_path):
+    from overlay.ingest.parsers.sp_estadual.acquire import retrieve
+    prefix = "https://www.al.sp.gov.br/repositorio/legislacao/decreto/2022/"
+    wrong = prefix + "decreto-67248-29.12.2022.html"
+    correct = prefix + "decreto-67248-07.11.2022.html"
+    def fetch(url):
+        if url == wrong:
+            return b'<html><a href="/norma/999">Ficha informativa</a></html>'
+        if url == correct:
+            return b'<html><a href="/norma/?id=205843">Ficha informativa</a></html>'
+        return json.dumps({"idNorma": "205843", "data": "07/11/2022", "urlIntegraOriginal": wrong}).encode()
+    assert retrieve(tmp_path, ("205843", json.dumps({"urlIntegraListaPesquisa": wrong})), fetch)[:2] == (
+        "captured", correct)

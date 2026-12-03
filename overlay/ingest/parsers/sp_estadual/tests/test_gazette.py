@@ -12,3 +12,24 @@ def test_extracts_one_named_decision_with_legal_start_and_signed_end():
     assert "Outro despacho" not in result and "SECRETARIA" not in result
     assert decision_segment(source.replace("941-A/2010", "941/2010"), record) is None
     assert decision_segment(source[source.index("A MESA"):], record) is None
+
+
+def test_a_gazette_page_held_for_review_is_viewable_but_does_not_claim_the_whole_act(tmp_path):
+    import hashlib
+    import sqlite3
+
+    from overlay.ingest.parsers.sp_estadual.acquire import atomic_gzip
+    from overlay.ingest.parsers.sp_estadual.inspect_act import inspect
+
+    raw = b"%PDF-original-example"
+    sha = hashlib.sha256(raw).hexdigest()
+    atomic_gzip(tmp_path / "blobs" / sha[:2] / (sha + ".gz"), raw)
+    with sqlite3.connect(tmp_path / "acquisition.sqlite") as db:
+        db.execute("CREATE TABLE acts(state,listing,url,sha,fetched,id)")
+        db.execute("INSERT INTO acts VALUES('no_link','{}',NULL,NULL,NULL,'101')")
+        db.execute("CREATE TABLE gazette_records(id,url,sha,fetched)")
+        db.execute("INSERT INTO gazette_records VALUES('101','https://www.imprensaoficial.com.br/page',?, '2026-12-03')",(sha,))
+    manifest = inspect(tmp_path, "101", tmp_path / "reader")
+    assert manifest["coverage"] == "gazette_page_only"
+    assert not manifest["all_source_files_archived"]
+    assert (tmp_path / "reader/0000.pdf").read_bytes() == raw
