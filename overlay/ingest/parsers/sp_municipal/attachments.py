@@ -16,6 +16,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from overlay.ingest.parsers.sp_municipal import full_text, parser
 
 PDE_INDEX = "https://gestaourbana.prefeitura.sp.gov.br/marco-regulatorio/plano-diretor/arquivos/"
+ZONE_INDEX = "https://gestaourbana.prefeitura.sp.gov.br/marco-regulatorio/zoneamento/arquivos/"
+ZONE_2A = "https://legislacao.prefeitura.sp.gov.br/wp-content/uploads/2016/05/QUADRO_2A.pdf"
 EXT = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".jpg", ".jpeg", ".png", ".kmz"}
 ANEXO = re.compile(r"anexo|quadro|mapa|planta", re.I)
 
@@ -68,6 +70,23 @@ def files(data, base, *, pde_index=False):
     return out
 
 
+def zoning_schedule(captures):
+    from overlay.ingest.parsers.sp_municipal import pdf_text
+    index = captures.read(ZONE_INDEX)
+    links = Links()
+    links.feed(index.decode("utf-8", errors="replace"))
+    hrefs = {urljoin(ZONE_INDEX, href) for href, label in links.links if label.upper() == "PDF"}
+    target = "https://gestaourbana.prefeitura.sp.gov.br/wp-content/uploads/2016/03/003-QUADRO_2A_FINAL.pdf"
+    if target not in hrefs:
+        raise ValueError("Zoning index no longer identifies Quadro 2A")
+    original = captures.read(target)
+    first = " ".join(pdf_text.embedded(original)[0].upper().split())
+    if not re.search(r"ANEXO INTEGRANTE DA LEI N[º°] 16\.402, DE 22 DE MARÇO DE 2016", first) or "QUADRO 2A" not in first:
+        raise ValueError("Zoning PDF does not identify the law, edition and schedule")
+    return target, original, {"replaces_missing_link": ZONE_2A, "publisher_index": ZONE_INDEX,
+                              "index_sha256": hashlib.sha256(index).hexdigest()}
+
+
 def capture_act(doc, captures):
     url = doc["source_url"]
     raw = captures.read(url)
@@ -87,14 +106,20 @@ def capture_act(doc, captures):
     items = []
     for target, title in targets.items():
         try:
-            data = captures.read(target)
+            provenance = {}
+            try:
+                data = captures.read(target)
+            except parser.IncompleteInventoryError:
+                if target != ZONE_2A or doc["id"] != "urn:jl:sp_municipal:lei:2016-03-22;16402":
+                    raise
+                target, data, provenance = zoning_schedule(captures)
             path = unquote(urlsplit(target).path)
             mime = mimetypes.guess_type(path)[0]
             if not data or data.lstrip()[:20].lower().startswith((b"<html", b"<!doctype")):
                 raise ValueError("Expected attachment, received empty bytes or HTML")
             if mime == "application/pdf" and not data.startswith(b"%PDF-"):
                 raise ValueError("Expected PDF")
-            items.append({"source_url": target, "title": title, "media_type": mime,
+            items.append({**provenance, "source_url": target, "title": title, "media_type": mime,
                           "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
                           "capture_path": str(captures.path(target).relative_to(captures.directory.parent))})
         except Exception as exc:
