@@ -130,10 +130,11 @@ def main():
             prepare(store)
             documents = {}
             for path in store.glob("*.jsonl"):
-                for line in path.read_text().splitlines():
-                    doc = json.loads(line)
-                    if doc["id"] in ARTICLE_PATHS:
-                        documents[doc["id"]] = doc
+                with path.open(encoding="utf-8") as stream:
+                    for line in stream:
+                        doc = json.loads(line)
+                        if doc["id"] in ARTICLE_PATHS:
+                            documents[doc["id"]] = doc
         for case_id, case in cases.items():
             if (case["expected_history"] == "unavailable") == (args.deployment == "partial"):
                 try:

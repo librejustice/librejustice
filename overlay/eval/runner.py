@@ -15,12 +15,13 @@ def _read_store():
     store = Path(os.environ.get("JL_OVERLAY_STORE_DIR", ROOT / "data/store"))
     docs = {}
     for path in sorted(store.glob("*.jsonl")):
-        for line in path.read_text().splitlines():
-            if line.strip():
-                doc = json.loads(line)
-                if doc["id"] in docs:
-                    raise ValueError(f"Ambiguous duplicate document ID {doc['id']}")
-                docs[doc["id"]] = doc
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if line.strip():
+                    doc = json.loads(line)
+                    if doc["id"] in docs:
+                        raise ValueError(f"Ambiguous duplicate document ID {doc['id']}")
+                    docs[doc["id"]] = doc
     return docs
 
 

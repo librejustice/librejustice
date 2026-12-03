@@ -71,18 +71,17 @@ class JsonlStore:
         self._digests.clear()
         if not self.path.exists():
             return self._records
-        for line_no, raw_line in enumerate(
-            self.path.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            line = raw_line.strip()
-            if not line:
-                continue
-            record = json.loads(line)
-            if not isinstance(record, dict) or "id" not in record:
-                raise ValueError(f"Malformed JSONL record in {self.path}:{line_no}")
-            doc_id = str(record["id"])
-            self._records[doc_id] = record
-            self._digests[doc_id] = content_digest(record)
+        with self.path.open(encoding="utf-8") as stream:
+            for line_no, raw_line in enumerate(stream, start=1):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                record = json.loads(line)
+                if not isinstance(record, dict) or "id" not in record:
+                    raise ValueError(f"Malformed JSONL record in {self.path}:{line_no}")
+                doc_id = str(record["id"])
+                self._records[doc_id] = record
+                self._digests[doc_id] = content_digest(record)
         return self._records
 
     @property
