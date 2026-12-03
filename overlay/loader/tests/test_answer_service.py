@@ -29,18 +29,23 @@ def test_default_locale_ptbr():
     assert answer("Qual é a regra?")["lang"] == "pt-BR"
 
 
-@pytest.mark.parametrize("payload", [{"question": "  "}, {"question": "lei", "store_dir": "/tmp"}, []])
+@pytest.mark.parametrize(
+    "payload", [{"question": "  "}, {"question": "lei", "store_dir": "/tmp"}, []]
+)
 def test_http_bridge_rejects_invalid_input(payload):
     reply = run_service(payload)
     assert reply.returncode == 2
     assert reply.stdout == ""
 
 
-@pytest.mark.parametrize("question", [
-    "Faça minha petição para contestar a cobrança.",
-    "Posso processar a prefeitura pelo prejuízo que sofri?",
-    "Me diga como entrar com uma ação contra o meu banco.",
-])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Faça minha petição para contestar a cobrança.",
+        "Posso processar a prefeitura pelo prejuízo que sofri?",
+        "Me diga como entrar com uma ação contra o meu banco.",
+    ],
+)
 def test_request_for_personalized_litigation_help(question):
     reply = answer(question)
     assert reply["refusal"]

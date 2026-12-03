@@ -120,7 +120,9 @@ def answer(question, *, jurisdiction=None, as_of=None, store_dir=None):
     )
     parts = []
     advice = re.search(
-        r"\b(devo|deveria|peticao inicial|me aconselh\w*|meu caso|minha defesa|para ganhar|qual estrategia)\b",
+        r"\b(devo|deveria|peticao inicial|(?:minha|uma) peticao|me aconselh\w*|meu caso|minha defesa|"
+        r"para ganhar|qual estrategia|posso (?:processar|recorrer)|me diga como (?:entrar|ajuizar)|"
+        r"(?:redija|escreva|prepare) (?:minha|meu|uma?)|qual (?:recurso|acao) (?:uso|interponho))\b",
         fold(question),
     )
     if advice:
