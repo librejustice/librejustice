@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -277,17 +278,22 @@ def _parse_http_url(url: str, manifest: dict[str, Any]) -> InventoryResult:
 
     documents: list[dict[str, Any]] = []
     failures: list[FailedRecord] = []
-    for act_url in act_urls:
+    def fetch_act(act_url: str) -> dict[str, Any] | FailedRecord:
         try:
-            documents.append(cvm_sources.fetch_and_parse_act_url(act_url, manifest))
-        except Exception as exc:  # noqa: BLE001 — per-act failure belongs in failed bucket
-            failures.append(
-                FailedRecord(
-                    id=cvm_sources.derive_act_id_hint(act_url, manifest),
-                    error=str(exc),
-                    source_url=act_url,
-                )
+            return cvm_sources.fetch_and_parse_act_url(act_url, manifest)
+        except Exception as exc:
+            return FailedRecord(
+                id=cvm_sources.derive_act_id_hint(act_url, manifest),
+                error=str(exc),
+                source_url=act_url,
             )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for result in pool.map(fetch_act, act_urls):
+            if isinstance(result, FailedRecord):
+                failures.append(result)
+            else:
+                documents.append(result)
 
     return InventoryResult(
         inventory_count=len(documents) + len(failures),

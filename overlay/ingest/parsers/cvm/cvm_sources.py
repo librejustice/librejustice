@@ -692,14 +692,14 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
         if b"BT" not in decoded_stream and b"Tj" not in decoded_stream and b"TJ" not in decoded_stream:
             continue
 
-        for tj in re.finditer(rb"\(([^()]*(?:\\.[^()]*)*)\)\s*Tj", decoded_stream):
+        for tj in re.finditer(rb"\(((?:[^()\\]|\\.)*)\)\s*Tj", decoded_stream):
             piece = _decode_pdf_literal(tj.group(1)).strip()
             if piece:
                 extracted_chunks.append(piece)
         for tj_arr in re.finditer(rb"\[(.*?)\]\s*TJ", decoded_stream, re.DOTALL):
             parts = [
                 _decode_pdf_literal(m.group(1))
-                for m in re.finditer(rb"\(([^()]*(?:\\.[^()]*)*)\)", tj_arr.group(1))
+                for m in re.finditer(rb"\(((?:[^()\\]|\\.)*)\)", tj_arr.group(1))
             ]
             joined = "".join(parts).strip()
             if joined:
@@ -1189,6 +1189,20 @@ def collect_category_act_urls(index_url: str) -> list[str]:
                 f"Truncated or incomplete HTML on CVM index page {page_url}"
             )
 
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(page_url).query)
+        if is_portal_root_url(page_url) and "pasta" in params:
+            category = params["pasta"][0]
+            total = re.search(r"(\d+)\s+resultados? encontrados?", html_text, re.I)
+            rows = re.findall(r"<h3\b[^>]*>\s*<a\s+href=[\"']([^\"']+)", html_text, re.I)
+            prefix = f"/legislacao/{category}/"
+            urls = [urllib.parse.urljoin(page_url, href) for href in rows if href.startswith(prefix)]
+            if not total or not urls or len(set(urls)) != int(total[1]):
+                raise IncompleteInventoryError(
+                    f"CVM {category}: {len(set(urls))} distinct rows, expected "
+                    f"{total[1] if total else 'an official result count'}"
+                )
+            return list(dict.fromkeys(urls))
+
         acts, next_pages = extract_index_links(html_text, page_url)
         for act in acts:
             if act not in seen_acts:
@@ -1231,7 +1245,7 @@ def _select_attachment_links(links: list[tuple[str, str, dict[str, str]]], base_
 
 def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str, Any]:
     """Fetch a single CVM act URL (.html, .docx, or .pdf) and return a normalized document."""
-    raw_bytes = fetch_bytes_with_retry(act_url)
+    raw_bytes = fetch_binary_cached(act_url)
     path_lower = urllib.parse.urlparse(act_url).path.lower()
 
     if path_lower.endswith(".docx"):

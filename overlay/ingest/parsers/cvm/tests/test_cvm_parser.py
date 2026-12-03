@@ -745,3 +745,18 @@ def test_cvm_truncated_pdf_missing_eof_raises_incomplete_inventory(tmp_path: Pat
     with pytest.raises(IncompleteInventoryError):
         cvm.parse_inventory(trunc_pdf_bytes, manifest)
 
+
+
+def test_portal_search_requires_all_unique_result_rows(monkeypatch):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    url = "https://conteudo.cvm.gov.br/legislacao/index.html?pasta=resolucoes&itensPagina=2"
+    page = """<html><body><span>2 resultados encontrados</span>
+    <a href="/legislacao/navigation.html">Portal</a>
+    <h3><a href="/legislacao/resolucoes/resol002.html">Resolução 2</a></h3>
+    </body></html>"""
+    monkeypatch.setattr(sources, "fetch_bytes_with_retry", lambda url: page.encode())
+    with pytest.raises(IncompleteInventoryError):
+        sources.collect_category_act_urls(url)
+    page = page.replace("</body>", '<h3><a href="/legislacao/resolucoes/resol001.html">Resolução 1</a></h3></body>')
+    assert len(sources.collect_category_act_urls(url)) == 2
