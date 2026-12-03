@@ -89,3 +89,8 @@ to reuse verified PDF and annex processing across exports. Cache keys include
 the inventory record, original capture, ordered annex evidence and transcripts,
 parser source, PDF extraction tools, and Portuguese OCR version. Snapshot
 publication retains the previous complete JSONL until the new file is ready.
+
+Numeric OCR must agree across two page-segmentation modes. Scans that need
+review retain their original bytes plus the candidate text, word coordinates,
+and confidence values when available. The offline reader labels these drafts
+separately from searchable legal text.

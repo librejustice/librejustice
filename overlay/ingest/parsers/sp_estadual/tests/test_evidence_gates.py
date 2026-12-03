@@ -62,3 +62,24 @@ def test_csv_and_spreadsheet_values_keep_their_coordinates():
         archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>')
         archive.writestr("xl/worksheets/sheet1.xml", '<worksheet><sheetData><row><c r="C2"><v>220</v></c></row></sheetData></worksheet>')
     assert office_text(buf.getvalue(), "anexo.xlsx") == ("Receita\nC2: 220", "xlsx")
+
+
+def test_caption_date_without_de_before_month_identifies_the_signed_statute():
+    assert title_match("LEI Nº 17.725, DE 19 JULHO DE 2023", "lei", "17725", "2023-07-19")
+
+
+def test_conflicting_numeric_ocr_is_retained_as_an_unverified_draft(tmp_path, monkeypatch):
+    import gzip
+    import json
+    from overlay.ingest.parsers.sp_estadual import assets, transcribe
+    monkeypatch.setattr(transcribe.shutil, "which", lambda _: "/tesseract")
+    def result(image, mode):
+        return {"text": "valor total de " + ("100,00" if mode == 3 else "100,01"),
+                "confidence": 99, "words": 4, "segmentation_mode": mode, "tsv": ""}
+    monkeypatch.setattr(transcribe, "ocr_pass", result)
+    url = "https://www.al.sp.gov.br/repositorio/legislacao/anexo.png"
+    row = assets.asset(tmp_path, url, lambda _: b"raw scanned source bytes")
+    assert row[3] is None and row[-1] == "ocr_requires_review"
+    draft = json.load(gzip.open(next((tmp_path / "reviews").rglob("*.gz"))))
+    assert draft["source_sha256"] == row[1]
+    assert [p["text"] for p in draft["passes"]] == ["valor total de 100,00", "valor total de 100,01"]

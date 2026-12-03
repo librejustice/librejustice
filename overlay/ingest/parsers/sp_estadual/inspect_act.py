@@ -69,10 +69,21 @@ def inspect(root, act_id, destination):
             name = f"{row['sequence']:04d}.{suffix}"
             (stage / name).write_bytes(payload)
             row["file"] = name
+            review = root / "reviews" / row["sha256"][:2] / (row["sha256"] + ".json.gz")
+            if row["status"] == "ocr_requires_review" and review.is_file():
+                with gzip.open(review) as stored:
+                    draft = json.load(stored)
+                if draft["source_sha256"] != row["sha256"]:
+                    raise ValueError("OCR draft has a different source digest")
+                draft_name = f"{row['sequence']:04d}-ocr.json"
+                (stage / draft_name).write_text(json.dumps(draft, ensure_ascii=False))
+                row["unverified_ocr_draft"] = draft_name
             if row["sequence"] == 0 and coverage != "act_source":
                 row["scope"] = "gazette_page"
             preview = (f'<img loading="lazy" src="{name}" alt="Anexo {row["sequence"]}">'
                        if row["media_type"].startswith("image/") else "")
+            if "unverified_ocr_draft" in row:
+                preview += f'<p><a href="{row["unverified_ocr_draft"]}">Rascunho de OCR não verificado</a></p>'
             view.append(f'<li><a href="{name}">Arquivo {row["sequence"]}</a> · <a href="{link}">Fonte oficial</a>{preview}</li>')
         manifest = {"idNorma": act_id, "inventory_record": json.loads(listing), "coverage": coverage,
                     "all_source_files_archived": coverage == "act_source" and all(r.get("file") for r in ordered), "files": ordered}

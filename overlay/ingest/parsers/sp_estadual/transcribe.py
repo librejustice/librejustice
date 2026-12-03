@@ -9,19 +9,24 @@ import tempfile
 
 
 
-def ocr(image):
-    if not shutil.which("tesseract"):
-        raise ValueError("ocr_engine_unavailable")
+class TranscriptionReview(ValueError):
+    def __init__(self, draft):
+        super().__init__("ocr_requires_review")
+        self.draft = draft
+
+
+def ocr_pass(image, psm):
     proc = subprocess.run(
-        ["tesseract", str(image), "stdout", "-l", "por", "tsv"],
+        ["tesseract", str(image), "stdout", "-l", "por", "--psm", str(psm), "tsv"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
     )
     if proc.returncode:
         raise ValueError("unreadable_image")
+    tsv = proc.stdout.decode()
     words = []
     scores = []
     previous = None
-    for word in csv.DictReader(io.StringIO(proc.stdout.decode()), delimiter="\t"):
+    for word in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
         text = (word.get("text") or "").strip()
         if word.get("level") != "5" or not text:
             continue
@@ -31,9 +36,24 @@ def ocr(image):
         words.append(text)
         scores.append((len(text), float(word["conf"])))
         previous = line
-    if len(scores) < 4 or sum(n * c for n, c in scores) / sum(n for n, _ in scores) < 90:
-        raise ValueError("ocr_requires_review")
-    return " ".join(words).replace(" \n ", "\n")
+    score = sum(n * c for n, c in scores) / max(sum(n for n, _ in scores), 1)
+    return {"text": " ".join(words).replace(" \n ", "\n"), "confidence": round(score, 2),
+            "words": len(scores), "segmentation_mode": psm, "tsv": tsv}
+
+
+def ocr(image):
+    if not shutil.which("tesseract"):
+        raise ValueError("ocr_engine_unavailable")
+    first = ocr_pass(image, 3)
+    numbers = re.findall(r"\d[\d.,]*", first["text"])
+    if first["words"] >= 4 and first["confidence"] >= 90 and not numbers:
+        return first["text"]
+    alternate = ocr_pass(image, 6)
+    numeric_agreement = numbers == re.findall(r"\d[\d.,]*", alternate["text"])
+    best = max((first, alternate), key=lambda p: (p["words"] >= 4, p["confidence"]))
+    if best["words"] >= 4 and best["confidence"] >= 90 and numeric_agreement:
+        return best["text"]
+    raise TranscriptionReview({"language": "por", "passes": [first, alternate]})
 
 
 def extract(raw):
@@ -85,7 +105,11 @@ def extract(raw):
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
             if proc.returncode:
                 raise ValueError("unreadable_pdf_page")
-            transcription = ocr(prefix.with_suffix(".png"))
+            try:
+                transcription = ocr(prefix.with_suffix(".png"))
+            except TranscriptionReview as exc:
+                exc.draft["page"] = i
+                raise
             if not page.strip():
                 pages[i - 1] = transcription
             else:

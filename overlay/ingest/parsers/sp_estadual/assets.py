@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+import json
 import re
 from datetime import datetime, timezone
 import http.client
@@ -10,12 +11,13 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import time
+from xml.etree.ElementTree import ParseError
 from urllib.parse import urljoin, urlsplit
 
 from .acquire import atomic_gzip, database_path, fetch_bytes
 from .normalize import ActBody
 from .office import office_text
-from .transcribe import extract
+from .transcribe import extract, TranscriptionReview
 
 
 def asset_urls(raw, source):
@@ -85,7 +87,11 @@ def asset(root, url, fetch=fetch_bytes, transcribe=extract):
             if not text.strip():
                 raise ValueError("empty_attachment_text")
         return url, digest, method, text, None
-    except (OSError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
+    except TranscriptionReview as exc:
+        draft = {**exc.draft, "source_sha256": digest, "source_url": url}
+        atomic_gzip(root / "reviews" / digest[:2] / (digest + ".json.gz"), json.dumps(draft, ensure_ascii=False).encode())
+        return url, digest, None, None, str(exc)
+    except (OSError, ValueError, KeyError, IndexError, ParseError, subprocess.TimeoutExpired) as exc:
         return url, digest, None, None, str(exc)
 
 
@@ -100,6 +106,7 @@ def schema(db):
         CREATE TABLE IF NOT EXISTS asset_retries(url TEXT, stage TEXT, attempts INTEGER, retry_at INTEGER,
             PRIMARY KEY(url, stage));
         CREATE TABLE IF NOT EXISTS asset_scan_revision(id TEXT PRIMARY KEY, revision INTEGER);
+        CREATE TABLE IF NOT EXISTS transcription_revision(url TEXT PRIMARY KEY, revision INTEGER);
     """)
 
 
@@ -136,6 +143,12 @@ def retry_after(db, stage, result):
 def process(root, workers=2, follow=False, stage="all"):
     db = sqlite3.connect(database_path(root), timeout=60)
     schema(db)
+    with db:
+        for table, stage_name in (("archives", "archive"), ("assets", "transcribe")):
+            errors = db.execute(f"""SELECT a.url,a.error FROM {table} a LEFT JOIN asset_retries t
+                    ON a.url=t.url AND t.stage=? WHERE a.error IS NOT NULL AND t.url IS NULL""", (stage_name,)).fetchall()
+            for url, error in errors:
+                retry_after(db, stage_name, (url, None, None, None, error))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while True:
             active = 0
@@ -152,13 +165,15 @@ def process(root, workers=2, follow=False, stage="all"):
             if stage in ("all", "transcribe"):
                 urls = [row[0] for row in db.execute("""SELECT r.url FROM archives r
                     LEFT JOIN assets a ON a.url=r.url LEFT JOIN asset_retries t ON t.url=r.url AND t.stage='transcribe'
-                    WHERE r.sha IS NOT NULL AND (a.url IS NULL OR a.sha!=r.sha OR
+                    LEFT JOIN transcription_revision v ON v.url=r.url
+                    WHERE r.sha IS NOT NULL AND (a.url IS NULL OR a.sha!=r.sha OR v.revision IS NULL OR v.revision!=2 OR
                     (a.error IS NOT NULL AND t.retry_at<=unixepoch())) LIMIT ?""",
                     (workers * 2,))]
                 for result in pool.map(lambda url: asset(root, url), urls):
                     with db:
                         db.execute("INSERT OR REPLACE INTO assets VALUES(?,?,?,?,?)", result)
                         retry_after(db, "transcribe", result)
+                        db.execute("INSERT OR REPLACE INTO transcription_revision VALUES(?,2)", (result[0],))
                 active += len(urls)
             if not active:
                 if not follow:
