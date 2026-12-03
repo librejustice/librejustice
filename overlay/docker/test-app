@@ -10,6 +10,9 @@ export LIBREJUSTICE_PG_PASSWORD="$(openssl rand -hex 16)"
 compose=(docker compose --env-file /dev/null -f infra/docker-compose.yml -f overlay/docker/compose.yml -f overlay/docker/test-compose.yml --profile staging)
 trap '"${compose[@]}" down -v; rm -rf "$state"' EXIT
 mkdir -p "$JL_STORE_PATH" "$state"/{pgdata,pgwal,pgtext,ingest,pkg-keep}
+for input in "$@"; do
+    install -m 0644 "$input" "$JL_STORE_PATH/$(basename "$input")"
+done
 cp -R infra/pg-conf "$state/pg-conf"
 "${compose[@]}" build app postgres
 "${compose[@]}" up -d --wait postgres

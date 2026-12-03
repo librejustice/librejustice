@@ -12,6 +12,11 @@ from overlay.loader.corpus import VALIDATOR
 
 if os.getuid() == 0:
     sys.exit("run check-runtime as the application user")
+store = Path(os.environ["JL_OVERLAY_STORE_DIR"])
+for path in store.iterdir():
+    if path.suffix == ".jsonl":
+        with path.open("rb") as stream:
+            stream.read(1)
 site = Path("/app/site")
 hashes = dict(line.split() for line in Path("/usr/local/bin/hash.txt").read_text().splitlines())
 assets = [f"pkg/lj-web.{hashes[ext + ':']}.{ext}" for ext in ("css", "js", "wasm")]

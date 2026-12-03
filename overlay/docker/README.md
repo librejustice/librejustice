@@ -11,7 +11,7 @@ compose run --rm cron lj-ingest migrate
 compose up -d
 ```
 
-Prepare the original PostgreSQL configuration, state directories, egress network, Caddy certificate and deployment environment as required by infra/docker-compose.yml. Select the original prod profile for the tunnel. The application and cron share the resulting image. The app reads JSONL from /data/store and writes its search snapshot to the dedicated named volume as UID 1000. Run `compose exec app check-runtime` to verify the mounted permissions. Run `overlay/docker/test-app` against a built revision for a fresh Docker project with its own PostgreSQL, unpublished ports and ephemeral state.
+Prepare the original PostgreSQL configuration, state directories, egress network, Caddy certificate and deployment environment as required by infra/docker-compose.yml. Select the original prod profile for the tunnel. The application and cron share the resulting image. The app reads JSONL from /data/store and writes its search snapshot to the dedicated named volume as UID 1000. Run `compose exec app check-runtime` to verify the mounted permissions. Each JSONL must be readable by UID 1000. Pass original JSONL files as optional positional arguments to copy them into the isolated test store. Run `overlay/docker/test-app` against a built revision for a fresh Docker project with its own PostgreSQL, unpublished ports and ephemeral state.
 
 ## Continuous native import (#109)
 
