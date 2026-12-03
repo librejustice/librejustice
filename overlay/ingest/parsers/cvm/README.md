@@ -24,3 +24,9 @@ Ingests Brazilian Securities and Exchange Commission (CVM) normative acts (`juri
 4. **Article History (`history: "unavailable"`, No `versions[]`)**:
    - Per Amendment 1 S6, every CVM article carries `history: "unavailable"` and omits `versions[]` rather than fabricating version histories. `resolve_article_at(doc, article_num, as_of)` validates `as_of` (`YYYY-MM-DD`) and returns `history: "unavailable"`, `status: "unknown"`, `evidence: null`.
    - Table of Contents (`SUMÁRIO`) page-number lines are filtered out before tracking `ANEXO` / `CAPÍTULO` / `Seção` / `Subseção` `title_path` hierarchies, and duplicate article numbers across distinct annexes are preserved.
+
+## Default live ingest
+
+Run `make -C overlay ingest SOURCE=cvm`. The target installs pypdf in its uv environment. The category landing pages highlight selected acts. The manifest queries the legislation search with all status filters and checks the number of distinct result rows against the published total for each category. A short result set fails discovery. Four workers fetch act records in inventory order.
+
+Set `JL_CACHE_DIR` to a persistent directory to reuse complete wrappers and attachments for 24 hours. Search indexes are fetched anew on each run. The parser tries whole-act attachments, prioritizing consolidated text, then DOCX, HTML and PDF. It retains the wrapper's identity and status and hashes the bytes supplying the articles. A wrapper without extractable articles goes in the metadata bucket. An attachment retrieval failure with no successful full-text alternative goes in the failed bucket. Legacy binary Word files and image-only scans have no text extractor in this parser.

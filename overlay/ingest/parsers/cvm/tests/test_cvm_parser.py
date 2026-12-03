@@ -804,3 +804,33 @@ def test_amending_instruction_only_uses_its_own_attachments(monkeypatch):
     doc = sources.fetch_and_parse_act_url(base + "inst553.html", _load_manifest())
     assert doc["capture"]["sha256"] == hashlib.sha256(own).hexdigest()
     assert not doc["consolidated"]
+
+
+def test_attachment_outage_is_a_failure_not_wrapper_only_metadata(monkeypatch):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    wrapper = '<html><h2>Resolução CVM 30</h2><a href="resol030.pdf">[PDF]</a></html>'.encode()
+    url = "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol030.html"
+
+    def fetch(target):
+        if target == url:
+            return wrapper
+        raise TimeoutError("attachment unavailable")
+
+    monkeypatch.setattr(sources, "fetch_bytes_with_retry", fetch)
+    with pytest.raises(IncompleteInventoryError, match="resol030.pdf"):
+        sources.fetch_and_parse_act_url(url, _load_manifest())
+
+
+def test_warm_cache_recovers_truncated_attachment(tmp_path, monkeypatch):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    url = "https://conteudo.cvm.gov.br/legislacao/resolucoes/resol030.pdf"
+    key = hashlib.sha256(url.encode()).hexdigest()[:24]
+    path = tmp_path / "cvm" / f"cvm_{key}.pdf"
+    path.parent.mkdir()
+    path.write_bytes(b"%PDF-1.4 truncated")
+    complete = b"%PDF-1.4 example\n%%EOF"
+    monkeypatch.setattr(sources, "fetch_bytes_with_retry", lambda _: complete)
+    assert sources.fetch_binary_cached(url, cache_dir=tmp_path) == complete
+    assert path.read_bytes() == complete

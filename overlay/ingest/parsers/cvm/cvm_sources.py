@@ -192,17 +192,30 @@ def fetch_bytes_with_retry(url: str, *, retries: int = 3, timeout: int = 25) -> 
 
 def fetch_binary_cached(url: str, *, cache_dir: Path | None = None) -> bytes:
     cdir = resolve_cache_dir(cache_dir)
+    ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".bin"
+
+    def complete(data: bytes) -> bool:
+        if ext == ".pdf":
+            return is_complete_pdf(data)
+        if ext == ".docx":
+            return zipfile.is_zipfile(io.BytesIO(data))
+        if ext in {".htm", ".html"}:
+            return is_complete_html(data.decode("utf-8", errors="replace"))
+        return bool(data)
+
+    cache_file = None
     if cdir is not None:
         key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
-        ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".bin"
         cache_file = cdir / f"cvm_{key}{ext}"
-        if cache_file.exists() and cache_file.stat().st_size > 0:
-            return cache_file.read_bytes()
+        if cache_file.is_file() and time.time() - cache_file.stat().st_mtime < 86400:
+            cached = cache_file.read_bytes()
+            if complete(cached):
+                return cached
     data = fetch_bytes_with_retry(url)
-    if cdir is not None and data:
-        key = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
-        ext = Path(urllib.parse.urlparse(url).path).suffix.lower() or ".bin"
-        _atomic_write_bytes(cdir / f"cvm_{key}{ext}", data)
+    if not complete(data):
+        raise IncompleteInventoryError(f"Incomplete CVM capture at {url}")
+    if cache_file is not None:
+        _atomic_write_bytes(cache_file, data)
     return data
 
 
@@ -1251,6 +1264,7 @@ def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str,
             raw_html=html_text,
         )
 
+    attachment_errors: list[str] = []
     for url, (original, _, ext) in _attachment_candidates(parsed_html.links, act_url):
         try:
             data = fetch_binary_cached(url)
@@ -1260,13 +1274,13 @@ def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str,
             elif ext == ".pdf":
                 media_type = "application/pdf"
                 if not is_complete_pdf(data):
-                    continue
+                    raise IncompleteInventoryError("Incomplete PDF")
                 text = extract_text_from_pdf_bytes(data)
             else:
                 media_type = "text/html"
                 body = _decode_act_html(data)
                 if not is_complete_html(body):
-                    continue
+                    raise IncompleteInventoryError("Incomplete HTML")
                 text = "\n".join(parse_html_structure(body).paragraphs)
             if not text.strip():
                 continue
@@ -1282,8 +1296,11 @@ def fetch_and_parse_act_url(act_url: str, manifest: dict[str, Any]) -> dict[str,
             )
             if doc["availability"] == "full_text":
                 return doc
-        except (OSError, ValueError, IncompleteInventoryError, http.client.HTTPException):
-            continue
+        except (OSError, ValueError, IncompleteInventoryError, http.client.HTTPException) as exc:
+            attachment_errors.append(f"{url}: {exc}")
+
+    if attachment_errors:
+        raise IncompleteInventoryError("; ".join(attachment_errors))
 
     return build_normalized_document(
         raw_bytes=raw_bytes,
