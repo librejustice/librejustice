@@ -13,7 +13,7 @@ STOP = set(
     (
         "a as o os um uma de do dos da das no nos na nas e em por para que qual quais como sobre "
         "art artigo lei onde encontro leio texto numero base esta estao trata dispoe segundo "
-        "regula sao paulo estado estadual paulista municipio municipal federal qual era passou"
+        "regula sao paulo estado estadual paulista municipio municipal federal qual era passou reune regras"
     ).split()
 )
 
@@ -37,7 +37,7 @@ def concepts(words):
     }
 
 
-def subject_words(doc):
+def subject_line(doc):
     # Official HTML/PDF often opens with institutional and instrument headings.
     # The ementa follows these headings and identifies the regulated subject.
     lines = [part.strip() for part in doc.get("text", "")[:4500].splitlines() if part.strip()]
@@ -51,7 +51,10 @@ def subject_words(doc):
             continue
         opening = line
         break
-    opening = re.split(r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", opening, maxsplit=1, flags=re.I)[0]
+    return re.split(r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", opening, maxsplit=1, flags=re.I)[0]
+
+
+def subject_words(opening):
     words = concepts(tokens(opening))
     # Names such as "Código de Navegação e Portos" can also be requested by initials.
     named = r"\b[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+(?:(?:d[aeo]s?|e)\s+)?[A-ZÀ-Ý][a-zà-ÿ]+){1,7}"
@@ -105,7 +108,9 @@ def retrieve(question, jurisdiction, store_dir):
     query = concepts(words)
     best = None
     best_score = 0
-    kind = requested_kind(text)
+    kind = requested_kind(law_reference[0] if law_reference else text)
+    amendment_terms = r"\b(?:alter|acrescent|revog|modific|emend|nova redacao)"
+    asks_change = re.search(amendment_terms, text) is not None
     wanted_number = law_reference[1].replace(".", "") if law_reference else None
     for doc in documents(
         store_dir, words=words, number=wanted_number, jurisdiction=jurisdiction, kind=kind
@@ -114,7 +119,13 @@ def retrieve(question, jurisdiction, store_dir):
             continue
         title_matches = query & concepts(tokens(doc["title"]))
         type_matches = query & concepts(tokens(doc.get("doc_type", "")))
-        subject_matches = query & subject_words(doc)
+        # The class and regulator already contribute through the title. Mentioning
+        # another resolution in an amendment is not a substantive subject match.
+        topic = query - type_matches - concepts(tokens(jurisdiction or ""))
+        opening = subject_line(doc)
+        subject_matches = topic & subject_words(opening)
+        amendment = re.match(r"(?:alter[ae]|acrescenta|revoga|modifica|da nova redacao)\b", fold(opening))
+        scope_score = (4 if asks_change else -4) if amendment else 0
         number = doc["number"].replace(".", "")
         if law_reference and law_reference[1].replace(".", "") != number:
             continue
@@ -134,6 +145,7 @@ def retrieve(question, jurisdiction, store_dir):
                 + 5 * len(type_matches)
                 + 4 * len(subject_matches)
                 + 15 * number_match
+                + (scope_score if subject_matches else 0)
             )
             if score > best_score:
                 best, best_score = (doc, article), score
