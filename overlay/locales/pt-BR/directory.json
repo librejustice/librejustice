@@ -1,0 +1,140 @@
+{
+  "title": "Diretório de entidades - Justiça Livre",
+  "description": "Encontre decisões judiciais em que aparece uma empresa, um órgão público, uma associação, um advogado ou um escritório.",
+  "directory": "Diretório",
+  "heading": "Entidades dos registros",
+  "intro": "Empresas, órgãos públicos, associações, advogados e escritórios presentes nos registros.",
+  "search_placeholder": "Buscar uma empresa, associação ou advogado…",
+  "search_label": "Buscar uma entidade",
+  "search": "Buscar",
+  "categories": "Categorias",
+  "categories_label": "Categorias do diretório",
+  "results": "Resultados",
+  "all": "Todas",
+  "in_register": "no registro",
+  "linked_to_decisions": {
+    "kind": "fn",
+    "params": ["count", "linked"],
+    "template": "sendo {count} {linked} a decisões judiciais"
+  },
+  "min_query": "Digite pelo menos dois caracteres para iniciar a busca.",
+  "min_name": "Digite pelo menos dois caracteres.",
+  "no_match": "Nenhuma entidade corresponde a esta busca.",
+  "search_unavailable": {
+    "kind": "fn",
+    "params": ["message"],
+    "template": "Busca indisponível ({message})."
+  },
+  "listing_unavailable": {
+    "kind": "fn",
+    "params": ["message"],
+    "template": "Listagem indisponível ({message})."
+  },
+  "empty_category": "Nenhuma entidade nesta categoria no momento.",
+  "register_count": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 entidade no registro",
+      "other": "{n} entidades no registro"
+    }
+  },
+  "in_court": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "sendo {n} em processos"
+  },
+  "sorted_by_decisions": "ordenadas por número de decisões",
+  "decision_count": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 dec.",
+      "other": "{n} dec."
+    }
+  },
+  "ceased": "Encerrada",
+  "pagination": "Paginação",
+  "previous": "Anterior",
+  "next": "Próxima",
+  "page_of": {
+    "kind": "fn",
+    "params": ["page", "total"],
+    "template": "Página {page} de {total}"
+  },
+  "listing_title": {
+    "kind": "fn",
+    "params": ["plural"],
+    "template": "Diretório de {plural} - Justiça Livre"
+  },
+  "listing_description": {
+    "kind": "fn",
+    "params": ["plural", "tagline"],
+    "template": "{plural} no registro, ordenadas por volume de processos na jurisprudência. {tagline}"
+  },
+  "named_title": {
+    "kind": "fn",
+    "params": ["singular"],
+    "template": "Buscar {singular} - Justiça Livre"
+  },
+  "named_description": {
+    "kind": "fn",
+    "params": ["singular", "tagline"],
+    "template": "Busque um(a) {singular} pelo nome na jurisprudência. {tagline}"
+  },
+  "named_placeholder": {
+    "kind": "fn",
+    "params": ["singular"],
+    "template": "Nome de {singular}…"
+  },
+  "named_label": {
+    "kind": "fn",
+    "params": ["singular"],
+    "template": "Buscar {singular} pelo nome"
+  },
+  "named_empty": {
+    "kind": "fn",
+    "params": ["singular"],
+    "template": "Nenhum resultado de {singular} corresponde a esta busca."
+  },
+  "sign_in": "Entre na sua conta",
+  "sign_in_to_search": " para fazer esta busca.",
+  "unknown_title": "Categoria não encontrada - Justiça Livre",
+  "unknown_heading": "Esta categoria do diretório não existe",
+  "back": "Voltar ao diretório",
+  "companies": {
+    "plural": "Empresas",
+    "tagline": "Sociedades e empresários identificados pelo número de registro.",
+    "plural_lower": "empresas",
+    "singular_lower": "empresa",
+    "linked": "vinculadas"
+  },
+  "public_bodies": {
+    "plural": "Órgãos públicos",
+    "tagline": "Estado, entes federativos e autarquias ou fundações públicas.",
+    "plural_lower": "órgãos públicos",
+    "singular_lower": "órgão público",
+    "linked": "vinculados"
+  },
+  "associations": {
+    "plural": "Associações",
+    "tagline": "Associações civis registradas.",
+    "plural_lower": "associações",
+    "singular_lower": "associação",
+    "linked": "vinculadas"
+  },
+  "lawyers": {
+    "plural": "Advogados",
+    "tagline": "Advogados e defensores pesquisados pelo nome.",
+    "plural_lower": "advogados",
+    "singular_lower": "advogado",
+    "linked": "vinculados"
+  },
+  "firms": {
+    "plural": "Escritórios de advocacia",
+    "tagline": "Sociedades de advogados e escritórios de atuação jurídica.",
+    "plural_lower": "escritórios de advocacia",
+    "singular_lower": "escritório de advocacia",
+    "linked": "vinculados"
+  }
+}

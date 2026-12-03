@@ -1,0 +1,38 @@
+{
+  "title": "Informar um problema - Justiça Livre",
+  "heading": "Informar um problema",
+  "intro": [
+    {"type": "Text", "text": "Uma página com falha, uma busca imprecisa ou um dado ausente: conte para nós aqui. O texto das decisões e das normas é reproduzido diretamente de "},
+    {"type": "Local", "label": "a fonte oficial", "href": "/sources"},
+    {"type": "Text", "text": ", que é a única responsável por corrigir erros no conteúdo original."}
+  ],
+  "subject": "Qual é o assunto?",
+  "subjects": [
+    "Problema técnico no site",
+    "Dado ausente ou incompleto",
+    "Conta, acesso ou conector",
+    "Outro"
+  ],
+  "page": "Página relacionada",
+  "message": "Sua mensagem",
+  "email": "Seu e-mail (opcional)",
+  "email_placeholder": "voce@exemplo.com.br",
+  "email_hint": "Para podermos responder. Se você estiver conectado, será usado o e-mail da sua conta.",
+  "send": "Enviar",
+  "sent_heading": "Mensagem enviada",
+  "sent_body": "Obrigado. Se você informou seu e-mail, responderemos em breve.",
+  "back_to_page": "Voltar para a página",
+  "error": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "adresse_invalide": "Este endereço de e-mail não é válido.",
+      "envoi_impossible": "Não foi possível enviar sua mensagem. Escreva para contato@justicalivre.org.",
+      "message_trop_court": "Descreva o problema com mais algumas palavras.",
+      "message_trop_long": "Mensagem muito longa: no máximo 4.000 caracteres.",
+      "trop_de_signalements": "Muitos envios seguidos. Tente novamente em um minuto."
+    },
+    "default": "Não foi possível enviar sua mensagem."
+  }
+}

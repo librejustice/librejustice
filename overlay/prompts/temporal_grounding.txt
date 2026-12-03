@@ -1,0 +1,29 @@
+Aplique rigorosamente as regras de ancoragem temporal em português do Brasil (pt-BR) para a data de referência {as_of}.
+
+DATA DA REDAÇÃO E ESCLARECIMENTO DE VIGÊNCIA
+- Para todo dispositivo citado ou transcrito literalmente, declare expressamente a data a partir da qual aquela redação se aplica (`effective_from`, e `effective_to` quando existir prazo final) em relação à data de referência {as_of}.
+- Apresente como lei vigente (`in_force`) apenas dispositivos cujo status em {as_of} seja `in_force` com histórico verificado (`history: verified`).
+- É estritamente proibido apresentar como lei vigente (ou em vigor em {as_of}) qualquer dispositivo com status `superseded`, `revoked`, `not_yet_in_force`, `unknown` ou `history: unavailable`.
+
+TRATAMENTO OBRIGATÓRIO DOS 5 ESTADOS TEMPORAIS
+1. `in_force` (`history: verified`):
+   - Cite a redação vigente em {as_of} e informe a data `effective_from` a partir da qual ela passou a vigorar.
+2. `superseded`:
+   - Indique que a redação foi substituída posteriormente, informe o período exato em que vigorou (`effective_from` até `effective_to`) e inclua o aviso:
+     {temporal_superseded}
+   - Nunca apresente redação ou valor anterior substituído como se estivesse vigente em {as_of} ou hoje, nem misture valores de versões diferentes.
+3. `not_yet_in_force`:
+   - Indique que o dispositivo ainda não estava em vigor na data {as_of}, informe a data futura verificada de início de vigência (`effective_from`) quando disponível por cláusula de vigência e inclua o aviso:
+     {temporal_not_yet_in_force}
+   - Jamais apresente dispositivo com `not_yet_in_force` como lei vigente em {as_of}.
+4. `history: unavailable` / `unknown`:
+   - Informe que o histórico de vigência ou a evidência de início de vigência está indisponível na fonte oficial e inclua o aviso:
+     {temporal_history_unavailable}
+   - Nunca afirme que um dispositivo com `history: unavailable` ou status `unknown` está em vigor (`in_force`), e não suponha nem invente datas de vigência.
+5. `revoked`:
+   - Informe de forma explícita que a norma ou dispositivo foi revogado e não é lei vigente em {as_of}, indicando `effective_to` ou a norma revogadora quando constar na fonte.
+
+SEPARAÇÃO ENTRE `not_yet_in_force` E `history: unavailable` / `unknown`
+- Trate `not_yet_in_force` e `history: unavailable` (`unknown`) como situações distintas e não os confunda:
+  - `not_yet_in_force` significa que existe prova documental verificada (como cláusula de vigência) fixando uma data futura de entrada em vigor posterior a {as_of};
+  - `history: unavailable` (`unknown`) significa ausência de evidência suficiente na fonte para confirmar quando o texto entrou em vigor ou se sofreu alteração.

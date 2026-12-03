@@ -1,0 +1,148 @@
+{
+  "container": {
+    "kind": "match",
+    "params": ["container"],
+    "returns_option": false,
+    "arms": {
+      "Pole": "Polo {n}",
+      "Section": "{n}ª Seção",
+      "Tribunal": "Tribunal",
+      "TribunalFonctionPublique": "Tribunal da Função Pública"
+    },
+    "default": null
+  },
+  "chamber": {
+    "kind": "match",
+    "params": ["chamber", "matters"],
+    "returns_option": false,
+    "arms": {
+      "Number": "{n}ª Câmara",
+      "Number_matters": "{n}ª Câmara de {matters}",
+      "Letter": "Câmara {l}",
+      "Letter_matters": "Câmara {l} de {matters}",
+      "Composed": "Câmara {a}-{b}"
+    },
+    "default": null
+  },
+  "room": {
+    "kind": "fn",
+    "params": ["matters"],
+    "template": "Câmara de {matters}"
+  },
+  "matter": {
+    "kind": "match",
+    "params": ["key"],
+    "returns_option": true,
+    "arms": {
+      "BAUX": "locações",
+      "CIVI": "indenização de vítimas (CIVI)",
+      "CIVILE": "matéria cível",
+      "COMMERCIALE": "matéria comercial",
+      "COMMERCIALE_FINANCIERE_ECONOMIQUE": "matéria comercial, financeira e econômica",
+      "CONSTRUCTION": "construção civil",
+      "COPROPRIETE": "condomínio",
+      "CORRECTIONNELLE": "infrações penais",
+      "CRIMINELLE": "matéria criminal",
+      "DALO": "direito à moradia (DALO)",
+      "ETRANGERS": "estrangeiros e custódia",
+      "EXPROPRIATION": "desapropriação",
+      "FAMILLE": "direito de família",
+      "INSTRUCTION": "instrução criminal",
+      "MINEURS": "infância e juventude",
+      "NATIONALITE": "nacionalidade",
+      "PRESSE": "imprensa",
+      "PROCEDURES_COLLECTIVES": "falências e recuperação judicial",
+      "PROTECTION_SOCIALE": "seguridade social",
+      "PROXIMITE": "juizado especial",
+      "PRUD_HOMALE": "direito do trabalho",
+      "REFERES": "tutelas de urgência",
+      "SOCIALE": "matéria trabalhista e previdenciária",
+      "SURENDETTEMENT": "superendividamento",
+      "TERRES": "direito agrário",
+      "URGENCES": "urgências"
+    },
+    "default": null
+  },
+  "and": " e ",
+  "section": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "{n}ª Seção"
+  },
+  "letter": {
+    "kind": "fn",
+    "params": ["l"],
+    "template": "Seção {l}"
+  },
+  "joined": {
+    "kind": "match",
+    "params": ["joined"],
+    "returns_option": false,
+    "arms": {
+      "SubSections_1": "{numbers}ª Subseção",
+      "SubSections_other": "Subseções Reunidas {numbers}",
+      "Chambers": "Câmaras Reunidas {numbers}"
+    },
+    "default": null
+  },
+  "formation": {
+    "kind": "match",
+    "params": ["key"],
+    "returns_option": true,
+    "arms": {
+      "ADMISSION_POURVOIS": "Câmara de admissão de recursos",
+      "APPEL": "Em grau de recurso",
+      "ASSEMBLEE": "Assembleia do Contencioso",
+      "ASSEMBLEE_PLENIERE": "Assembleia Plenária",
+      "AVIS": "Formação consultiva",
+      "A_CINQ": "Turma de cinco juízes",
+      "A_TROIS": "Turma de três juízes",
+      "CHAMBRES_REUNIES": "Câmaras Reunidas",
+      "CHAMBRE_INTERMEDIAIRE": "Câmara intermediária",
+      "CHAMBRE_MIXTE": "Câmara Mista",
+      "CHAMBRE_POURVOIS": "Câmara de recursos",
+      "CHAMBRE_PREJUDICIELLE": "Câmara prejudicial",
+      "CHAMBRE_SEULE": "Câmara isolada",
+      "FORMATION_MIXTE": "Composição mista",
+      "GRANDE_CHAMBRE": "Grande Câmara",
+      "JUGE_UNIQUE": "Juiz singular",
+      "MIXTE": "Composição mista",
+      "PLENIERE": "Pleno",
+      "PRESIDENT": "Presidente",
+      "PRESIDENT_SECTION_CONTENTIEUX": "Presidente da Seção do Contencioso",
+      "RESTREINTE": "Turma restrita",
+      "SECTION": "Seção",
+      "SECTION_CONTENTIEUX": "Seção do Contencioso",
+      "SPECIALE": "Composição especial",
+      "SPECIALISEE": "Câmara especializada",
+      "SSR": "Subseções Reunidas",
+      "TFP": "Tribunal da Função Pública",
+      "TRIBUNAL": "Tribunal",
+      "VICE_PRESIDENT": "Vice-presidente"
+    },
+    "default": null
+  },
+  "office": {
+    "kind": "match",
+    "params": ["key"],
+    "returns_option": true,
+    "arms": {
+      "JAF": "Juiz de Família",
+      "JCP": "Juiz de Tutela e Proteção",
+      "JEX": "Juiz de Execução",
+      "JLD": "Juiz das Liberdades e Detenção",
+      "JUGE_ENFANTS": "Juiz da Infância e Juventude",
+      "JUGE_EXPROPRIATION": "Juiz de Desapropriações",
+      "MAGISTRAT_DESIGNE": "Magistrado designado",
+      "MISE_EN_ETAT": "Juiz instrutor",
+      "PREMIER_PRESIDENT": "Primeiro Presidente"
+    },
+    "default": null
+  },
+  "mid": {
+    "kind": "fn",
+    "params": ["value"],
+    "template": "{value}",
+    "transform": "lower_first"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "jl": {
+    "disclaimer": {
+      "short": "Este texto é só um guia geral. Não é parecer jurídico. Confira sempre a lei oficial.",
+      "full": "O Justiça Livre dá informações gerais sobre leis do Brasil. Este texto não vale como parecer ou conselho jurídico. Cada caso tem regras e prazos próprios. Antes de agir, confirme os dados na fonte oficial e fale com quem entende do caso.",
+      "verification": "Confira sempre o texto oficial antes de usar esta informação. As leis podem mudar com o tempo."
+    },
+    "referral": {
+      "intro": "Se você precisa de ajuda no seu caso, fale com um órgão ou um advogado. Veja onde buscar apoio:",
+      "defensoria_publica": "Defensoria Pública: ajuda de graça quem não tem como pagar. Vá até lá se precisar de apoio.",
+      "oab": "OAB: na Ordem dos Advogados do Brasil, você acha um nome sério para o seu caso.",
+      "procon_sp": "PROCON-SP: ajuda você em casos de compra, troca e cobrança em São Paulo."
+    },
+    "temporal": {
+      "superseded": "Atenção: esta regra já mudou e não vale mais hoje. Leia o texto novo para saber o que vale agora.",
+      "not_yet_in_force": "Atenção: esta lei já saiu no diário oficial, mas ainda não entrou em vigor. Ela ainda não vale hoje.",
+      "history_unavailable": "Atenção: não temos o histórico completo desta regra. Não dá para garantir se ela vale hoje."
+    },
+    "account_delete_word": "EXCLUIR"
+  }
+}

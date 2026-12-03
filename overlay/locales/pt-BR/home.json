@@ -1,0 +1,212 @@
+{
+  "eyebrow": "Acesso livre e gratuito",
+  "headline": {
+    "kind": "fn_arms",
+    "params": ["adjective"],
+    "arms": {
+      "some": "O direito {adjective}, ",
+      "none": "O direito, "
+    }
+  },
+  "headline_accent": "para todos.",
+  "tagline": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "be": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "ch": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "dj": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "fr": "Pesquise decisões judiciais, leis, códigos, convenções coletivas e licitações públicas, ou no diretório de partes e advogados.",
+      "ma": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "mg": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "tg": "Pesquise decisões judiciais, leis, códigos e o diário oficial.",
+      "tn": "Pesquise decisões judiciais, leis, códigos e o diário oficial."
+    },
+    "default": "Pesquise decisões judiciais, leis e códigos."
+  },
+  "query_label": "Palavras-chave ou pergunta",
+  "query_placeholder": "Palavras-chave, pergunta ou expressão exata…",
+  "scope_label": "Escopo da busca",
+  "advanced_search": "Busca avançada",
+  "browse_directory": "Explorar diretório",
+  "examples_case_law": "Jurisprudência",
+  "examples_case_law_queries": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "dj": [
+        "pedido de anulação de pleito eleitoral",
+        "conformidade de lei orgânica à Constituição"
+      ],
+      "nl": [
+        "demissão por justa causa motivo grave",
+        "detenção de estrangeiros indenização"
+      ]
+    },
+    "default": [
+      "responsabilidade civil dano moral consumidor",
+      "direito de vizinhança indenização"
+    ]
+  },
+  "examples_texts": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "fr": "Leis, códigos, convenções coletivas"
+    },
+    "default": "Leis e códigos"
+  },
+  "examples_texts_queries": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "be": [
+        "garantia por vícios ocultos código civil",
+        "divórcio pensão alimentícia"
+      ],
+      "bf": [
+        "contrato de trabalho período de experiência",
+        "divórcio pensão alimentícia"
+      ],
+      "bi": [
+        "divórcio pensão alimentícia"
+      ],
+      "bj": [
+        "contrato de trabalho período de experiência"
+      ],
+      "ca": [
+        "prazo de prescrição ação de responsabilidade",
+        "contrato de trabalho período de experiência"
+      ],
+      "cd": [
+        "divórcio pensão alimentícia"
+      ],
+      "cf": [
+        "divórcio pensão alimentícia"
+      ],
+      "cg": [
+        "divórcio pensão alimentícia"
+      ],
+      "ch": [
+        "garantia por defeitos da coisa vendida",
+        "rescisão do contrato de trabalho no período de experiência"
+      ],
+      "ci": [
+        "contrato de trabalho período de experiência",
+        "garantia por vícios ocultos código civil"
+      ],
+      "cm": [
+        "contrato de trabalho período de experiência",
+        "divórcio pensão alimentícia"
+      ],
+      "dj": [
+        "contrato de trabalho período de experiência",
+        "sociedades da zona franca"
+      ],
+      "eg": [
+        "divórcio pensão alimentícia"
+      ],
+      "fr": [
+        "garantia por vícios ocultos código civil",
+        "feriados convenção coletiva"
+      ],
+      "ga": [
+        "divórcio pensão alimentícia"
+      ],
+      "gn": [
+        "divórcio pensão alimentícia"
+      ],
+      "ht": [
+        "divórcio pensão alimentícia"
+      ],
+      "hu": [
+        "contrato de trabalho período de experiência"
+      ],
+      "km": [
+        "divórcio pensão alimentícia"
+      ],
+      "lb": [
+        "prazo de prescrição ação de responsabilidade"
+      ],
+      "lu": [
+        "prazo de prescrição ação de responsabilidade",
+        "divórcio pensão alimentícia"
+      ],
+      "ma": [
+        "contrato de trabalho período de experiência",
+        "divórcio pensão alimentícia"
+      ],
+      "mg": [
+        "código do trabalho período de experiência"
+      ],
+      "ml": [
+        "divórcio pensão alimentícia"
+      ],
+      "mr": [
+        "divórcio pensão alimentícia"
+      ],
+      "mu": [
+        "divórcio pensão alimentícia"
+      ],
+      "ne": [
+        "contrato de trabalho período de experiência"
+      ],
+      "nl": [
+        "ato ilícito indenização por danos",
+        "rescisão de contrato de locação residencial"
+      ],
+      "sn": [
+        "contrato de trabalho período de experiência",
+        "divórcio pensão alimentícia"
+      ],
+      "st": [
+        "divórcio pensão alimentícia"
+      ],
+      "td": [
+        "divórcio pensão alimentícia"
+      ],
+      "tg": [
+        "divórcio pensão alimentícia",
+        "garantia por vícios ocultos código civil"
+      ],
+      "tn": [
+        "código do estatuto pessoal divórcio",
+        "código das obrigações e contratos vícios ocultos"
+      ]
+    },
+    "default": []
+  },
+  "examples_notices": "Licitações públicas e atos societários",
+  "examples_notices_queries": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "fr": [
+        "via municipal",
+        "recuperação judicial"
+      ]
+    },
+    "default": []
+  },
+  "examples_directory_queries": {
+    "kind": "match",
+    "params": ["juris"],
+    "returns_option": false,
+    "arms": {
+      "fr": [
+        "SNCF"
+      ]
+    },
+    "default": []
+  },
+  "mcp_eyebrow": "Conector MCP",
+  "mcp_pitch": "Conecte sua IA (Claude, ChatGPT, Perplexity, Mistral…) ao direito.",
+  "mcp_setup": "Configurar",
+  "stat_decisions": "Decisões",
+  "stat_texts": "Normas jurídicas"
+}

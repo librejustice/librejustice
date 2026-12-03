@@ -1,0 +1,197 @@
+{
+  "unknown_jurisdiction": "Jurisdição desconhecida",
+  "invalid_year": "Ano inválido",
+  "undated": "Sem data",
+  "texts_and_codes": "Normas e códigos",
+  "search_these": "Pesquisar nestas normas",
+  "n_texts": {
+    "kind": "fn_arms",
+    "params": ["count", "n"],
+    "arms": {
+      "1": "{count} norma",
+      "other": "{count} normas"
+    }
+  },
+  "catalogue_title": "Catálogo de normas - Justiça Livre",
+  "catalogue_title_for": {
+    "kind": "fn",
+    "params": ["jurisdiction"],
+    "template": "Catálogo de normas ({jurisdiction}) - Justiça Livre"
+  },
+  "catalogue_description": "Todas as normas do acervo (códigos, leis, medidas provisórias, decretos, portarias, resoluções, tratados e atos normativos), por coleção e por ano.",
+  "catalogue_heading": "Catálogo de normas",
+  "catalogue_intro": "Navegue pelas normas do acervo por coleção e depois por ano. Cada coleção abre a lista completa de suas normas.",
+  "other_jurisdictions": "Outras jurisdições",
+  "in_force_lead": "Este catálogo lista todas as normas da coleção. Para ver apenas o que se aplica em um território em determinada data: ",
+  "in_force_link": "o que vigora em um local",
+  "fond_title": {
+    "kind": "fn",
+    "params": ["fond"],
+    "template": "{fond}: normas - Justiça Livre"
+  },
+  "fond_description": {
+    "kind": "fn",
+    "params": ["count", "fond"],
+    "template": "As {count} normas da coleção «{fond}», por ano."
+  },
+  "fond_intro": {
+    "kind": "fn_arms",
+    "params": ["count", "span"],
+    "arms": {
+      "some": "{count} normas, de {min} a {max}.",
+      "none": "{count} normas."
+    }
+  },
+  "by_year": "Normas por ano",
+  "year_title": {
+    "kind": "fn_arms",
+    "params": ["fond", "year", "page"],
+    "arms": {
+      "page_gt_1": "{fond}: normas {year} (página {page}) - Justiça Livre",
+      "default": "{fond}: normas {year} - Justiça Livre"
+    }
+  },
+  "year_description": {
+    "kind": "fn_arms",
+    "params": ["count", "year", "fond"],
+    "arms": {
+      "some": "As {count} normas de {year} da coleção «{fond}», em texto integral.",
+      "none": "As {count} normas sem data da coleção «{fond}»."
+    }
+  },
+  "year_heading": {
+    "kind": "fn",
+    "params": ["fond", "year"],
+    "template": "{fond} · {year}"
+  },
+  "year_intro": {
+    "kind": "fn_arms",
+    "params": ["count", "year"],
+    "arms": {
+      "some": "{count} normas, da mais recente à mais antiga.",
+      "none": "{count} normas sem data de assinatura ou publicação conhecida."
+    }
+  },
+  "search_year": {
+    "kind": "fn",
+    "params": ["year"],
+    "template": "Pesquisar nas normas de {year}"
+  },
+  "codes_title": "Códigos: textos consolidados - Justiça Livre",
+  "codes_description": "Catálogo de códigos e constituições consolidados, organizados por ordenamento jurídico. Versões por data de vigência e artigos relacionados.",
+  "codes": "Códigos",
+  "constitutions": "Constituições",
+  "codes_count": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 norma.",
+      "other": "{n} normas."
+    }
+  },
+  "n_articles": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 artigo",
+      "other": "{n} artigos"
+    }
+  },
+  "corpus_title": {
+    "kind": "fn",
+    "params": ["place"],
+    "template": "Normas vigentes em {place} - Justiça Livre"
+  },
+  "corpus_description": {
+    "kind": "fn",
+    "params": ["place", "day"],
+    "template": "As normas aplicáveis em {place} em {day}, por diário oficial e por espécie normativa."
+  },
+  "applicability": "Aplicabilidade",
+  "corpus_heading": {
+    "kind": "fn",
+    "params": ["place"],
+    "template": "O que se aplica em {place}"
+  },
+  "corpus_intro": {
+    "kind": "fn",
+    "params": ["day", "count"],
+    "template": "Em {day}, há {count} em vigor neste local. Uma norma entra na lista sempre que ao menos um de seus artigos estiver vigente. Grupos extensos exibem apenas alguns títulos."
+  },
+  "corpus_empty": "Nenhuma norma compilada cita este local nesta data.",
+  "and_more": {
+    "kind": "fn",
+    "params": ["count"],
+    "template": "e mais {count}"
+  },
+  "on": "Em",
+  "not_found_title": "Página não encontrada - Justiça Livre",
+  "pagination": "Paginação",
+  "first": "Primeira",
+  "previous": "Anterior",
+  "next": "Próxima",
+  "last": "Última",
+  "page_of": {
+    "kind": "fn",
+    "params": ["page", "pages"],
+    "template": "Página {page} / {pages}"
+  },
+  "jurisdictions_title": "Tribunais - Justiça Livre",
+  "jurisdictions_description": "Todos os tribunais do acervo, com suas decisões organizadas por ano.",
+  "case_law": "Jurisprudência",
+  "jurisdictions": "Tribunais",
+  "jurisdictions_intro": "Navegue pelas decisões do acervo por tribunal e depois por ano. Cada tribunal abre a lista completa de suas decisões.",
+  "search_decisions": "Pesquisar nestas decisões",
+  "n_decisions": {
+    "kind": "fn_arms",
+    "params": ["count", "n"],
+    "arms": {
+      "1": "{count} decisão",
+      "other": "{count} decisões"
+    }
+  },
+  "court_title": {
+    "kind": "fn",
+    "params": ["court"],
+    "template": "{court}: decisões - Justiça Livre"
+  },
+  "court_description": {
+    "kind": "fn",
+    "params": ["count", "court"],
+    "template": "As {count} decisões do tribunal «{court}», por ano, em texto integral."
+  },
+  "court_intro": {
+    "kind": "fn",
+    "params": ["count", "from", "to"],
+    "template": "{count} decisões em texto integral, de {from} a {to}."
+  },
+  "decisions_by_year": "Decisões por ano",
+  "court_year_title": {
+    "kind": "fn_arms",
+    "params": ["court", "year", "page"],
+    "arms": {
+      "page_gt_1": "{court}: decisões {year} (página {page}) - Justiça Livre",
+      "default": "{court}: decisões {year} - Justiça Livre"
+    }
+  },
+  "court_year_description": {
+    "kind": "fn",
+    "params": ["count", "year", "court"],
+    "template": "As {count} decisões proferidas em {year} por «{court}», em texto integral."
+  },
+  "court_year_heading": {
+    "kind": "fn",
+    "params": ["court", "year"],
+    "template": "{court} · decisões de {year}"
+  },
+  "court_year_intro": {
+    "kind": "fn",
+    "params": ["count", "year"],
+    "template": "{count} decisões proferidas em {year}, da mais recente à mais antiga."
+  },
+  "search_year_decisions": {
+    "kind": "fn",
+    "params": ["year"],
+    "template": "Pesquisar nas decisões de {year}"
+  }
+}
