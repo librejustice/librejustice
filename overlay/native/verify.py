@@ -43,6 +43,12 @@ def version_hashes(native):
             )
 
 
+def lexical_probe(text):
+    """Choose a whole word from the native BM25 regex tokenizer."""
+    tokens = re.finditer(r"(?:[^\W_]|-)+", text)
+    return next((m[0] for m in tokens if len(m[0]) >= 5 and any(c.isalpha() for c in m[0])), "")
+
+
 def check_inputs(conn, state, paths):
     conn.execute(
         "CREATE TABLE expected(uid, pos, day, digest, PRIMARY KEY(uid,pos,day))"
@@ -91,7 +97,7 @@ def check_inputs(conn, state, paths):
                                 f"source article changed during export: {uid}"
                             )
                 day = doc["fetched_at"][:10]
-                term = re.search(r"[^\W\d_]{5,}", exact)
+                term = lexical_probe(exact)
                 conn.execute(
                     "INSERT OR IGNORE INTO bodies VALUES(?,?,?,?,?)",
                     (
@@ -99,7 +105,7 @@ def check_inputs(conn, state, paths):
                         native_hash(exact),
                         doc["source_id"],
                         day,
-                        term[0] if term else "",
+                        term,
                     ),
                 )
                 conn.executemany(

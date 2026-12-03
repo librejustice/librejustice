@@ -59,3 +59,9 @@ def test_conflicting_increment_leaves_no_publishable_export(tmp_path):
     with pytest.raises(ValueError, match="conflicting observations"):
         export([conflicting], tmp_path / "generation")
     assert not (tmp_path / "generation/ingest/corpus").exists()
+
+
+def test_lexical_probe_uses_complete_hyphenated_native_token():
+    from overlay.native.verify import lexical_probe
+
+    assert lexical_probe("1\nDECRETO-LEI Nº 2.414") == "DECRETO-LEI"
