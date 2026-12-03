@@ -105,7 +105,7 @@ def test_t3_f2_f3_f8_f11_federal_ingest_export_corpus_and_metadata_exclusion(
         {
             **fed_base,
             "url": f"file://{tarball}",
-            "core_set": [],
+            "core_set": ["urn:lex:br:federal:decreto:1988-04-28;95985"],
             "index_count_query": {
                 **fed_base["index_count_query"],
                 "official_gap_fill": False,
