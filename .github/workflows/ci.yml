@@ -30,5 +30,6 @@ jobs:
               export LIBREJUSTICE_STATE_DIR=/tmp/jl-eval-state
               python overlay/ci/prepare_eval_store.py "$JL_OVERLAY_STORE_DIR"
               make -C overlay lint-i18n merge-dry-run citations eval UV_PY=env
-              python -m pytest -q overlay/tests/e2e/tier{1,2}/*ci_guards.py
+              python -m pytest -q overlay/tests/e2e/tier{1,2}/*ci_guards.py \
+                overlay/tests/e2e/tier5/test_answer_evidence.py
             '
