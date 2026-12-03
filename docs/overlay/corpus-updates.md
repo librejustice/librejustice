@@ -48,7 +48,8 @@ record exact distinct full-text and metadata counts, the raw publisher inventory
 the baseline and snapshot SHA-256, pending and failed acquisition states,
 and municipal annex verification. Original facsimiles with pending OCR are
 retained with their checksum and counted separately. `audit.json` reconciles
-the acts against the original independent census. `gaps.jsonl` lists missing
+the acts against the original independent census. The four source JSONL files are the only root-level JSONL inputs for native indexing.
+`reports/gaps.jsonl` lists missing
 text or evidence. The `latest` symlink exposes the newest assembled store.
 Only a run passing all four audits and worker checks advances `complete`.
 Incomplete snapshots return exit status 1. Failed acquisition commands and

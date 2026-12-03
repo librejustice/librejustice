@@ -277,7 +277,7 @@ def assemble(args, failures):
                 if worker["state"] != "finished":
                     failures.setdefault(source, worker)
 
-        with (stage / "gaps.jsonl").open("x", encoding="utf-8") as gaps:
+        with (stage / "reports/gaps.jsonl").open("x", encoding="utf-8") as gaps:
             for source in SOURCES:
                 materialize_source(args, stage, source)
                 audits[source] = audit_source(source, stage, args.baseline, gaps)

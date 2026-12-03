@@ -89,6 +89,8 @@ def test_incomplete_snapshot_retains_prior_complete_pointer_and_census(tmp_path,
     assert (root / "complete").resolve() == original
     latest = (root / "latest").resolve()
     assert latest != original
+    assert {p.stem for p in latest.glob("*.jsonl")} == set(update.SOURCES)
+    assert (latest / "reports/gaps.jsonl").is_file()
     assert json.loads((latest / "sp_municipal.jsonl").read_text())["id"] == doc["id"]
     report = json.loads((latest / "reports/sp_municipal.json").read_text())
     assert report["inventory_count"] == 1 and report["full_text"] == 0
