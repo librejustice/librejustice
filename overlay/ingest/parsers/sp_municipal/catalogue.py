@@ -30,7 +30,8 @@ class SearchPage(HTMLParser):
         self.first = 0
         self.last = 0
         self.digest = ""
-        self.acts: dict[str, str] = {}
+        self.acts: list[tuple[str, str]] = []
+        self.current_title = ""
         self.current_act = ""
         self.in_description = False
         self.next_link = ""
@@ -56,13 +57,15 @@ class SearchPage(HTMLParser):
             href = attrs.get("href") or ""
             if self.in_row and href.startswith("/leis/"):
                 self.current_act = href
-                self.acts[href] = ""
+                self.current_title = ""
                 self.in_row = False
             elif self.in_next:
                 self.next_link = href
 
     def handle_endtag(self, tag):
         if tag == "a":
+            if self.current_act:
+                self.acts.append((self.current_act, " ".join(self.current_title.split())))
             self.current_act = ""
             self.in_description = False
         elif tag == "strong":
@@ -74,7 +77,7 @@ class SearchPage(HTMLParser):
 
     def handle_data(self, data):
         if self.current_act and not self.in_description:
-            self.acts[self.current_act] += data
+            self.current_title += data
         if self.in_count and data.strip():
             number = re.fullmatch(r"(?:([\d.]+)\s*-\s*([\d.]+)\s+de\s+)?([\d.]+)", data.strip())
             if number:
@@ -116,14 +119,21 @@ def entries(base: str, start: date, end: date, fetch: Callable[[str], bytes]) ->
         yield from entries(base, midpoint + timedelta(days=1), end, fetch)
         return
 
-    links = {}
+    rows = []
+    previous_pages = set()
 
     def collect(current: SearchPage) -> None:
         if current.count != total:
             raise IncompleteInventoryError(f"Prefeitura result count changed while reading {url}")
-        for path, title in current.acts.items():
-            url_of_act = urljoin(base, path)
-            links[url_of_act] = Entry(url_of_act, " ".join(title.split()), current.digest)
+        page_paths = set()
+        for path, title in current.acts:
+            if path in previous_pages:
+                raise IncompleteInventoryError(f"Prefeitura repeated {path} across result pages at {url}")
+            # A page can contain two publisher rows with the same permalink.
+            # Both count toward its denominator; the store deduplicates IDs.
+            page_paths.add(path)
+            rows.append(Entry(urljoin(base, path), title, current.digest))
+        previous_pages.update(page_paths)
 
     collect(page)
     next_url = urljoin(url, page.next_link)
@@ -151,9 +161,10 @@ def entries(base: str, start: date, end: date, fetch: Callable[[str], bytes]) ->
             seen_pages.add(url)
             page = _page(url, fetch)
             collect(page)
-    if len(links) != total:
-        raise IncompleteInventoryError(f"Prefeitura reports {total} acts but listed {len(links)} at {url}")
-    yield from links.values()
+    row_count = len(rows)
+    if row_count != total:
+        raise IncompleteInventoryError(f"Prefeitura reports {total} acts but listed {row_count} at {url}")
+    yield from rows
 
 
 def consolidated_url(act: str, html: bytes) -> str | None:

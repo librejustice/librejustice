@@ -97,3 +97,14 @@ def test_catalogue_metadata_records_are_grounded_in_index_page(monkeypatch):
     assert row["articles"] == []
     assert row["capture"]["role"] == "inventory"
     assert row["capture"]["sha256"] == __import__("hashlib").sha256(html).hexdigest()
+
+
+def test_two_identical_published_rows_count_as_two_inventory_records(monkeypatch):
+    manifest = yaml.safe_load((parser.REPO_ROOT / "overlay/manifests/sp_municipal.yaml").read_text())
+    href = "/leis/decreto-64991-de-3-de-marco-de-2026"
+    monkeypatch.setattr(parser, "_fetch_bytes", lambda _: page("1 - 2 de 2", [href, href]))
+    result = parser.parse_inventory(manifest["url"], manifest)
+    assert result.inventory_count == 2
+    rows = list(result.documents)
+    assert rows[0] == rows[1]
+    assert rows[0]["id"] == "urn:jl:sp_municipal:decreto:2026-03-03;64991"
