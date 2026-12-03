@@ -5,7 +5,11 @@ use axum::Json;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::{io::AsyncWriteExt, process::Command, sync::Semaphore};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::Semaphore,
+};
 
 use crate::error::ApiError;
 
@@ -67,17 +71,62 @@ async fn ask_loader(input: Vec<u8>) -> Result<Json<Value>, ApiError> {
     let failed = || ApiError::BadGateway("overlay loader failed".into());
     stdin.write_all(&input).await.map_err(|_| failed())?;
     drop(stdin);
-    let output = child.wait_with_output().await.map_err(|_| failed())?;
-    if !output.status.success() {
+    const MAX_REPLY: u64 = 4 * 1024 * 1024;
+    let mut output = Vec::new();
+    let size = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(MAX_REPLY + 1)
+        .read_to_end(&mut output)
+        .await
+        .map_err(|_| failed())?;
+    if size as u64 > MAX_REPLY || !child.wait().await.map_err(|_| failed())?.success() {
         return Err(failed());
     }
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| failed())?;
+    let value: Value = serde_json::from_slice(&output).map_err(|_| failed())?;
     if value["disclaimer_included"] != true
-        || !value["text"].is_string()
+        || !matches!(value["lang"].as_str(), Some("pt" | "pt-BR"))
+        || value["text"].as_str().is_none_or(|s| s.trim().is_empty())
+        || !value["quotes"].is_array()
+        || !value["citation_details"].is_array()
         || !value["refusal"].is_boolean()
         || !value["citations"].is_array()
     {
         return Err(failed());
     }
     Ok(Json(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejects_invalid_requests_before_starting_the_loader() {
+        for payload in [
+            serde_json::json!({"question":" "}),
+            serde_json::json!({"question":"Q", "as_of":"2023-02-29"}),
+            serde_json::json!({"question":"Q", "as_of":"2024-2-9"}),
+            serde_json::json!({"question":"Q", "jurisdiction":"br.rj.estadual"}),
+        ] {
+            let request = serde_json::from_value(payload).unwrap();
+            assert!(matches!(
+                answer(Json(request)).await,
+                Err(ApiError::BadRequest(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the separately installed overlay.loader Python module"]
+    async fn real_loader_returns_portuguese_refusal() {
+        let request = serde_json::from_value(serde_json::json!({
+            "question": "Devo processar meu vizinho hoje?", "as_of": "2024-02-29"
+        }))
+        .unwrap();
+        let Json(reply) = answer(Json(request)).await.unwrap();
+        assert_eq!(reply["lang"], "pt-BR");
+        assert_eq!(reply["refusal"], true);
+    }
 }
