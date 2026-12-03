@@ -1,11 +1,15 @@
 """Archive municipality-hosted annexes linked by the official act and PDE index."""
 import argparse
+from contextlib import closing
 import hashlib
 from html.parser import HTMLParser
 import json
 import mimetypes
 from pathlib import Path
 import re
+import sqlite3
+import time
+import zlib
 from tempfile import NamedTemporaryFile
 from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
@@ -99,17 +103,48 @@ def capture_act(doc, captures):
             "attachments": items, "failures": failures}
 
 
+def ledger_docs(path, follow):
+    seen = set()
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        while True:
+            with db:
+                db.execute("BEGIN")
+                keys = db.execute("SELECT id FROM acts WHERE status='full_text'").fetchall()
+                pending = db.execute("SELECT 1 FROM acts WHERE status='pending' LIMIT 1").fetchone()
+            for (key,) in keys:
+                if key in seen:
+                    continue
+                (body,) = db.execute("SELECT body FROM acts WHERE id=?", (key,)).fetchone()
+                seen.add(key)
+                yield json.loads(zlib.decompress(body))
+            if not follow or not pending:
+                break
+            time.sleep(15)
+
+
+def source_docs(args):
+    if args.ledger:
+        yield from ledger_docs(args.ledger, args.follow)
+    else:
+        with args.inventory.open() as stream:
+            yield from map(json.loads, stream)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--inventory", type=Path, required=True)
+    inputs = cli.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--inventory", type=Path)
+    inputs.add_argument("--ledger", type=Path, help="Read completed full texts from acquisition SQLite")
+    cli.add_argument("--follow", action="store_true", help="Read new ledger completions until no acts are pending")
     cli.add_argument("--state", type=Path, required=True)
     cli.add_argument("--act", action="append", help="Process only this normalized ID")
     args = cli.parse_args()
+    if args.follow and not args.ledger:
+        cli.error("--follow requires --ledger")
     captures = full_text.Captures(args.state / "captures", parser._fetch_bytes)
     missing = set(args.act or ())
     failed = False
-    for line in args.inventory.open():
-        doc = json.loads(line)
+    for doc in source_docs(args):
         if args.act and doc["id"] not in missing:
             continue
         if doc.get("availability") != "full_text" or doc.get("capture", {}).get("media_type") != "text/html":
