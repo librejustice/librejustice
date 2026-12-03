@@ -516,6 +516,10 @@ pub(super) fn candidate(
     from_pdf: bool,
 ) -> Result<Candidate> {
     let parsed = parse_site_decision(source, entry, text, from_pdf)?;
+    parsed_candidate(parsed, from_pdf)
+}
+
+pub(super) fn parsed_candidate(parsed: lj_parse::SiteParsed, from_pdf: bool) -> Result<Candidate> {
     let court = parsed.court;
     let seat = Seat {
         jurisdiction_type: court.jurisdiction_type.to_string(),
