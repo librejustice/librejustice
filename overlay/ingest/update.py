@@ -120,6 +120,7 @@ def worker_commands(args, source):
         return [[ingest + "sp_estadual.acquire", args.state, "--workers", str(args.workers),
                  *(["--retry-errors"] if args.retry else []), *(["--limit", str(args.limit)] if args.limit else [])],
                 [ingest + "sp_estadual.budgets", args.state],
+                [ingest + "sp_estadual.gazette", args.state],
                 [ingest + "sp_estadual.assets", args.state, "--workers", str(min(8, args.workers))],
                 [ingest + "sp_estadual.normalize", args.state, args.state / "inventory/sp_estadual.jsonl",
                  args.state / "current/sp_estadual.jsonl"]]

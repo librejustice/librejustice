@@ -42,7 +42,8 @@ Repeated `--source` flags select workers. Resume uses their existing checkpoints
 already available bodies. `--retry` also makes previously failed primary text
 fetches eligible for another attempt. Municipal annex capture and state archive
 and transcription run through their respective parser modules. The state worker also
-checks unresolved budget laws against the official Fazenda catalogue. A live state
+checks unresolved budget laws against the official Fazenda catalogue and retrieves
+matching historical state gazette evidence for unresolved acts. A live state
 ledger snapshot records source-file capture and transcription counts in
 `reports/sp_estadual-assets.json`.
 
