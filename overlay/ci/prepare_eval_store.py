@@ -8,6 +8,7 @@ import yaml
 
 from overlay.contracts.tests.check_captures import verify_captures
 from overlay.ingest.core.runner import resolve_parser
+from overlay.ingest.parsers.federal.official_sources import parse_senado_document
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = {
@@ -16,6 +17,20 @@ SAMPLES = {
     "sp_municipal": ("sample.json", "lei13392_2002_consolidated.html"),
     "cvm": ("sample.json",),
 }
+
+
+def _parse_capture(path, parser, manifest, capture):
+    senate_record = path.with_suffix(".xml")
+    if manifest["source_id"] == "federal" and senate_record.is_file():
+        raw = path.read_bytes()
+        yield parse_senado_document(
+            {"senado_xml": senate_record.read_text(), "url": capture["url"], "fetched_at": capture["fetched_at"]},
+            manifest, html_override=raw.decode("utf-8"),
+            consolidated_override=capture["role"] == "consolidated_text", capture_bytes=raw,
+            capture_media_type=capture["media_type"], capture_role=capture["role"],
+        )
+    else:
+        yield from parser.parse(path, manifest)
 
 
 def prepare(destination):
@@ -36,10 +51,12 @@ def prepare(destination):
             manifest = yaml.safe_load((ROOT / f"overlay/manifests/{source}.yaml").read_text())
             parser = resolve_parser(manifest["parser"])
             documents = {}
-            for path in [*(raw / n for n in names), *sorted(raw.glob("eval-*.html"))]:
+            inputs = [raw / n for n in names]
+            inputs.extend(sorted(p for p in raw.glob("eval-*") if p.suffix != ".xml"))
+            for path in inputs:
                 capture = provenance[path.relative_to(ROOT).as_posix()]
-                for doc in parser.parse(path, manifest):
-                    if path.suffix == ".html":
+                for doc in _parse_capture(path, parser, manifest, capture):
+                    if path.suffix != ".json":
                         doc["source_url"] = capture["url"]
                         doc["fetched_at"] = capture["fetched_at"]
                         if "capture" in doc:
