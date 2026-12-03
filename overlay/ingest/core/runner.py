@@ -417,6 +417,8 @@ def run_ingest(
     failed = 0
     failed_records: list[dict[str, Any]] = []
     committed_docs: list[dict[str, Any]] = []
+    pending_docs: list[dict[str, Any]] = []
+    failure_start = error_start = 0
     skip_count = 0
     batch_num = 0
 
@@ -443,6 +445,11 @@ def run_ingest(
             for cdoc in committed_docs:
                 store.upsert(cdoc)
 
+            # The first incremental commit also carries the legacy snapshot forward.
+            if not store.has_checkpoint_batches:
+                pending_docs.extend(committed_docs)
+            if on_batch_commit is None:
+                committed_docs.clear()
             counts = checkpoint.get("counts", {})
             valid = int(counts.get("valid", 0))
             invalid = int(counts.get("invalid", 0))
@@ -454,8 +461,12 @@ def run_ingest(
             failed = int(counts.get("failed", 0))
             failed_records = list(checkpoint.get("failed_records", []))
             report["errors"].extend(str(e) for e in checkpoint.get("errors", []))
+            if store.has_checkpoint_batches:
+                failure_start = len(failed_records)
+                error_start = len(report["errors"])
             skip_count = int(checkpoint.get("committed_count", 0))
             batch_num = int(checkpoint.get("batch_num", 0))
+            del checkpoint
 
     parse_error: str | None = None
     explicit_inv_count: int | None = None
@@ -536,7 +547,10 @@ def run_ingest(
                         duplicate_count += 1
                     elif outcome == "updated":
                         updated_count += 1
-                    committed_docs.append(stored_doc)
+                    if batch_size is not None:
+                        pending_docs.append(stored_doc)
+                        if on_batch_commit is not None:
+                            committed_docs.append(stored_doc)
 
             processed_count = stream_idx + 1
             if (
@@ -550,9 +564,6 @@ def run_ingest(
                     "manifest_digest": manifest_digest,
                     "batch_num": batch_num,
                     "committed_count": processed_count,
-                    "committed_docs": committed_docs,
-                    "failed_records": failed_records,
-                    "errors": list(report["errors"]),
                     "counts": {
                         "valid": valid,
                         "invalid": invalid,
@@ -564,8 +575,21 @@ def run_ingest(
                         "failed": failed,
                     },
                 }
-                store.save_checkpoint(checkpoint_state)
+                batch = {
+                    "committed_docs": pending_docs,
+                    "failed_records": failed_records[failure_start:],
+                    "errors": report["errors"][error_start:],
+                }
+                store.append_checkpoint(checkpoint_state, batch)
+                pending_docs.clear()
+                failure_start = len(failed_records)
+                error_start = len(report["errors"])
                 if on_batch_commit is not None:
+                    checkpoint_state.update(
+                        committed_docs=list(committed_docs),
+                        failed_records=list(failed_records),
+                        errors=list(report["errors"]),
+                    )
                     on_batch_commit(batch_num, checkpoint_state)
 
     total = valid + invalid

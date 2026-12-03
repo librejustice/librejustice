@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import tempfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,7 @@ class JsonlStore:
         self.reports_dir = self.store_dir / "reports"
         self.checkpoint_dir = self.store_dir / ".checkpoints"
         self.checkpoint_path = self.checkpoint_dir / f"{source_id}.checkpoint.json"
+        self._checkpoint_tip: str | None = None
         self._records: dict[str, dict[str, Any]] = {}
         self._digests: dict[str, str] = {}
         self._dirty = False
@@ -139,7 +141,58 @@ class JsonlStore:
         data = json.loads(self.checkpoint_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise TypeError(f"Malformed checkpoint file {self.checkpoint_path}")
+        if "checkpoint_version" not in data:
+            self._checkpoint_tip = None
+            return data
+        if data.pop("checkpoint_version") != 2:
+            raise ValueError("Unsupported checkpoint version")
+
+        tip = data.pop("tip", "")
+        if not isinstance(tip, str):
+            raise ValueError("Missing checkpoint batch reference")
+        cursor = tip
+        batches = []
+        seen = set()
+        while cursor is not None:
+            if (
+                not isinstance(cursor, str)
+                or uuid.UUID(hex=cursor).hex != cursor
+                or cursor in seen
+            ):
+                raise ValueError("Invalid checkpoint batch reference")
+            seen.add(cursor)
+            batch = json.loads(self._batch_path(cursor).read_text(encoding="utf-8"))
+            if not isinstance(batch, dict) or "previous" not in batch:
+                raise ValueError("Malformed checkpoint batch")
+            batches.append(batch)
+            cursor = batch["previous"]
+
+        for key in ("committed_docs", "failed_records", "errors"):
+            data[key] = []
+            for batch in reversed(batches):
+                if not isinstance(batch.get(key), list):
+                    raise ValueError(f"Malformed checkpoint batch field {key}")
+                data[key].extend(batch[key])
+        if len(data["committed_docs"]) + len(data["failed_records"]) != data.get("committed_count"):
+            raise ValueError("Checkpoint record count mismatch")
+        self._checkpoint_tip = tip
         return data
+
+    def _batch_path(self, token: str) -> Path:
+        return self.checkpoint_dir / f"{self.source_id}.{token}.batch.json"
+
+    def append_checkpoint(self, state: dict[str, Any], batch: dict[str, Any]) -> None:
+        token = uuid.uuid4().hex
+        payload = json.dumps(
+            dict(batch, previous=self._checkpoint_tip), ensure_ascii=False, separators=(",", ":")
+        )
+        self._atomic_write(self._batch_path(token), payload)
+        self.save_checkpoint(dict(state, checkpoint_version=2, tip=token))
+        self._checkpoint_tip = token
+
+    @property
+    def has_checkpoint_batches(self) -> bool:
+        return self._checkpoint_tip is not None
 
     def save_checkpoint(self, state: dict[str, Any]) -> Path:
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -150,6 +203,9 @@ class JsonlStore:
     def clear_checkpoint(self) -> None:
         if self.checkpoint_path.exists():
             self.checkpoint_path.unlink()
+        self._checkpoint_tip = None
+        for batch in self.checkpoint_dir.glob(f"{self.source_id}.*.batch.json"):
+            batch.unlink(missing_ok=True)
         if self.checkpoint_dir.exists():
             try:
                 self.checkpoint_dir.rmdir()
