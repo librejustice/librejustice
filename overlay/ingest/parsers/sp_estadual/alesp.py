@@ -1710,7 +1710,9 @@ def parse_alesp_normas_xml(
     capture_root = os.environ.get("JL_ALESP_ACQUISITION_DIR")
     if capture_root:
         from .normalize import enriched
-        documents = [doc for doc, _ in enriched(Path(capture_root), documents)]
+        return InventoryResult(inventory_count=inventory_count,
+                               documents=(doc for doc, _ in enriched(Path(capture_root), documents)),
+                               failures=failures)
 
     return InventoryResult(
         inventory_count=inventory_count,

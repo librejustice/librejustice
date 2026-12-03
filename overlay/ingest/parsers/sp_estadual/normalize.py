@@ -22,6 +22,20 @@ def fold(text):
     return " ".join(unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower().split())
 
 
+MONTHS = "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro".split()
+
+
+def title_match(body, kind, number, iso_date):
+    year, month, day = iso_date.split("-")
+    title = fold(body).replace(".", "")
+    kind = r"[ .-]+".join(re.escape(t) for t in fold(kind).split("."))
+    pattern = (r"\b" + kind + r"\s+(?:n\w*\s*)?" + re.escape(str(number)) +
+               r"\s*,?\s*(?:de\s+)?0?" + str(int(day)) + r"\s+de\s+" + MONTHS[int(month)-1] +
+               r"\s+de\s+" + year + r"\b")
+    found = re.search(pattern, title)
+    return found.group(0) if found else None
+
+
 class ActBody(HTMLParser):
     """Read the official act from its heading, excluding page chrome and metadata."""
     def __init__(self):
@@ -78,12 +92,10 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
     if raw.startswith(b"%PDF-"):
         from .transcribe import extract
         text, method = extract(raw)
-        header = fold(text[:1800]).replace(".", "")
-        if not all(t in header for t in fold(base["doc_type"]).replace(".", " ").split()) or not re.search(
-            r"(?<!\d)" + re.escape(base["number"]) + r"(?!\d)", header
-        ) or base["date"][:4] not in header:
+        heading = title_match(text[:80_000], base["doc_type"], base["number"], base["date"])
+        if not heading:
             raise ValueError("pdf_identity_unverified")
-        title = next(line.strip() for line in text.splitlines() if line.strip())
+        title = base.get("title") or heading
         articles = []
         consolidated = False
         media = "application/pdf"

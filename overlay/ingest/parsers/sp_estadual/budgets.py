@@ -14,10 +14,9 @@ from urllib.parse import quote, urljoin
 import xml.etree.ElementTree as ET
 
 from .acquire import atomic_gzip, database_path, fetch_bytes
-from .normalize import fold
+from .normalize import fold, title_match
 
 HOST = "https://portal.fazenda.sp.gov.br"
-MONTHS = "janeiro fevereiro marco abril maio junho julho agosto setembro outubro novembro dezembro".split()
 
 
 def catalogs(root):
@@ -70,11 +69,7 @@ def check_identity(raw, record):
                            capture_output=True, timeout=45)
     if p.returncode:
         return False
-    title = fold(p.stdout.decode()).replace(".", "")
-    day = str(int(dd))
-    return bool(re.search(r"\blei\s+(?:n\w*\s*)?" + re.escape(str(record["nuNorma"]))
-                          + r"\s*,?\s*(?:de\s+)?0?" + day + r"\s+de\s+" + MONTHS[int(mm)-1]
-                          + r"\s+de\s+" + yy + r"\b", title))
+    return bool(title_match(p.stdout.decode(), "lei", record["nuNorma"], f"{yy}-{mm}-{dd}"))
 
 
 def recover(root, follow=False):

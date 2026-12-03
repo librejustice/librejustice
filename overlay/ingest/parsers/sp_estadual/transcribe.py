@@ -44,31 +44,56 @@ def extract(raw):
             image = root / "scan"
             image.write_bytes(raw)
             return ocr(image), "ocr_por"
-        from pypdf import PdfReader
-        from pypdf.errors import PyPdfError
-
-        try:
-            reader = PdfReader(io.BytesIO(raw))
-            pages = [page.extract_text() or "" for page in reader.pages]
-        except (PyPdfError, OSError, ValueError, KeyError, IndexError) as exc:
-            raise ValueError("unreadable_pdf") from exc
+        pdf = root / "source.pdf"
+        pdf.write_bytes(raw)
+        if shutil.which("pdftotext") and shutil.which("pdfimages"):
+            result = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(pdf), "-"],
+                                    capture_output=True, timeout=180)
+            if result.returncode:
+                raise ValueError("unreadable_pdf")
+            pages = result.stdout.decode().split("\f")
+            if pages and not pages[-1].strip():
+                pages.pop()
+            images = subprocess.run(["pdfimages", "-list", str(pdf)], capture_output=True, timeout=90)
+            if images.returncode:
+                raise ValueError("unreadable_pdf_images")
+            raster_pages = set()
+            for line in images.stdout.decode().splitlines()[2:]:
+                cells = line.split()
+                if len(cells) >= 5 and cells[2] == "image":
+                    raster_pages.add(int(cells[0]))
+        else:
+            from pypdf import PdfReader
+            from pypdf.errors import PyPdfError
+            try:
+                reader = PdfReader(io.BytesIO(raw))
+                pages = [page.extract_text() or "" for page in reader.pages]
+                raster_pages = {i for i, page in enumerate(reader.pages, 1) if page.images.keys()}
+            except (PyPdfError, OSError, ValueError, KeyError, IndexError) as exc:
+                raise ValueError("unreadable_pdf") from exc
         if not pages:
             raise ValueError("empty_pdf")
         method = "pdf_text"
-        pdf = root / "source.pdf"
         for i, page in enumerate(pages, 1):
-            if len(re.findall(r"\w+", page)) >= 5:
+            if i not in raster_pages and page.strip():
                 continue
             if not shutil.which("pdftoppm"):
                 raise ValueError("pdf_render_engine_unavailable")
-            if not pdf.exists():
-                pdf.write_bytes(raw)
             prefix = root / "page"
             proc = subprocess.run(["pdftoppm", "-f", str(i), "-l", str(i), "-r", "240",
                                    "-scale-to", "3500", "-png", "-singlefile", str(pdf), str(prefix)],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
             if proc.returncode:
                 raise ValueError("unreadable_pdf_page")
-            pages[i - 1] = ocr(prefix.with_suffix(".png"))
+            transcription = ocr(prefix.with_suffix(".png"))
+            if not page.strip():
+                pages[i - 1] = transcription
+            else:
+                # Retain the encoded source and any wording only visible in its images.
+                known = " ".join(page.split()).casefold()
+                extra = [line for line in transcription.splitlines()
+                         if " ".join(line.split()).casefold() not in known]
+                if extra:
+                    pages[i - 1] += "\n" + "\n".join(extra)
             method = "pdf_with_ocr_por"
         return "\n\n".join(pages), method

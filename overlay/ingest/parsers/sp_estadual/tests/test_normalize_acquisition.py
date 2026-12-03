@@ -88,3 +88,11 @@ def test_fazenda_budget_candidates_exclude_proposals_and_require_budget_subject(
     catalogs = {"LDO": [("LDO_2025.pdf", "final"), ("PLDO_2025.pdf", "proposal")], "LOA": []}
     assert candidates(law, catalogs) == ["final"]
     assert candidates({**law, "dsEmenta": "Orienta a educação estadual."}, catalogs) == []
+
+
+def test_pdf_identity_requires_matching_statute_and_signature_date():
+    from overlay.ingest.parsers.sp_estadual.normalize import title_match
+    text = "Governo do Estado de São Paulo. LEI Nº 17.990, DE 23 DE JULHO DE 2024."
+    assert title_match(text, "lei", "17990", "2024-07-23")
+    assert not title_match(text, "lei", "17990", "2024-07-24")
+    assert not title_match(text, "lei", "1799", "2024-07-23")
