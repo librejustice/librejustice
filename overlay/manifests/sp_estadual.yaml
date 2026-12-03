@@ -5,10 +5,9 @@ discovery_sources:
   - https://www.lexml.gov.br/
   - https://www3.al.sp.gov.br/repositorio/dados-abertos/
 inventory_scope: >-
-  Enacted Sao Paulo state legislation enumerated in ALESP Dados Abertos
-  normas.xml (Constituicao Estadual, Leis Complementares, Leis Ordinarias,
-  Decretos, and Emendas Constitucionais), with act full text fetched from
-  al.sp.gov.br and LexML SRU used for URN discovery only.
+  All norma records in ALESP Dados Abertos normas.xml, including legislative
+  and administrative acts. The live pilot uses official ALESP and Fazenda SP
+  full text for LC 863/1999 and LC 944/2003. LexML is used for URN discovery.
 format: xml+html
 parser: sp_estadual
 jurisdiction: br.sp.estadual

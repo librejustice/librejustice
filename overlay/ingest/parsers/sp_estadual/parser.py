@@ -209,7 +209,7 @@ def count_inventory(
 
 
 def count_index(manifest: dict[str, Any]) -> int | None:
-    """Return index record count for manifest['url'] (local file or live XML when fetch_acts=True)."""
+    """Count records in the manifest's source index independently of act retrieval."""
     url = str(manifest.get("url") or "").strip()
     if not url:
         return None

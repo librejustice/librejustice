@@ -23,3 +23,18 @@ source_choice: https://www3.al.sp.gov.br/repositorio/dados-abertos/output/xml/no
 3. **Temporal Resolution (`resolve_article_at`)**:
    - Applies inclusive *vacatio legis* day counting (LC 863/1999 Art. 5º § 1º): day 1 is the DOE `publication_date`, the final vacatio day is `pub + (N - 1) days`, and the effective date is `pub + N days`, verified against resolved amending-act HTML (e.g., LC 944/2003 DOE `2003-06-27` + 30 days -> `2003-07-27`).
    - Articles without verified commencement evidence retain `history: "unavailable"` without fabricated `versions[]`.
+
+## Live pilot and inventory identities
+
+The default manifest measures the complete XML index and selects two records for
+official text retrieval. It parses the amending act LC 944/2003 first so its
+publication date and commencement clause are available when resolving LC 863/1999.
+The XML record supplies each publication date. Each selected HTML page must
+independently identify the same act and contain statutory articles.
+
+ALESP's [norm-type table](https://www.al.sp.gov.br/norma-web-files/tipos-norma-DXJuy4sH.js)
+identifies the types in the index. Multiple records can share the same type,
+signature date and act number. The parser keeps those records distinct using
+the official `idNorma` in a synthetic ID for each ambiguous record.
+Set `JL_CACHE_DIR` to a persistent directory to replay the same XML and HTML
+captures. Use a fresh cache directory to measure a new source snapshot.
