@@ -1,10 +1,14 @@
 """Resolve municipal texts from the Prefeitura and Câmara's original publications."""
 from collections.abc import Callable
+from email.utils import parsedate_to_datetime
 import gzip
 import hashlib
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import re
+import time
+from threading import Lock
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
 from overlay.ingest.core.store import now_iso_utc
@@ -17,6 +21,41 @@ class Captures:
     def __init__(self, directory: Path, fetch: Callable[[str], bytes]):
         self.directory = directory
         self.fetch = fetch
+        self.cooldowns = {}
+        self.lock = Lock()
+
+    def _download(self, url):
+        host = urlsplit(url).hostname
+        for attempt in range(3):
+            while True:
+                with self.lock:
+                    wait = self.cooldowns.get(host, 0) - time.monotonic()
+                if wait <= 0:
+                    break
+                time.sleep(wait)
+            try:
+                return self.fetch(url)
+            except (OSError, parser.IncompleteInventoryError) as exc:
+                cause = exc.__cause__ or exc
+                delay = 2 ** attempt
+                if isinstance(cause, HTTPError):
+                    if cause.code not in {408, 429, 500, 502, 503, 504}:
+                        raise
+                    retry = cause.headers.get("Retry-After") if cause.headers else None
+                    if retry:
+                        try:
+                            delay = max(delay, int(retry))
+                        except ValueError:
+                            try:
+                                delay = max(delay, parsedate_to_datetime(retry).timestamp() - time.time())
+                            except (TypeError, ValueError, OverflowError):
+                                pass
+                elif not isinstance(cause, (URLError, TimeoutError, ConnectionError)):
+                    raise
+                with self.lock:
+                    self.cooldowns[host] = max(self.cooldowns.get(host, 0), time.monotonic() + delay)
+                if attempt == 2:
+                    raise
 
     def path(self, url: str) -> Path:
         key = hashlib.sha256(url.encode()).hexdigest()
@@ -27,7 +66,7 @@ class Captures:
         directory = path.parent
         if path.exists():
             return gzip.decompress(path.read_bytes())
-        data = self.fetch(url)
+        data = self._download(url)
         directory.mkdir(exist_ok=True, parents=True)
         # Multiple IDs may refer to the same publication.
         with NamedTemporaryFile(dir=directory, delete=False) as temp:

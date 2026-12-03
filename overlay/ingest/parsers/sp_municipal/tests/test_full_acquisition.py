@@ -163,3 +163,28 @@ def test_date_disagreement_needs_matching_independent_subject_and_pdf(tmp_path):
     assert receipt["prefeitura_date"] == "2002-07-17"
     with pytest.raises(ValueError, match="confirm"):
         archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail.replace(b"MOTORISTAS", b"MEDICOS")))
+
+
+def test_rate_limit_honors_retry_after_and_keeps_first_success(tmp_path, monkeypatch):
+    from email.message import Message
+    from urllib.error import HTTPError
+    from overlay.ingest.parsers.sp_municipal import full_text
+    clock = [10.0]
+    sleeps = []
+    def advance(delay):
+        sleeps.append(delay)
+        clock[0] += delay
+    monkeypatch.setattr(full_text.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(full_text.time, "sleep", advance)
+    tries = []
+    def fetch(url):
+        tries.append(url)
+        if len(tries) == 1:
+            headers = Message()
+            headers["Retry-After"] = "7"
+            raise HTTPError(url, 429, "Too many requests", headers, None)
+        return b"published"
+    captures = full_text.Captures(tmp_path, fetch)
+    assert captures.read(SOURCE) == captures.read(SOURCE) == b"published"
+    assert sleeps == [7]
+    assert tries == [SOURCE, SOURCE]
