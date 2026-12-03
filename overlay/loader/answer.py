@@ -10,7 +10,11 @@ from .corpus import CONFIG, OVERLAY, SCHEMA, articles, documents
 
 MESSAGES = json.loads((OVERLAY / "locales/pt-BR/jl.json").read_text())["jl"]
 STOP = set(
-    "a as o os um uma de do dos da das no nos na nas e em por para que qual quais como sobre art artigo lei".split()
+    (
+        "a as o os um uma de do dos da das no nos na nas e em por para que qual quais como sobre "
+        "art artigo lei onde encontro leio texto numero base esta estao trata dispoe segundo "
+        "regula sao paulo estado estadual paulista municipio municipal federal qual era passou"
+    ).split()
 )
 
 
@@ -26,11 +30,46 @@ def tokens(text):
     return set(re.findall(r"[a-z0-9]+", fold(text))) - STOP
 
 
+def concepts(words):
+    # Match common Portuguese inflections without changing the quoted source.
+    return {
+        word[:-1] if len(word) > 4 and word.endswith("s") else word for word in words
+    }
+
+
+def subject_words(doc):
+    # The ementa (or first article on older records) names the subject of the
+    # instrument. Citations in subordinate clauses usually name another law.
+    opening = doc.get("text", "").lstrip().partition("\n")[0][:1200]
+    opening = re.split(
+        r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", fold(opening), maxsplit=1
+    )[0]
+    return concepts(tokens(opening))
+
+
 def retrieve(question, jurisdiction, store_dir):
     text = fold(question)
     words = tokens(question)
-    if words & {"internet", "devolver", "devolucao", "arrependimento"}:
-        words.update(("consumidor", "desistir", "contrato"))
+    # Citizens describe the transaction; the provision uses the legal name
+    # of the right. Require both distance and withdrawal signals, since a
+    # defect claim may concern an online purchase too.
+    remote = words & {
+        "internet",
+        "online",
+        "distancia",
+        "virtual",
+        "telefone",
+        "domicilio",
+    }
+    withdrawal = any(
+        word.startswith(("devolv", "devolu", "arrepend", "desisti")) for word in words
+    )
+    if remote and withdrawal:
+        words.update(
+            ("desistir", "contrato", "arrependimento", "estabelecimento", "domicilio")
+        )
+    if "zoneamento" in words:
+        words.update(("parcelamento", "ocupacao", "solo"))
     article_num = re.search(
         r"\b(?:art\.?|artigo)\s*(\d+(?:-[a-z]+)?)o?\b(?:,\s*(?:inciso\s+)?([ivxlcdm]+)\b)?",
         text,
@@ -40,6 +79,7 @@ def retrieve(question, jurisdiction, store_dir):
         r"resolucao(?: cvm)?|instrucao(?: cvm)?)\s+(?:n(?:o|umero)?[.°]?\s*)?([0-9][0-9.]*)",
         text,
     )
+    query = concepts(words)
     best = None
     best_score = 0
     wanted_number = law_reference[1].replace(".", "") if law_reference else None
@@ -48,7 +88,9 @@ def retrieve(question, jurisdiction, store_dir):
     ):
         if jurisdiction and doc["jurisdiction"] != jurisdiction:
             continue
-        title_matches = words & tokens(doc["title"])
+        title_matches = query & concepts(tokens(doc["title"]))
+        type_matches = query & concepts(tokens(doc.get("doc_type", "")))
+        subject_matches = query & subject_words(doc)
         number = doc["number"].replace(".", "")
         if law_reference and law_reference[1].replace(".", "") != number:
             continue
@@ -62,8 +104,10 @@ def retrieve(question, jurisdiction, store_dir):
                 if not re.match(number_pattern, fold(article["number"])):
                     continue
             score = (
-                len(words & tokens(article["text"]))
-                + 3 * len(title_matches)
+                len(query & concepts(tokens(article["text"])))
+                + 5 * len(title_matches)
+                + 5 * len(type_matches)
+                + 4 * len(subject_matches)
                 + 15 * number_match
             )
             if score > best_score:

@@ -73,9 +73,26 @@ def test_jurisdiction_and_boilerplate_alone_cannot_support_a_citation(monkeypatc
 
 
 def test_distance_purchase_search_distinguishes_withdrawal_from_defects(monkeypatch):
-    defect = {"number": "X", "text": "O consumidor pode devolver o produto se houver defeito de fabricação."}
-    withdrawal = {"number": "Y", "text": "O consumidor pode desistir do contrato fora do estabelecimento comercial. A venda por telefone ou a domicílio permite o direito de arrependimento."}
-    doc = dict(title="Direitos do consumidor", number="900", doc_type="lei", text="Regula compras.",
-               jurisdiction="br.federal", articles=[defect, withdrawal])
+    defect = {
+        "number": "X",
+        "text": "O consumidor pode devolver o produto se houver defeito de fabricação.",
+    }
+    withdrawal = {
+        "number": "Y",
+        "text": "O consumidor pode desistir do contrato fora do estabelecimento comercial. A venda por telefone ou a domicílio permite o direito de arrependimento.",
+    }
+    doc = dict(
+        title="Direitos do consumidor",
+        number="900",
+        doc_type="lei",
+        text="Regula compras.",
+        jurisdiction="br.federal",
+        articles=[defect, withdrawal],
+    )
     monkeypatch.setattr(qa, "documents", lambda *args, **kwargs: [doc])
-    assert qa.retrieve("Quero devolver um produto comprado pela internet.", "br.federal", None)[1] == withdrawal
+    assert (
+        qa.retrieve(
+            "Quero devolver um produto comprado pela internet.", "br.federal", None
+        )[1]
+        == withdrawal
+    )
