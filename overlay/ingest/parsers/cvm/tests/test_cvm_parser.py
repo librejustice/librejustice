@@ -892,3 +892,30 @@ def test_signed_act_heading_corrects_catalogue_timestamp():
     )
     assert signed == "2008-12-17"
     assert urn == "urn:jl:cvm:deliberacao:2008-12-17;564"
+
+
+@pytest.mark.parametrize("decision", [
+    "DELIBEROU,\nI – Fixar a data da reunião.",
+    "O Colegiado decidiu revogar a Deliberação CVM nº 36.",
+    "O Colegiado resolveu que:\nI – Esta Deliberação entra em vigor na data indicada.",
+])
+def test_operative_decision_in_running_prose(decision):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    text = "DELIBERAÇÃO CVM Nº 37, DE 1 DE JULHO DE 1987.\n" + decision
+    doc = sources.build_normalized_document(
+        raw_bytes=text.encode(), capture_media_type="application/pdf",
+        capture_role="original_text", manifest=_load_manifest(),
+        source_url="https://conteudo.cvm.gov.br/legislacao/deliberacoes/deli0001/deli037.html",
+        extracted_text=text,
+    )
+    assert doc["text"] == text
+    assert doc["availability"] == "full_text"
+    assert doc["articles"] == []
+
+
+def test_spelled_out_article_headings():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    _, articles = sources.extract_articles_from_text("Artigo 7º O pedido de registro será instruído com documentos.")
+    assert [a["number"] for a in articles] == ["7"]

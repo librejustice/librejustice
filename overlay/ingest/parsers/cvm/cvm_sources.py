@@ -66,7 +66,7 @@ _MONTHS_EN: dict[str, int] = {
 }
 
 _ART_START_RE = re.compile(
-    r"^(?:Art|ART)\.?\s*"
+    r"^(?i:Art(?:igo)?)\.?\s*"
     r"(?P<num>(?:[lL](?=\d)|\d)(?:\d{0,2}(?:\.\d{3})+|\d*))"
     r"(?P<ord>[ºo°])?"
     r"(?P<suffix>(?:-[A-Za-z]+)*)"
@@ -1032,10 +1032,15 @@ def build_normalized_document(
     # Several Deliberações enact decisions in prose or Roman-numbered clauses.
     # Require operative language in the extracted attachment, never a wrapper summary.
     operative_body = re.search(
-        r"\b(?:resolveu?|deliberou|delibera|decidiu)\s*:\s*\S",
+        r"\b(?:resolveu?|deliberou|delibera|decidiu)"
+        r"(?:\s*[:,]\s*\S|\s+(?:que\b|[^\W\d_]+(?:ar|er|ir)\b))",
         extracted_text, re.IGNORECASE,
     )
-    if articles or operative_body:
+    signed_body = (
+        any(pattern.search(extracted_text[:1800]) for pattern, _ in _DOC_TYPE_PATTERNS)
+        and re.search(r"\bassinad[oa](?:\s+eletronicamente)?\s+por\s+\S", extracted_text, re.I)
+    )
+    if articles or operative_body or signed_body:
         availability = "full_text"
         text_val = full_text if articles else extracted_text.strip()
         consolidated = _is_consolidated_doc(
