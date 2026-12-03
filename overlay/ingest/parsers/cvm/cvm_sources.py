@@ -578,11 +578,8 @@ def extract_articles_from_text(text: str) -> tuple[str, list[dict[str, Any]]]:
 
 def extract_articles_from_html(html_text: str) -> tuple[str, list[dict[str, Any]], _CVMHtmlParser]:
     parsed = parse_html_structure(html_text)
-    full_text, articles = _extract_articles_from_paragraphs(parsed.paragraphs, allow_quoted=False)
-    if not articles:
-        q_full, q_articles = _extract_articles_from_paragraphs(parsed.paragraphs, allow_quoted=True)
-        if q_articles:
-            return q_full, q_articles, parsed
+    # A quoted provision on a detail page may belong to a different act.
+    full_text, articles = _extract_articles_from_paragraphs(parsed.paragraphs)
     return full_text, articles, parsed
 
 
