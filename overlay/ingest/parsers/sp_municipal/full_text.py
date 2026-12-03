@@ -112,7 +112,7 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     if (identity and (identity[:2] != (row["doc_type"], published_number(row)) or identity[2] not in accepted_dates)
             or not identity and not catalogue):
         raise ValueError("PDF heading does not establish inventory identity")
-    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°]))(?=[\s.º°o-])")
+    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-])")
     marks = list(article.finditer(source_text))
     if not marks:
         raise ValueError("PDF has no identifiable statutory article")
@@ -120,6 +120,8 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     for i, mark in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(source_text)
         number = mark.group(1)
+        if number.casefold() in {"unico", "único"}:
+            number = "único"
         articles.append({"number": "1" if number in {"I", "l"} else number,
                          "text": source_text[mark.start():end].strip(), "history": "unavailable"})
     retrieved = now_iso_utc()

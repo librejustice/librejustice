@@ -188,3 +188,11 @@ def test_rate_limit_honors_retry_after_and_keeps_first_success(tmp_path, monkeyp
     assert captures.read(SOURCE) == captures.read(SOURCE) == b"published"
     assert sleeps == [7]
     assert tries == [SOURCE, SOURCE]
+
+
+def test_single_unnumbered_article_preserves_published_designation():
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    text = "LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. unico — Fica aberto um crédito especial."
+    doc = pdf_document(ROW, MANIFEST, [text], SOURCE, b"%PDF-")
+    assert [article["number"] for article in doc["articles"]] == ["único"]
+    assert "Art. unico" in doc["text"]
