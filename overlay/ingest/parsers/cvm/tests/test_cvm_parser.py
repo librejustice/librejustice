@@ -854,3 +854,29 @@ def test_operative_text_without_numbered_articles_is_full_text():
     assert doc["articles"] == []
     assert doc["text"] == text
     assert doc["status"] == "revoked"
+
+
+@pytest.mark.parametrize("attachment", ["deli898site.htm", "deli898_consolidada.pdf"])
+def test_portal_deliberation_filename_variants(attachment):
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    root = "https://conteudo.cvm.gov.br/legislacao/deliberacoes/"
+    href = root + "anexos/0800/" + attachment
+    candidates = dict(sources._attachment_candidates([(href, "[DOC]", {})], root + "deli0800/deli898.html"))
+    assert href in candidates
+
+
+def test_portal_wrapper_summary_uses_act_content_only():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    html = """<html><title>Resolução CVM 30</title><div>Você está aqui:</div>
+    <h2>Resolução CVM 30</h2><section class="pull-left contentArticle">
+    <p>Tue May 11 10:00:00 BRT 2021</p><p>Dispõe sobre o dever de adequação.</p>
+    </section><div>Art. 1º Documento relacionado.</div></html>"""
+    doc = sources.build_normalized_document(
+        raw_bytes=html.encode(), capture_media_type="text/html", capture_role="act_record",
+        source_url="https://conteudo.cvm.gov.br/legislacao/resolucoes/resol030.html",
+        raw_html=html, manifest=_load_manifest(),
+    )
+    assert doc["availability"] == "metadata_only"
+    assert doc["text"] == "Dispõe sobre o dever de adequação."

@@ -222,8 +222,11 @@ def fetch_binary_cached(url: str, *, cache_dir: Path | None = None) -> bytes:
 class _CVMHtmlParser(HTMLParser):
     """Extract clean paragraphs, title, h2 headings, metadata paragraphs, and links from CVM HTML."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, act_content: bool = False) -> None:
         super().__init__(convert_charrefs=True)
+        self._act_content = act_content
+        self._section_depth = 0
+        self._past_act_body = False
         self.paragraphs: list[str] = []
         self.meta_paragraphs: list[str] = []
         self.titles: list[str] = []
@@ -249,6 +252,18 @@ class _CVMHtmlParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         attr_map = {k.lower(): (v or "") for k, v in attrs}
+
+        if self._past_act_body:
+            return
+        if t == "section" and self._act_content:
+            if self._section_depth:
+                self._section_depth += 1
+            elif "contentArticle" in attr_map.get("class", "").split():
+                self._flush()
+                self.paragraphs.clear()
+                self.meta_paragraphs.clear()
+                self.links.clear()
+                self._section_depth = 1
 
         if t == "title":
             self._in_title = True
@@ -287,6 +302,14 @@ class _CVMHtmlParser(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
+        if self._past_act_body:
+            return
+        if t == "section" and self._section_depth:
+            self._section_depth -= 1
+            if self._section_depth == 0:
+                self._flush()
+                self._past_act_body = True
+                return
         if t == "title" and self._in_title:
             self._in_title = False
             title_txt = re.sub(r"\s+", " ", html_lib.unescape("".join(self._title_buf))).strip()
@@ -337,6 +360,8 @@ class _CVMHtmlParser(HTMLParser):
             self._flush()
 
     def handle_data(self, data: str) -> None:
+        if self._past_act_body:
+            return
         if self._in_title:
             self._title_buf.append(data)
         if self._skip_stack:
@@ -368,8 +393,8 @@ class _CVMHtmlParser(HTMLParser):
         self._flush()
 
 
-def parse_html_structure(html_text: str) -> _CVMHtmlParser:
-    parser = _CVMHtmlParser()
+def parse_html_structure(html_text: str, *, act_content: bool = False) -> _CVMHtmlParser:
+    parser = _CVMHtmlParser(act_content=act_content)
     parser.feed(html_text)
     parser.close()
     parser.finish()
@@ -589,9 +614,9 @@ def extract_articles_from_text(text: str) -> tuple[str, list[dict[str, Any]]]:
 
 
 def extract_articles_from_html(html_text: str) -> tuple[str, list[dict[str, Any]], _CVMHtmlParser]:
-    parsed = parse_html_structure(html_text)
+    parsed = parse_html_structure(html_text, act_content=True)
     # A quoted provision on a detail page may belong to a different act.
-    full_text, articles = _extract_articles_from_paragraphs(parsed.paragraphs)
+    full_text, articles = _extract_articles_from_paragraphs(parsed.paragraphs, allow_quoted=False)
     return full_text, articles, parsed
 
 
@@ -975,7 +1000,7 @@ def build_normalized_document(
     has_consolidated_attachment: bool = False,
 ) -> dict[str, Any]:
     """Build a schema 1.1.0 normalized-document dict from CVM HTML/DOCX/PDF/JSON input."""
-    html_parsed = parse_html_structure(raw_html) if raw_html.strip() else None
+    html_parsed = parse_html_structure(raw_html, act_content=True) if raw_html.strip() else None
     titles: list[str] = []
     meta_paragraphs: list[str] = []
     if html_parsed is not None:
@@ -1208,7 +1233,8 @@ def _attachment_candidates(links: list[tuple[str, str, dict[str, str]]], base_ur
         # The wrapper also links cited acts, consultation documents and annex
         # excerpts. Only the wrapper's own numbered instrument supplies text.
         if not re.fullmatch(
-            re.escape(act_stem) + r"(?:consolid(?:ado|ada)?(?:_?atualiza[\w-]+|semmarcas|\d+)?|republicad[ao])?",
+            re.escape(act_stem)
+            + r"(?:_?consolid(?:ad[ao])?(?:_?atualiza[\w-]+|semmarcas\d*|\d+)?|republicad[ao]|site)?",
             path.stem,
         ):
             continue
