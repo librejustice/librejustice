@@ -39,3 +39,18 @@ signature date and act number. The parser keeps those records distinct using
 the official `idNorma` in a synthetic ID for each ambiguous record.
 Set `JL_CACHE_DIR` to a persistent directory to replay the same XML and HTML
 captures. Use a fresh cache directory to measure a new source snapshot.
+
+## Full inventory acquisition
+
+The public Baleg search endpoint publishes the official act URLs and resolves
+numbering complements omitted from the XML. Start or resume an acquisition with
+`python -m overlay.ingest.parsers.sp_estadual.acquire /persistent/alesp`.
+The directory holds compressed listing pages, a SQLite checkpoint per inventory
+ID, and compressed source responses addressed by SHA-256. The downloader checks
+the reported total against distinct IDs, follows official record details when
+the listing lacks a working URL, and keeps missing links separate from network
+errors. Use `--retry-errors` to reattempt transient failures. Start a separate
+directory when acquiring a newly published inventory snapshot.
+
+A captured HTTP response still requires normalization and identity checks before
+it counts as a full text.

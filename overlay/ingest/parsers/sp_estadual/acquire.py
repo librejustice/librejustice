@@ -1,0 +1,157 @@
+"""Resume acquisition of the official ALESP/Baleg inventory and linked source bytes."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+API = "https://baleg-api-prd.al.sp.gov.br"
+MAX_BYTES = 128 * 1024 * 1024
+
+
+def fetch_bytes(url):
+    for attempt in range(3):
+        try:
+            req = Request(url, headers={"User-Agent": "LibreJustice/1.0 (public legislation archive)",
+                                        "Accept-Encoding": "gzip"})
+            with urlopen(req, timeout=35) as response:
+                stream = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
+                raw = stream.read(MAX_BYTES + 1)
+            if not raw or len(raw) > MAX_BYTES:
+                raise ValueError("Empty or oversized source response")
+            return raw
+        except HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            retry = exc.headers.get("Retry-After", "")
+            time.sleep(int(retry) if retry.isdigit() else 2 ** attempt)
+        except (TimeoutError, URLError):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def atomic_gzip(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        name = tmp.name
+        try:
+            with gzip.GzipFile(fileobj=tmp, mode="wb", compresslevel=2, mtime=0) as out:
+                out.write(raw)
+            tmp.flush()
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+
+def discover(root, fetch=fetch_bytes):
+    root.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(root / "acquisition.sqlite")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("""CREATE TABLE IF NOT EXISTS acts(
+        id TEXT PRIMARY KEY, listing TEXT NOT NULL, state TEXT DEFAULT 'pending',
+        url TEXT, sha TEXT, fetched TEXT, error TEXT)""")
+    page = 0
+    while True:
+        path = root / "listing" / f"{page:04}.json.gz"
+        raw = gzip.open(path).read() if path.exists() else fetch(f"{API}/normas?page={page}&size=1000")
+        obj = json.loads(raw)
+        if obj["number"] != page or not obj["content"]:
+            raise ValueError(f"Incomplete official inventory page {page}")
+        with db:
+            db.executemany("INSERT OR IGNORE INTO acts(id,listing) VALUES(?,?)",
+                           [(str(r["idNorma"]), json.dumps(r, ensure_ascii=False)) for r in obj["content"]])
+        if not path.exists():
+            atomic_gzip(path, raw)
+        page += 1
+        if page == obj["totalPages"]:
+            break
+    count = db.execute("SELECT COUNT(*) FROM acts").fetchone()[0]
+    if count != obj["totalElements"]:
+        raise ValueError(f"Inventory changed while paging: {count} unique IDs vs {obj['totalElements']}")
+    return db
+
+
+def source_urls(record):
+    urls = []
+    for key in ("urlTextoAtualizado", "urlIntegraAtualizada", "urlIntegraListaPesquisa", "urlIntegraOriginal"):
+        url = record.get(key)
+        if not url or url in urls:
+            continue
+        parts = urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.hostname and parts.hostname.endswith(".sp.gov.br"):
+            urls.append(url)
+    return urls
+
+
+def retrieve(root, row, fetch):
+    act_id, listing = row
+    record = json.loads(listing)
+    urls = source_urls(record)
+    tried = set()
+    used = ""
+    try:
+        for detail in (False, True):
+            if detail:
+                payload = fetch(f"{API}/norma/{act_id}")
+                record = json.loads(payload)
+                if str(record["idNorma"]) != act_id:
+                    raise ValueError("Official detail identifies a different act")
+                atomic_gzip(root / "detail" / act_id[-2:] / f"{act_id}.json.gz", payload)
+                urls = source_urls(record)
+            for used in urls:
+                if used in tried:
+                    continue
+                tried.add(used)
+                try:
+                    raw = fetch(used)
+                except HTTPError as exc:
+                    if exc.code in (404, 410):
+                        continue
+                    raise
+                digest = hashlib.sha256(raw).hexdigest()
+                path = root / "blobs" / digest[:2] / (digest + ".gz")
+                if not path.exists():
+                    atomic_gzip(path, raw)
+                return ("captured", used, digest, datetime.now(timezone.utc).isoformat(), None, act_id)
+        return ("unavailable" if tried else "no_link", used, None, None, None, act_id)
+    except (OSError, ValueError, KeyError) as exc:
+        return ("error", used, None, None, str(exc), act_id)
+
+
+def acquire(root, db, *, workers=6, fetch=fetch_bytes, limit=None):
+    query = "SELECT id,listing FROM acts WHERE state='pending' ORDER BY rowid"
+    pending = db.execute(query + (" LIMIT ?" if limit is not None else ""), (limit,) if limit is not None else ())
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while batch := pending.fetchmany(workers * 4):
+            for result in pool.map(lambda row: retrieve(root, row, fetch), batch):
+                with db:
+                    db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=?", result)
+    return dict(db.execute("SELECT state,COUNT(*) FROM acts GROUP BY state"))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("--workers", type=int, choices=range(1, 17), default=6)
+    cli.add_argument("--limit", type=int)
+    cli.add_argument("--retry-errors", action="store_true")
+    args = cli.parse_args()
+    db = discover(args.directory)
+    if args.retry_errors:
+        with db:
+            db.execute("UPDATE acts SET state='pending' WHERE state='error'")
+    print(acquire(args.directory, db, workers=args.workers, limit=args.limit), flush=True)
+
+
+if __name__ == "__main__":
+    main()
