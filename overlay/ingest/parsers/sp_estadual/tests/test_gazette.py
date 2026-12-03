@@ -27,9 +27,16 @@ def test_a_gazette_page_held_for_review_is_viewable_but_does_not_claim_the_whole
     with sqlite3.connect(tmp_path / "acquisition.sqlite") as db:
         db.execute("CREATE TABLE acts(state,listing,url,sha,fetched,id)")
         db.execute("INSERT INTO acts VALUES('no_link','{}',NULL,NULL,NULL,'101')")
-        db.execute("CREATE TABLE gazette_records(id,url,sha,fetched)")
-        db.execute("INSERT INTO gazette_records VALUES('101','https://www.imprensaoficial.com.br/page',?, '2026-12-03')",(sha,))
+        db.execute("CREATE TABLE gazette_records(id,url,sha,fetched,excerpt)")
+        db.execute("INSERT INTO gazette_records VALUES('101','https://www.imprensaoficial.com.br/page',?, '2026-12-03',NULL)",(sha,))
     manifest = inspect(tmp_path, "101", tmp_path / "reader")
     assert manifest["coverage"] == "gazette_page_only"
     assert not manifest["all_source_files_archived"]
     assert (tmp_path / "reader/0000.pdf").read_bytes() == raw
+    with sqlite3.connect(tmp_path / "acquisition.sqlite") as db:
+        db.execute("UPDATE acts SET state='captured', sha=?", (sha,))
+        db.execute("UPDATE gazette_records SET excerpt='Decisão delimitada.'")
+    bounded = inspect(tmp_path, "101", tmp_path / "bounded")
+    assert bounded["coverage"] == "verified_gazette_excerpt"
+    assert bounded["files"][0]["scope"] == "gazette_page"
+    assert (tmp_path / "bounded" / bounded["verified_excerpt"]["file"]).read_text() == "Decisão delimitada."

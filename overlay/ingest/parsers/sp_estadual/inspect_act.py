@@ -20,15 +20,16 @@ def inspect(root, act_id, destination):
         if not row:
             raise ValueError("Unknown ALESP idNorma")
         state, listing, url, sha, stamp = row
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        page = db.execute("SELECT url,sha,fetched,excerpt FROM gazette_records WHERE id=? AND sha IS NOT NULL",
+                          (act_id,)).fetchone() if "gazette_records" in tables else None
         coverage = "act_source"
-        if state != "captured":
-            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            page = db.execute("SELECT url,sha,fetched FROM gazette_records WHERE id=? AND sha IS NOT NULL",
-                              (act_id,)).fetchone() if "gazette_records" in tables else None
-            if not page:
-                raise ValueError(f"The official act response has not been captured: {state}")
-            url, sha, stamp = page
-            coverage = "gazette_page_only"
+        excerpt = None
+        if page and (state != "captured" or page[1] == sha):
+            url, sha, stamp, excerpt = page
+            coverage = "verified_gazette_excerpt" if excerpt else "gazette_page_only"
+        elif state != "captured":
+            raise ValueError(f"The official act response has not been captured: {state}")
         blob = f"blobs/{sha[:2]}/{sha}.gz"
         with gzip.open(root / blob) as source:
             raw = source.read()
@@ -64,11 +65,19 @@ def inspect(root, act_id, destination):
             name = f"{row['sequence']:04d}.{suffix}"
             (stage / name).write_bytes(payload)
             row["file"] = name
+            if row["sequence"] == 0 and coverage != "act_source":
+                row["scope"] = "gazette_page"
             preview = (f'<img loading="lazy" src="{name}" alt="Anexo {row["sequence"]}">'
                        if row["media_type"].startswith("image/") else "")
             view.append(f'<li><a href="{name}">Arquivo {row["sequence"]}</a> · <a href="{link}">Fonte oficial</a>{preview}</li>')
         manifest = {"idNorma": act_id, "inventory_record": json.loads(listing), "coverage": coverage,
                     "all_source_files_archived": coverage == "act_source" and all(r.get("file") for r in ordered), "files": ordered}
+        if excerpt:
+            body = excerpt.encode()
+            (stage / "ato.txt").write_bytes(body)
+            manifest["verified_excerpt"] = {"file": "ato.txt", "sha256": hashlib.sha256(body).hexdigest(),
+                                             "source_sequence": 0, "method": "bounded_gazette_segment"}
+            view.insert(0, '<li><a href="ato.txt">Texto da decisão identificada</a></li>')
         (stage / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
         (stage / "index.html").write_text('<!doctype html><html lang="pt-BR"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width"><style>img{display:block;max-width:100%;height:auto}'

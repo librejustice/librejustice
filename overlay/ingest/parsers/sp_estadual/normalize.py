@@ -14,7 +14,7 @@ import subprocess
 import unicodedata
 from urllib.parse import urlsplit, parse_qs
 
-from .acquire import database_path
+from .acquire import database_path, linked_ficha
 from .alesp import parse_act_html
 
 
@@ -26,14 +26,36 @@ MONTHS = "janeiro fevereiro marco abril maio junho julho agosto setembro outubro
 
 
 def title_match(body, kind, number, iso_date):
-    year, month, day = iso_date.split("-")
-    title = fold(body).replace(".", "")
+    year, month, day = map(int, iso_date.split("-"))
     kind = r"[ .-]+".join(re.escape(t) for t in fold(kind).split("."))
-    pattern = (r"\b" + kind + r"\s+(?:n\w*\s*)?" + re.escape(str(number)) +
-               r"\s*,?\s*(?:de\s+)?0?" + str(int(day)) + r"\s+de\s+" + MONTHS[int(month)-1] +
-               r"\s+de\s+" + year + r"\b")
-    found = re.search(pattern, title)
-    return found.group(0) if found else None
+    heading = re.compile(r"^" + kind + r"\s+(?:n(?:o|umero)?\s*)?(\d+(?:-[a-z]+)?)\s*,?\s+"
+                         r"(?:de\s+)?(\d{1,2})(?:o)?\s+(?:de\s+)?([a-z]+)\s+de\s+(\d{4})[.;]?$")
+    lines = [fold(line).replace(".", "") for line in body.splitlines() if line.strip()]
+    for i, line in enumerate(lines):
+        for candidate in (line, " ".join(lines[i:i + 2])):
+            match = heading.fullmatch(candidate)
+            if match:
+                # A law that subsequently cites or reproduces another law stays
+                # identified by its own first signed heading.
+                if (match[1], int(match[2]), match[3], int(match[4])) != (
+                    str(number).lower(), day, MONTHS[month - 1], year
+                ):
+                    return None
+                return candidate
+    return None
+
+
+def contradictory_heading(title, doc):
+    title = fold(title).replace(".", "")
+    kind = r"[ .-]+".join(re.escape(t) for t in fold(doc["doc_type"]).split("."))
+    label = re.match(r"^" + kind + r"\s+(?:n(?:o|umero)?\s*)?(\d+)\b", title)
+    if label and doc["number"].isdigit() and int(label[1]) != int(doc["number"]):
+        return True
+    signed = re.search(r"\b(\d{1,2})\s+de\s+([a-z]+)\s+de\s+(\d{4})\b", title)
+    if signed and signed[2] in MONTHS:
+        date = f"{int(signed[3]):04}-{MONTHS.index(signed[2]) + 1:02}-{int(signed[1]):02}"
+        return date != doc["date"]
+    return False
 
 
 class ActBody(HTMLParser):
@@ -64,7 +86,7 @@ class ActBody(HTMLParser):
         if self.started:
             path = (attr.get("src") or attr.get("data") or attr.get("href") or "").strip()
             if path and (tag in {"img", "object", "embed", "iframe"} or
-                         (tag == "a" and re.search(r'\.(pdf|jpe?g|png|tiff?)(?:$|[?#])', path, re.I))):
+                         (tag == "a" and re.search(r'\.(pdf|jpe?g|png|gif|webp|tiff?|docx?|xlsx?|xlsm|csv|ods|odt|rtf|zip)(?:$|[?#])', path, re.I))):
                 self.attachments.append(path)
             if tag in {"p", "br", "div", "tr", "td", "h1", "h2", "h3", "li"}:
                 self.body.append("\n")
@@ -107,8 +129,10 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
             html = raw.decode("windows-1252")
         body = ActBody()
         body.feed(html)
-        if not body.complete or body.id != base["id_norma"] or not body.heading:
+        if not body.complete or linked_ficha(raw) != base["id_norma"] or not body.heading:
             raise ValueError("html_identity_or_completeness_unverified")
+        if contradictory_heading(" ".join(body.heading), base):
+            raise ValueError("html_heading_conflicts_with_inventory")
         if body.attachments and attachment_text is None:
             raise ValueError("linked_content_requires_extraction")
         title = " ".join("".join(body.heading).split())
@@ -180,6 +204,7 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
 def enriched(root, documents):
     db = sqlite3.connect(f"{database_path(root).resolve().as_uri()}?mode=ro", uri=True, timeout=60)
     try:
+        db.execute("BEGIN")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for doc in documents:
             updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables)
