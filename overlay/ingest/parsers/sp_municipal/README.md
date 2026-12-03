@@ -34,3 +34,5 @@ Both `overlay.ingest.parsers.sp_municipal` and `overlay.ingest.parsers.sp_munici
 - `count_inventory(raw_input, manifest) -> int | None`
 - `count_index(manifest) -> int | None`
 - `resolve_article_at(doc, article_num, as_of) -> dict[str, Any]`
+
+The default refresh inventories the Prefeitura search results for the enacted act types in the manifest. It uses the portal’s 100-row page size and splits publication-date ranges when the portal caps a count at 10,000. A missing page, a repeated range, or a mismatch with the reported total fails the refresh. Records collected from search listings carry the listing’s SHA-256 and remain metadata-only. The core set and the dated-lookup act in `index_count_query.full_text_ids` are hydrated from official act pages, following the publisher’s consolidated edition when available. Set `index_count_query.fetch_all_acts` to true to retrieve the individual texts for the whole inventory.

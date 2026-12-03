@@ -60,8 +60,8 @@ def test_capped_result_set_is_partitioned_by_publication_date(monkeypatch):
             return page("1 - 1 de 2", ["/leis/lei-truncated"])
         return page("1", [f"/leis/lei-{start[:2]}"])
 
-    urls = catalogue.act_urls("https://example.org/busca", date(2020, 1, 1), date(2020, 1, 2), fetch)
-    assert list(urls) == ["https://example.org/leis/lei-01", "https://example.org/leis/lei-02"]
+    rows = catalogue.entries("https://example.org/busca", date(2020, 1, 1), date(2020, 1, 2), fetch)
+    assert [row.url for row in rows] == ["https://example.org/leis/lei-01", "https://example.org/leis/lei-02"]
 
 
 def test_spelled_out_artigo_in_budget_decree():

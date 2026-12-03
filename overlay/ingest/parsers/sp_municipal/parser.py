@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import http.client
 import json
@@ -329,13 +330,20 @@ def _extract_editorial_notes(text: str) -> tuple[str, list[str]]:
 
 
 def _fetch_bytes(url: str, timeout: float = 30.0) -> bytes:
+    target = urllib.parse.urlsplit(url)
+    form = None
+    if target.netloc == urllib.parse.urlsplit(DEFAULT_BASE_URL).netloc and target.path.startswith("/busca"):
+        # The published page-size selector POSTs the active search fields.
+        form = (target.query + "&limite=100").encode("ascii")
     req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "JusticaLivre-Overlay/1.1 (+https://librejustice.org)"},
+        url, data=form,
+        headers={"User-Agent": "JusticaLivre-Overlay/1.1 (+https://librejustice.org)", "Accept-Encoding": "gzip"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read()
+            if data.startswith(b"\x1f\x8b"):
+                data = gzip.decompress(data)
     except (
         urllib.error.HTTPError,
         urllib.error.URLError,
@@ -1608,9 +1616,39 @@ def _parse_catalogue_url_or_html(
         nxt_cat.close()
         if not nxt_cat.has_search_results:
             raise IncompleteInventoryError(f"Catalogue page missing search-results container: {nxt_url}")
+        if not nxt_cat.act_links:
+            raise IncompleteInventoryError(f"Catalogue continuation without result rows: {nxt_url}")
         _collect_from_page(nxt_cat, nxt_url)
 
     return _fetch_catalogue_acts(act_urls, manifest)
+
+
+def _fetch_live_inventory(entries: Iterable[catalogue.Entry], manifest: dict[str, Any]) -> InventoryResult:
+    query = manifest.get("index_count_query", {})
+    hydrate = set(manifest.get("core_set", [])) | set(query.get("full_text_ids", []))
+    act_urls = []
+    metadata = []
+    failures = []
+    retrieved = now_iso_utc()
+    for entry in entries:
+        doc_type, number, signed = _extract_slug_metadata(entry.url)
+        urn = _infer_urn_from_url(entry.url)
+        if query.get("fetch_all_acts") or urn in hydrate or not urn:
+            act_urls.append(entry.url)
+            continue
+        metadata.append({
+            "id": urn, "source_id": SOURCE_ID, "jurisdiction": JURISDICTION,
+            "doc_type": doc_type, "number": number, "date": signed,
+            "title": entry.title, "text": entry.title, "articles": [],
+            "availability": "metadata_only", "consolidated": False, "status": "unknown",
+            "licence": manifest["licence_note"], "source_url": entry.url,
+            "fetched_at": retrieved, "schema_version": SCHEMA_VERSION,
+            "capture": {"sha256": entry.digest, "role": "inventory", "media_type": "text/html", "retrieved_at": retrieved},
+        })
+    full = _fetch_catalogue_acts(act_urls, manifest)
+    metadata.extend(full.documents)
+    failures.extend(full.failures)
+    return InventoryResult(len(metadata) + len(failures), metadata, failures)
 
 
 def _fetch_catalogue_acts(act_urls: Iterable[str], manifest: dict[str, Any]) -> InventoryResult:
@@ -1802,8 +1840,8 @@ def parse_inventory(
 
         if raw_input == DEFAULT_BASE_URL + "/busca":
             end = date.fromisoformat(now_iso_utc()[:10])
-            urls = catalogue.act_urls(raw_input, date.min, end, _fetch_bytes)
-            return _fetch_catalogue_acts(urls, manifest)
+            entries = catalogue.entries(raw_input, date.min, end, _fetch_bytes)
+            return _fetch_live_inventory(entries, manifest)
 
         if raw_input.startswith(("http://", "https://")):
             raw_bytes = _fetch_bytes(raw_input)

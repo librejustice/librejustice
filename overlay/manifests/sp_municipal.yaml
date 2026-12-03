@@ -22,6 +22,9 @@ core_set:
   - urn:jl:sp_municipal:lei:2017-05-09;16642
 index_count_query:
   catalogue_base: https://legislacao.prefeitura.sp.gov.br
+  fetch_all_acts: false
+  full_text_ids:
+    - urn:jl:sp_municipal:lei:2002-07-17;13392
   doc_types:
     - lei_organica
     - lei
