@@ -99,3 +99,20 @@ def test_dated_original_catalogue_retains_full_facsimile_without_transcription(t
     assert list((tmp_path / "facsimiles").rglob("*.json"))
     with pytest.raises(ValueError, match="confirm"):
         archive.prove({**ROW, "date": "2002-07-18"}, "13392", url, pdf, captures)
+
+
+def test_changed_archived_original_blocks_atomic_publication(tmp_path):
+    import gzip
+    from overlay.ingest.parsers.sp_municipal.acquire import acquire
+    inventory = tmp_path / "inventory.jsonl"
+    inventory.write_text(json.dumps(ROW) + "\n")
+    output = tmp_path / "full.jsonl"
+    options = dict(inventory=inventory, state=tmp_path / "state", output=output,
+                   manifest=MANIFEST, workers=1, fetch=lambda _: ACT.read_bytes())
+    acquire(**options)
+    output.write_text("prior publication")
+    [capture] = list((tmp_path / "state/captures").rglob("*.gz"))
+    capture.write_bytes(gzip.compress(b"other response"))
+    with pytest.raises(ValueError, match="digest"):
+        acquire(**options)
+    assert output.read_text() == "prior publication"

@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 import fcntl
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -112,9 +113,19 @@ def acquire(*, inventory, state, output, manifest, workers, fetch=parser._fetch_
         report.update(db.execute("SELECT status,COUNT(*) FROM acts GROUP BY status"))
         errors = db.execute("SELECT id,error FROM acts WHERE status='failed' ORDER BY id")
         _write_lines(state / "failures.jsonl", (json.dumps({"id": k, "error": e}).encode() for k, e in errors))
+        def verified_lines(rows):
+            for (body,) in rows:
+                line = zlib.decompress(body)
+                doc = json.loads(line)
+                with gzip.open(captures.path(doc["source_url"]), "rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                if digest != doc["capture"]["sha256"]:
+                    raise ValueError(f"Original capture digest changed for {doc['id']}")
+                yield line
+
         if not report["pending"] and not report["failed"]:
             texts = db.execute("SELECT body FROM acts ORDER BY id")
-            _write_lines(output, (zlib.decompress(body) for (body,) in texts))
+            _write_lines(output, verified_lines(texts))
         return report
 
 

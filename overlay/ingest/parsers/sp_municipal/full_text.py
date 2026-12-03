@@ -18,10 +18,13 @@ class Captures:
         self.directory = directory
         self.fetch = fetch
 
-    def read(self, url: str) -> bytes:
+    def path(self, url: str) -> Path:
         key = hashlib.sha256(url.encode()).hexdigest()
-        directory = self.directory / key[:2]
-        path = directory / (key + ".gz")
+        return self.directory / key[:2] / (key + ".gz")
+
+    def read(self, url: str) -> bytes:
+        path = self.path(url)
+        directory = path.parent
         if path.exists():
             return gzip.decompress(path.read_bytes())
         data = self.fetch(url)
