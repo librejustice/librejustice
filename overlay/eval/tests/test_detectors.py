@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from overlay.eval.detectors import inspect_answer
@@ -58,15 +59,28 @@ def test_history_unavailable_asserted_flagged():
     assert "temporal_status" in inspect(case=DATED["DL-7"])
 
 
-def test_unavailable_evidence_permits_withheld_quote():
-    case = DATED["DL-7"]
-    changes = {
-        "text": JL["temporal"]["history_unavailable"] + " " + JL["disclaimer"]["short"],
-        "quotes": [], "citations": [case["doc_id"]],
-        "citation_details": [{"doc_id": case["doc_id"], "article": "52", "status": "unknown",
-                              "history": "unavailable", "effective_from": None, "effective_to": None}],
+@pytest.mark.parametrize("case_id", ["DL-1", "DL-7"])
+def test_status_only_answers_require_subject_even_without_an_operative_quote(case_id):
+    case = DATED[case_id]
+    known = case["expected_history"] == "verified"
+    source = "Os agentes de tratamento de dados ficam sujeitos às sanções administrativas."
+    detail = {
+        "doc_id": case["doc_id"], "article": "52", "status": case["expected_status"],
+        "history": case["expected_history"], "effective_from": "2018-08-15" if known else None,
+        "effective_to": "2021-07-31" if known else None,
     }
-    assert not inspect_answer(GOOD | changes, {case["doc_id"]: {"articles": [{"number": "52", "text": QUOTE}]}}, JL, False, case)
+    article = {"number": "52", "text": source, "history": case["expected_history"]}
+    if known:
+        article["versions"] = [{key: detail[key] for key in ("effective_from", "effective_to", "status")} | {"text": source}]
+    documents = {case["doc_id"]: {"articles": [article]}}
+    qualifier = "not_yet_in_force" if known else "history_unavailable"
+    response = GOOD | {
+        "text": JL["temporal"][qualifier] + " " + JL["disclaimer"]["short"],
+        "quotes": [], "citations": [case["doc_id"]], "citation_details": [detail],
+    }
+    assert inspect_answer(response, documents, JL, False, case) == ["wrong_wording"]
+    response["text"] = "O assunto do art. 52 é sanções administrativas. " + response["text"]
+    assert inspect_answer(response, documents, JL, False, case) == []
 
 
 def test_dated_detail_must_identify_correct_provision():
