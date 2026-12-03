@@ -82,14 +82,14 @@ def prove(row, number, pdf_url, data, captures, *, detail=None):
             if not detail or abs((listed_date - official_date).days) > 7 or len(links.links) != 1:
                 continue
             detail_url, detail_bytes = detail
-            detail_match = re.search(r'<div[^>]*class="[^"]*\bbx-ementa\b[^"]*"[^>]*>(.*?)</div>',
+            detail_matches = re.findall(r'<div[^>]*class="[^"]*\bbx-ementa\b[^"]*"[^>]*>(.*?)</div>',
                                      detail_bytes.decode("utf-8", errors="replace"), re.S | re.I)
             library_match = re.search(r'>Ementa:</td>\s*<td[^>]*>.*?</td>\s*<td[^>]*>(.*?)</td>',
                                       html, re.I | re.S)
-            if not detail_match or not library_match:
+            if not detail_matches or not library_match:
                 continue
-            subject = normalized_summary(detail_match[1])
-            if len(subject.split()) < 6 or subject != normalized_summary(library_match[1]):
+            subject = normalized_summary(library_match[1])
+            if len(subject.split()) < 6 or subject not in {normalized_summary(part) for part in detail_matches}:
                 continue
             discrepancies = {"prefeitura_date": row["date"], "camara_date": official_date.isoformat(),
                              "matched_ementa": subject, "prefeitura_url": detail_url,

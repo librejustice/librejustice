@@ -157,7 +157,7 @@ def test_date_disagreement_needs_matching_independent_subject_and_pdf(tmp_path):
     record = (f'<td>LEI Nº 13.392 16/07/2002 (<a href="{url}">texto original</a>)</td>'
               '<td>Ementa:</td><td> </td><td>Dispõe sobre o vencimento mensal dos motoristas.</td>').encode()
     captures = full_text.Captures(tmp_path / "captures", lambda _: record)
-    detail = b'<div class="bx-ementa customStyle">DISPOE SOBRE O VENCIMENTO MENSAL DOS MOTORISTAS.</div>'
+    detail = b'<div class="bx-ementa">Correlacoes</div><div class="bx-ementa customStyle">DISPOE SOBRE O VENCIMENTO MENSAL DOS MOTORISTAS.</div>'
     receipt = archive.prove(ROW, "13392", url, pdf, captures, detail=(SOURCE, detail))
     assert receipt["camara_date"] == "2002-07-16"
     assert receipt["prefeitura_date"] == "2002-07-17"
