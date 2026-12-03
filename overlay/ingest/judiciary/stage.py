@@ -54,7 +54,7 @@ def stage(directory, metadata, url, output):
     with (output / "stj.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         for row in json.loads(read(metadata)):
-            writer.writerow([f"stj-br/{int(row['SeqDocumento'])}", row["tipoDocumento"],
+            writer.writerow([f"stj-br-{int(row['SeqDocumento'])}", row["tipoDocumento"],
                              row["processo"], row["dataPublicacao"], url])
 
 

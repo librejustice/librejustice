@@ -29,8 +29,8 @@ pub struct SiteCourt {
 pub const SITE_COURTS: [SiteCourt; 20] = [
     SiteCourt {
         source: "stj-br",
-        jurisdiction_type: "STJ",
-        code: "br_stj",
+        jurisdiction_type: "COUR_CASSATION",
+        code: "br_cour_cassation_stj",
         label: "Superior Tribunal de Justiça",
         place: "geo:BR",
     },

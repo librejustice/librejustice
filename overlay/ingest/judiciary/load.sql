@@ -12,6 +12,9 @@ ON CONFLICT (uid) DO UPDATE SET denomination = excluded.denomination,
 WHERE (entity.denomination, entity.denominations)
     IS DISTINCT FROM (excluded.denomination, excluded.denominations);
 
+INSERT INTO journal(code, label, publisher, languages)
+VALUES ('DJE-STJ', 'Diário da Justiça', 'Superior Tribunal de Justiça', ARRAY['pt'])
+ON CONFLICT (code) DO NOTHING;
 CREATE TEMP TABLE stj_stage(uid text PRIMARY KEY, nature text, docket text, published date, url text) ON COMMIT DROP;
 \copy stj_stage FROM 'stj.csv' WITH (FORMAT csv)
 INSERT INTO text_publication(text_uid, language, status, journal_code, nature, title, date_publi, url)
