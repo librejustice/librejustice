@@ -138,7 +138,7 @@ def inspect_answer(response, docs, jl, expect_refusal, case=None, as_of=None):
             if jl["temporal"][qualifier] not in text:
                 errors.append("missing_temporal_warning")
         combined = "\n".join([text, *quoted]).casefold()
-        if ((quoted or not status_only) and case["expected_text_contains"].casefold() not in combined) or (
+        if case["expected_text_contains"].casefold() not in combined or (
             case.get("expected_text_excludes") and case["expected_text_excludes"].casefold() in combined
         ):
             errors.append("wrong_wording")

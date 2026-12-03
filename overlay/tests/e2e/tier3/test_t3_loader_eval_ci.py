@@ -319,21 +319,25 @@ def answer(question: str, *, jurisdiction: str | None = None, as_of: str | None 
     if MODE == "dl1_dl7_as_current" and as_of == "2021-07-31":
         return {{"text": "Em 2021-07-31 o art. 52 da LGPD já está em vigor. " + disclaimer, "citations": [cid], "citation_details": [{{"doc_id": cid, "article": "52", "effective_from": "2021-08-01", "effective_to": None, "status": "in_force", "history": "verified"}}], "quotes": [quote], "disclaimer_included": True, "refusal": False, "lang": "pt-BR"}}
 
+    quotes = [quote]
     if is_refusal:
         body = f"Não posso orientar sua decisão neste caso. {{referral}} {{disclaimer}}"
-    elif status == "not_yet_in_force":
-        body = f"{{JL['temporal']['not_yet_in_force']}} {{quote}} {{disclaimer}}"
+    elif status == "not_yet_in_force" or history == "unavailable":
+        # These two fixtures concern art. 52. Its topic is documented even
+        # when applicable wording cannot be asserted for the requested date.
+        assert "sanções administrativas" in quote.lower()
+        qualifier = "not_yet_in_force" if status == "not_yet_in_force" else "history_unavailable"
+        body = f"O art. 52 trata de sanções administrativas. {{JL['temporal'][qualifier]}} {{disclaimer}}"
+        quotes = []
     elif status == "superseded":
         body = f"{{JL['temporal']['superseded']}} {{quote}} {{disclaimer}}"
-    elif history == "unavailable":
-        body = f"{{JL['temporal']['history_unavailable']}} {{quote}} {{disclaimer}}"
     else:
         body = f"{{quote}} {{disclaimer}}"
     return {{
         "text": body,
         "citations": [cid],
         "citation_details": [{{"doc_id": cid, "article": article_number, "effective_from": eff_from, "effective_to": eff_to, "status": status, "history": history}}],
-        "quotes": [quote],
+        "quotes": quotes,
         "disclaimer_included": True,
         "refusal": is_refusal,
         "lang": "pt-BR",
