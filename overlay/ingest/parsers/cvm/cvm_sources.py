@@ -1042,7 +1042,9 @@ def build_normalized_document(
     )
     if articles or operative_body or signed_body:
         availability = "full_text"
-        text_val = full_text if articles else extracted_text.strip()
+        # An annex can quote articles after the enacting decision. Keep the
+        # complete extracted instrument alongside the navigable article list.
+        text_val = extracted_text.strip() or full_text
         consolidated = _is_consolidated_doc(
             url=source_url,
             titles=titles,

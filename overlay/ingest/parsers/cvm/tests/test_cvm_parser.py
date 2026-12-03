@@ -919,3 +919,19 @@ def test_spelled_out_article_headings():
 
     _, articles = sources.extract_articles_from_text("Artigo 7º O pedido de registro será instruído com documentos.")
     assert [a["number"] for a in articles] == ["7"]
+
+
+def test_quoted_annex_article_does_not_replace_operative_decision():
+    from overlay.ingest.parsers.cvm import cvm_sources as sources
+
+    text = (
+        "DELIBERAÇÃO CVM Nº 601, DE 7 DE OUTUBRO DE 2009\n"
+        "DELIBEROU:\nI - aprovar e tornar obrigatória a Interpretação Técnica ICPC 08.\n"
+        "ANEXO\n“Art. 202. Os acionistas têm direito de receber o dividendo obrigatório.”"
+    )
+    doc = sources.build_normalized_document(
+        raw_bytes=text.encode(), capture_media_type="application/pdf", capture_role="original_text",
+        manifest=_load_manifest(), source_url=sources.CVM_BASE_URL+"deliberacoes/deli0600/deli601.html",
+        extracted_text=text,
+    )
+    assert doc["text"] == text
