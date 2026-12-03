@@ -17,6 +17,10 @@ def _should_gap_fill(manifest: dict[str, Any]) -> bool:
     return True
 
 
+def _dedup_core_set(manifest: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(str(urn) for urn in (manifest.get("core_set") or [])))
+
+
 def _parse_json_payload(payload: Any, manifest: dict[str, Any]) -> Iterable[dict[str, Any]]:
     if isinstance(payload, dict) and "records" in payload and isinstance(payload["records"], list):
         for rec in payload["records"]:
@@ -86,10 +90,11 @@ def _parse_path(path: Path, manifest: dict[str, Any]) -> Iterable[dict[str, Any]
 
 
 def _parse_tarball(tar_path: Path, manifest: dict[str, Any]) -> Iterable[dict[str, Any]]:
+    legalize_br._validate_tar_gz(tar_path)
     emitted_ids: set[str] = set()
     if _should_gap_fill(manifest):
-        for urn in manifest.get("core_set", []):
-            doc = official_sources.fetch_and_parse_urn(str(urn), manifest)
+        for urn in _dedup_core_set(manifest):
+            doc = official_sources.fetch_and_parse_urn(urn, manifest)
             emitted_ids.add(doc["id"])
             yield doc
 
@@ -208,13 +213,14 @@ def parse_inventory(
         docs = list(parse(raw_input, manifest))
         return InventoryResult(inventory_count=len(docs), documents=docs, failures=[])
 
+    legalize_br._validate_tar_gz(tar_path)
+
     documents: list[dict[str, Any]] = []
     failures: list[FailedRecord] = []
     skip_ids: set[str] = set()
 
     if _should_gap_fill(manifest):
-        for raw_urn in manifest.get("core_set", []):
-            urn = str(raw_urn)
+        for urn in _dedup_core_set(manifest):
             skip_ids.add(urn)
             try:
                 doc = official_sources.fetch_and_parse_urn(urn, manifest)
@@ -248,8 +254,8 @@ def count_inventory(
         return len(list(parse(raw_input, manifest)))
     ids = legalize_br.collect_tarball_ids(tar_path, manifest)
     if _should_gap_fill(manifest):
-        for urn in manifest.get("core_set", []):
-            ids.add(str(urn))
+        for urn in _dedup_core_set(manifest):
+            ids.add(urn)
     return len(ids)
 
 
@@ -264,6 +270,6 @@ def count_index(manifest: dict[str, Any]) -> int | None:
     except IncompleteInventoryError as exc:
         raise ValueError(str(exc)) from exc
     if _should_gap_fill(manifest):
-        for urn in manifest.get("core_set", []):
-            ids.add(str(urn))
+        for urn in _dedup_core_set(manifest):
+            ids.add(urn)
     return len(ids)

@@ -50,7 +50,7 @@ _MONTHS_PT: dict[str, int] = {
 
 _ART_START_RE = re.compile(
     r"^(?:Art|ART)\.?\s*"
-    r"(?P<num>(?:l(?=\d)|\d)(?:\d{0,2}(?:\.\d{3})+|\d*))"
+    r"(?P<num>(?:[lL](?=\d)|\d)(?:\d{0,2}(?:\.\d{3})+|\d*))"
     r"(?P<ord>[ºo°])?"
     r"(?P<suffix>(?:-[A-Za-z]+)*)"
     r"(?P<rest>.*)$"
@@ -146,7 +146,8 @@ def _match_article_start(para: str, *, allow_quoted: bool = False) -> str | None
     rest = m.group("rest") or ""
 
     if rest.startswith("."):
-        pass
+        if re.match(r"^\.\d", rest):
+            return None
     elif rest == "" or rest[0].isspace():
         after = rest.lstrip()
         if after:
@@ -171,8 +172,10 @@ def _classify_heading(para: str) -> tuple[int, str] | None:
     if len(para) > 220 or not _HEADING_RE.match(para):
         return None
     upper = _strip_accents_upper(para)
-    if upper.startswith(("PREAMBULO", "ATO DAS DISPOSICOES")):
+    if upper.startswith("PREAMBULO"):
         return (0, "PREAMBULO")
+    if upper.startswith("ATO DAS DISPOSICOES"):
+        return (0, "ATO_DAS_DISPOSICOES")
     if upper.startswith("PARTE"):
         return (1, "PARTE")
     if upper.startswith("LIVRO"):
@@ -218,6 +221,8 @@ def _extract_articles_from_paragraphs(
         heading_info = _classify_heading(para)
         if heading_info is not None:
             rank, kind = heading_info
+            if rank >= 1:
+                heading_stack = [item for item in heading_stack if item[1] != "PREAMBULO"]
             if kind in {"PARTE", "LIVRO"}:
                 existing_idx = next(
                     (idx for idx, (_, existing_kind, _) in enumerate(heading_stack) if existing_kind == kind),
@@ -502,7 +507,7 @@ def _extract_dou_publication_date(html_or_text: str) -> str | None:
 _COMMENCEMENT_LINE_RE = re.compile(
     r"^\s*(?:[IVXLCDM]+(?:-[A-Za-z]+)?)\s*[-–]\s*"
     r"dia\s+(\d{1,2})[ºo°]?\s+de\s+([a-zç]+)\s+de\s+(\d{4})\s*,\s*"
-    r"quanto\s+aos?\s+arts?\.?\s*([^;\n]+)",
+    r"quanto\s+aos?\s+arts?\.?\s*(.+?)(?=;|\n|\.\s*\(|$)",
     re.IGNORECASE,
 )
 _AMENDING_NOTE_RE = re.compile(
@@ -668,16 +673,28 @@ def parse_camara_html_document(
 
     lower_html = html_text.lower()
     name_hint = (source_path.name.lower() if source_path else "") + " " + (source_url or "").lower()
+    head_lines_no_nav = [
+        p
+        for p in paragraphs[:30]
+        if p.strip().lower() not in {"veja também:", "publicação original"}
+    ]
+    head_repub_lower = "\n".join(head_lines_no_nav).lower()
+    is_normaatualizada_hint = (
+        "normaatualizada" in name_hint
+        and "republicacao" not in name_hint
+        and "publicacaooriginal" not in name_hint
+    )
     is_republicacao = (
         "republicacao" in name_hint
         or "publicacaooriginal" in name_hint
-        or "republicação" in head_plain.lower()
-        or "publicação original" in head_plain.lower()
+        or "republicação" in head_repub_lower
+        or (not is_normaatualizada_hint and "publicação original" in head_repub_lower)
     )
     has_consolidation_markers = (
         "normaatualizada" in name_hint
         or "updated" in name_hint
         or "com redação dada pela" in lower_html
+        or "(redação dada pela" in lower_html
         or "acrescido pela" in lower_html
         or "acrescida pela" in lower_html
         or "revogado pela" in lower_html
@@ -774,11 +791,12 @@ def parse_senado_document(
     if not urn or not LEXML_URN_RE.fullmatch(urn):
         urn = f"urn:lex:br:federal:{doc_type or 'lei'}:{doc_date or '1900-01-01'};{number or '0'}"
 
+    raw_norma_nome = (ident.findtext("normaNome") if ident is not None else None) or ""
     title = (
-        (ident.findtext("normaNome") if ident is not None else None)
+        raw_norma_nome.strip()
         or str(payload.get("title") or "").strip()
-        or f"{doc_type} {number}"
-    ).strip()
+        or f"{doc_type or 'lei'} {number or '0'}"
+    )
     ementa = (doc_el.findtext("ementa") if doc_el is not None else None) or ""
     ementa = ementa.strip()
 
@@ -928,8 +946,12 @@ def resolve_article_at(
     as_of: str,
 ) -> dict[str, Any]:
     """Resolve an article's text, temporal status, history, and evidence as of YYYY-MM-DD."""
-    if not DATE_RE.fullmatch(as_of):
+    if not isinstance(as_of, str) or not DATE_RE.fullmatch(as_of):
         raise ValueError(f"Invalid as_of date (expected YYYY-MM-DD): {as_of!r}")
+    try:
+        date.fromisoformat(as_of)
+    except ValueError as exc:
+        raise ValueError(f"Invalid as_of date (expected YYYY-MM-DD): {as_of!r}") from exc
 
     target_num = _normalize_article_query(article_num)
     matched_art: dict[str, Any] | None = None
