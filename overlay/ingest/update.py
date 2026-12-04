@@ -173,6 +173,21 @@ def refresh_source(args, source):
                 if result.returncode:
                     raise RuntimeError("Unfinished federal annex inventory")
                 pointer(folder, "with-annexes", output)
+            if source == "cvm":
+                from overlay.ingest.parsers.cvm.annexes import audit
+                from overlay.ingest.parsers.cvm.archive_annexes import collect
+
+                cache = Path(env.get("JL_CACHE_DIR") or "/tmp/jl_cache") / "cvm"
+                archive = folder / "annex-archive"
+                output = folder / ("annex-snapshot-" + uuid4().hex)
+                output.mkdir()
+                inventory = output / "cvm.jsonl"
+                shutil.copyfile(folder / "cvm.jsonl", inventory)
+                collect(inventory, cache, archive)
+                summary = audit(inventory, cache, output / "reports/cvm-annexes.jsonl",
+                                archive, folder / "reports/cvm.json")
+                receipt["steps"].append({"cvm_annex_inventory": summary, "exit": 0})
+                pointer(folder, "with-annexes", output)
             receipt["state"] = "finished"
         except Exception as error:
             receipt.update(state="failed", error=str(error))
@@ -227,8 +242,8 @@ def source_rows(args, source, stage):
             previous_report = json.loads(previous.read_text())
             if previous_report.get("baseline_sha256") == digest(args.baseline / "sp_estadual.jsonl"):
                 path = (args.root / "latest/sp_estadual.jsonl").resolve()
-    elif source == "federal" and (args.root / "workers/federal/with-annexes/federal.jsonl").is_file():
-        path = (args.root / "workers/federal/with-annexes/federal.jsonl").resolve()
+    elif source in {"federal", "cvm"} and (args.root / "workers" / source / "with-annexes" / f"{source}.jsonl").is_file():
+        path = (args.root / "workers" / source / "with-annexes" / f"{source}.jsonl").resolve()
     elif (args.root / "workers" / source / f"{source}.jsonl").is_file():
         path = args.root / "workers" / source / f"{source}.jsonl"
     else:

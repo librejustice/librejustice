@@ -118,6 +118,8 @@ def audit_doc(doc, cache, originals, attachments):
         receipt["publisher_page_sha256"] = sha(wrapper)
         for href, label in annex_links(wrapper.read_bytes(), url).items():
             saved = attachments.get((doc["id"], href))
+            if saved and saved.get("publisher_page_sha256") != receipt["publisher_page_sha256"]:
+                gaps.append({"reason": "annex_capture_page_unverified", "url": href})
             if saved:
                 assets.append(saved)
             else:
@@ -138,6 +140,8 @@ def audit(inventory, cache, output, archive=None, report_template=None):
             filename = record["filename"]
             if Path(filename).name != filename or sha(archive / filename) != record["sha256"]:
                 raise ValueError(f"Invalid archived annex: {filename}")
+            if record.get("text_sha256") != sha((archive / filename).with_suffix(".txt")):
+                raise ValueError(f"Invalid extracted annex text: {filename}")
             attachments[(record["uid"], record["url"])] = record
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
