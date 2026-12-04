@@ -66,3 +66,5 @@ A Câmara PDF whose own heading matches the inventory act type, number and full 
 When a text remains unresolved, the worker follows the Prefeitura act's published details link. Where the publisher lists a source reference, `<state>/locators/<first two hex>/<SHA-256 of inventory ID>.json` preserves its exact publication reference, dates, subject, original metadata URL and hashed HTML. A locator supports archival research and never increments facsimile or full-text coverage.
 
 Portuguese OCR saves each completed page under `<state>/transcriptions`, keyed by the original PDF SHA-256 and the OCR recipe/engine version. An interrupted long scan resumes at the first missing page. OCR text is a machine transcription awaiting review and the original PDF is preserved.
+
+Historical scans with large raster pages and an invisible PDF text layer are transcribed from the images using Portuguese OCR. The older scanner's hidden OCR may contain legible headings alongside corrupted statutory text. Visible publisher text layers and newly generated OCR carry separate provenance labels.

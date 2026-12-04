@@ -389,3 +389,26 @@ def test_separate_heading_ocr_supplies_identity_and_preserves_source_transcripti
     doc = full_text.resolve(ROW, MANIFEST, captures)
     assert doc["original_facsimile"]["heading_text"].startswith("LEI Nº 13.392")
     assert "13.39H" in doc["text"]
+
+
+def test_large_raster_with_invisible_text_is_an_ocr_scan():
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+    from overlay.ingest.parsers.sp_municipal import pdf_text
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=600, height=800)
+    image = DictionaryObject({NameObject("/Subtype"): NameObject("/Image"),
+                              NameObject("/Width"): NumberObject(2000), NameObject("/Height"): NumberObject(3000)})
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/scan"): writer._add_object(image)})})
+    stream = DecodedStreamObject()
+    stream.set_data(b"q /scan Do Q BT 3 Tr (invisible transcription) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    buf = BytesIO()
+    writer.write(buf)
+    assert pdf_text.has_hidden_ocr(buf.getvalue())
+    stream.set_data(b"q /scan Do Q BT 0 Tr (visible publisher text) Tj ET")
+    buf = BytesIO()
+    writer.write(buf)
+    assert not pdf_text.has_hidden_ocr(buf.getvalue())

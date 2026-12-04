@@ -4,12 +4,32 @@ import gzip
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from pypdf import PdfReader
+
+
+def has_hidden_ocr(data):
+    """A nonprinting PDF text layer on a raster scan is itself an OCR transcript."""
+    pdf = PdfReader(io.BytesIO(data))
+    for page in pdf.pages:
+        resources = page.get("/Resources")
+        objects = resources.get_object().get("/XObject") if resources else None
+        if not objects:
+            continue
+        if not any(obj.get_object().get("/Subtype") == "/Image"
+                   and int(obj.get_object().get("/Width", 0)) >= 800
+                   and int(obj.get_object().get("/Height", 0)) >= 800
+                   for obj in objects.get_object().values()):
+            continue
+        contents = page.get_contents()
+        if contents is not None and re.search(rb"\b3\s+Tr\b", contents.get_data()):
+            return True
+    return False
 
 
 def embedded(data):

@@ -45,7 +45,7 @@ def _initialize(db, inventory):
 
 
 def _audit_saved_pdf_boundaries(db):
-    check = "bound-volume-act-extent-and-transcription-v2"
+    check = "bound-volume-act-extent-and-transcription-v3"
     db.execute("CREATE TABLE IF NOT EXISTS snapshot_checks(name TEXT PRIMARY KEY)")
     if db.execute("SELECT 1 FROM snapshot_checks WHERE name=?", (check,)).fetchone():
         return
@@ -54,7 +54,8 @@ def _audit_saved_pdf_boundaries(db):
         doc = json.loads(zlib.decompress(body))
         if doc["capture"]["media_type"] != "application/pdf":
             continue
-        if not doc.get("transcription", {}).get("method"):
+        transcription = doc.get("transcription", {})
+        if not transcription.get("method") or (transcription["method"] == "embedded_text" and not transcription.get("quality")):
             reprocess.append((key,))
             continue
         try:

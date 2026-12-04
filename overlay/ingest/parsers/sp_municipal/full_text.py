@@ -214,7 +214,10 @@ def resolve(row, manifest, captures):
             catalogue = None
             if evidence:
                 catalogue = archive.prove(row, published_number(row), url, data, captures, evidence=evidence)
-            for method, extract in (("embedded_text", pdf_text.embedded), ("Portuguese OCR", pdf_text.scanned)):
+            methods = [("Portuguese OCR", pdf_text.scanned)]
+            if not pdf_text.has_hidden_ocr(data):
+                methods.insert(0, ("embedded_text", pdf_text.embedded))
+            for method, extract in methods:
                 try:
                     if method == "Portuguese OCR" and not catalogue:
                         try:
@@ -250,8 +253,8 @@ def resolve(row, manifest, captures):
                     if catalogue:
                         doc["original_facsimile"] = catalogue
                     doc["transcription"] = {"method": method, "pages": len(pages)}
-                    if method == "Portuguese OCR":
-                        doc["transcription"]["quality"] = "machine_transcription_unreviewed"
+                    doc["transcription"]["quality"] = ("machine_transcription_unreviewed" if method == "Portuguese OCR"
+                                                       else "publisher_text_layer_unreviewed")
                     return doc
                 except Exception as exc:
                     errors.append(f"{url} ({method}): {exc}")
