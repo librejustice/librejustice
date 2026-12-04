@@ -35,31 +35,38 @@ def camara(link):
     return None
 
 
-def collect(archive, identifier):
+def collect(archive, identifier, previous=None):
     body = {"id": identifier, "sources": [], "assets": [], "errors": []}
 
-    def visit(url):
-        raw, media = acquire(url)
-        body["sources"].append(dict(source_url=url, media_type=media, **blob(archive, raw)))
-        return raw
+    prior = {r["source_url"]: r for kind in ("sources", "assets") for r in (previous or {}).get(kind, [])}
+
+    def visit(url, kind):
+        current = prior.get(url)
+        if current:
+            raw = (archive / current["capture_path"]).read_bytes()
+            if digest(raw) != current["sha256"]:
+                raise ValueError("Alternative source bytes disagree with receipt")
+        else:
+            raw, media = acquire(url)
+            current = dict(source_url=url, media_type=media, **blob(archive, raw))
+        body[kind].append(current)
+        return raw, current
 
     try:
-        lexml = visit("https://www.lexml.gov.br/urn/" + identifier)
+        lexml, _ = visit("https://www.lexml.gov.br/urn/" + identifier, "sources")
         catalogues = {camara(url) for url in links(lexml) if camara(url) and "-norma-" in url}
         if not catalogues:
             body["errors"].append("no_camara_catalogue")
         for catalogue in sorted(catalogues):
-            evidence = visit(catalogue)
+            evidence, _ = visit(catalogue, "sources")
             # Câmara names attachment files after the act, preserving its record key.
             prefix = catalogue.rsplit("-norma-", 1)[0] + "-"
             for href in links(evidence):
                 asset_url = urljoin(catalogue, href)
                 if not asset_url.startswith(prefix) or not re.search(r"anex[oa]|tabela|mapa", asset_url[len(prefix):], re.I):
                     continue
-                raw, media = acquire(asset_url)
-                item = dict(source_url=asset_url, media_type=media, **blob(archive, raw))
-                body["assets"].append(item)
-                machine = extract(raw, media)
+                raw, item = visit(asset_url, "assets")
+                machine = extract(raw, item["media_type"])
                 if machine:
                     item["machine_transcription"] = blob(archive, machine.encode())
     except Exception as error:
@@ -79,9 +86,10 @@ def main():
 
     def capture(identifier):
         path = state / (digest(identifier.encode()) + ".json")
-        if path.exists() and not args.retry:
+        previous = json.loads(path.read_text()) if path.exists() else None
+        if previous and (not args.retry or not previous["errors"]):
             return
-        result = collect(args.archive, identifier)
+        result = collect(args.archive, identifier, previous)
         temp = path.with_suffix(".tmp")
         temp.write_text(json.dumps(result, ensure_ascii=False))
         temp.replace(path)
