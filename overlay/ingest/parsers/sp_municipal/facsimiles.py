@@ -8,7 +8,37 @@ import json
 from pathlib import Path
 import sqlite3
 
-from overlay.ingest.parsers.sp_municipal import archive, full_text, parser
+from overlay.ingest.parsers.sp_municipal import archive, full_text, parser, pdf_text
+
+
+def printed_original(row, detail, captures):
+    url = full_text.archive_url(row)
+    if not url:
+        raise ValueError("No official original PDF candidate")
+    data = captures.read(url)
+    if not data.startswith(b"%PDF-"):
+        raise ValueError("Original candidate does not supply PDF bytes")
+    embedded = pdf_text.embedded(data)
+    cached = pdf_text.cached_scan(data, captures.directory.parent / "transcriptions")
+    for method, pages in (("embedded_text", embedded), ("Portuguese OCR", cached)):
+        if not pages:
+            continue
+        printed = full_text.pdf_heading(pages[0])
+        evidence = {}
+        if not printed:
+            derived = full_text.printed_number_and_closing(pages, embedded[0] if embedded else "")
+            if derived:
+                printed, evidence = derived
+        try:
+            receipt = full_text.confirm_printed(row, url, data, pages, printed, detail, captures, method, evidence)
+        except ValueError:
+            continue
+        if receipt:
+            if evidence:
+                receipt.update(evidence)
+                archive.save_receipt(captures, "facsimiles", receipt)
+            return receipt
+    raise ValueError("No independently matching original title and date")
 
 
 def original(row, captures):
@@ -25,9 +55,12 @@ def original(row, captures):
         except ValueError:
             try:
                 url, evidence = archive.lookup(row, number, captures, detail=detail, any_year=True)
-            except ValueError:
-                archive.publication_locator(row, detail, captures)
-                raise
+            except ValueError as catalogue_error:
+                try:
+                    return printed_original(row, detail, captures)
+                except (OSError, ValueError, parser.IncompleteInventoryError) as printed_error:
+                    archive.publication_locator(row, detail, captures)
+                    raise ValueError(f"{catalogue_error}; {printed_error}") from printed_error
     data = captures.read(url)
     if not data.startswith(b"%PDF-"):
         raise ValueError(f"Officially catalogued URL did not supply a PDF: {url}")
@@ -68,6 +101,9 @@ def run(*, ledger, state, workers=2, limit=None, through_year=None, retry_unveri
                 hashed = hashlib.sha256(key.encode()).hexdigest()
                 receipt = state / "facsimiles" / hashed[:2] / (hashed + ".json")
                 if receipt.is_file():
+                    if previous.get(key) == "unverified":
+                        with db:
+                            db.execute("UPDATE jobs SET status='captured',error=NULL WHERE id=?", (key,))
                     continue
                 row = primary.execute("SELECT item FROM acts WHERE rowid=? AND status!='full_text'", (position,)).fetchone()
                 if not row:

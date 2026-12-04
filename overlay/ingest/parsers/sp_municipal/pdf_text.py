@@ -49,6 +49,21 @@ def _ocr_profile():
     return hashlib.sha256(("por-gray-2400-v1:" + version).encode()).hexdigest()[:16]
 
 
+def cached_scan(data, cache_dir):
+    """Read a finished Portuguese transcription without running OCR."""
+    digest = hashlib.sha256(data).hexdigest()
+    prefix = cache_dir / digest[:2] / digest
+    if not prefix.is_dir() or not shutil.which("tesseract"):
+        return []
+    directory = prefix / _ocr_profile()
+    count = len(PdfReader(io.BytesIO(data)).pages)
+    try:
+        return [gzip.decompress((directory / f"{n:06}.txt.gz").read_bytes()).decode("utf-8")
+                for n in range(1, count + 1)]
+    except (FileNotFoundError, gzip.BadGzipFile, EOFError, UnicodeDecodeError):
+        return []
+
+
 def scanned(data, cache_dir=None):
     if not shutil.which("pdftoppm") or not shutil.which("tesseract"):
         raise ValueError("scanned original requires pdftoppm and Portuguese tesseract")

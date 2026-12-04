@@ -261,6 +261,20 @@ def prefeitura_urls(row):
     return f"{parser.DEFAULT_BASE_URL}/{slug}/consolidado", f"{parser.DEFAULT_BASE_URL}/leis/{slug}"
 
 
+def confirm_printed(row, url, data, pages, printed, detail, captures, method, evidence):
+    from overlay.ingest.parsers.sp_municipal import archive
+    if not printed or printed[:2] != (row["doc_type"], published_number(row)):
+        return None
+    if printed[2] != row["date"]:
+        scoped = isolate_act("\n\n".join(pages), row, {"camara_date": printed[2]})
+        receipt = archive.prove(row, published_number(row), url, data, captures, detail=detail, pdf_identity=printed,
+                                printed_text=scoped, any_year=printed[2][:4] != row["date"][:4])
+    else:
+        kind = "printed_number_and_issuer_date" if evidence and "printed_issuer_closing" in evidence else "official_pdf_heading"
+        receipt = archive.retain(row, url, data, captures, {"identity_method": kind, "heading_transcription": method})
+    return receipt
+
+
 def resolve(row, manifest, captures):
     errors = []
     detail = None
@@ -323,20 +337,11 @@ def resolve(row, manifest, captures):
                         if printed and printed[:2] == (row["doc_type"], published_number(row)):
                             header_evidence = {"heading_recipe": "Portuguese OCR 3600px top quarter, psm 6",
                                                "heading_text": header.strip()}
-                    if not catalogue and printed and printed[:2] == (row["doc_type"], published_number(row)) and printed[2] != row["date"]:
+                    if not catalogue:
                         try:
-                            scoped = isolate_act("\n\n".join(pages), row, {"camara_date": printed[2]})
-                            catalogue = archive.prove(row, published_number(row), url, data, captures,
-                                                     detail=detail, pdf_identity=printed, printed_text=scoped,
-                                                     any_year=printed[2][:4] != row["date"][:4])
+                            catalogue = confirm_printed(row, url, data, pages, printed, detail, captures, method, header_evidence)
                         except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
                             errors.append(f"Câmara and PDF identity: {exc}")
-                    if not catalogue and printed == (
-                            row["doc_type"], published_number(row), row["date"]):
-                        catalogue = archive.retain(row, url, data, captures, {
-                            "identity_method": ("printed_number_and_issuer_date" if header_evidence and
-                                                "printed_issuer_closing" in header_evidence else "official_pdf_heading"),
-                            "heading_transcription": method})
                     if catalogue and header_evidence:
                         catalogue.update(header_evidence)
                         archive.save_receipt(captures, "facsimiles", catalogue)

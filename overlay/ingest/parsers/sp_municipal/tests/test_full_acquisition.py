@@ -513,3 +513,18 @@ def test_nineteenth_century_title_number_and_dated_issuer_are_linked():
     assert evidence["printed_number_line"] == "LEI N. 7"
     assert full_text.printed_number_and_closing([body + "\nLEI N. 8"]) is None
     assert full_text.printed_number_and_closing([body.split("Intendencia")[0]]) is None
+
+
+def test_facsimile_pass_accepts_publisher_pdf_that_self_identifies_an_unlisted_act(tmp_path, monkeypatch):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import facsimiles, full_text, pdf_text
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    url = full_text.archive_url(ROW)
+    cap = full_text.Captures(tmp_path / "captures", lambda u: buf.getvalue() if u == url else b"<html>Absent</html>")
+    monkeypatch.setattr(pdf_text, "embedded", lambda _: ["LEI Nº 13.392 DE 17 DE JULHO DE 2002"])
+    result = facsimiles.original(ROW, cap)
+    assert result["source_url"] == url and result["identity_method"] == "official_pdf_heading"
