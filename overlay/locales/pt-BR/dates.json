@@ -1,0 +1,76 @@
+{
+  "months": [
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro"
+  ],
+  "months_short": [
+    "jan.",
+    "fev.",
+    "mar.",
+    "abr.",
+    "maio",
+    "jun.",
+    "jul.",
+    "ago.",
+    "set.",
+    "out.",
+    "nov.",
+    "dez."
+  ],
+  "weekdays": [
+    "seg",
+    "ter",
+    "qua",
+    "qui",
+    "sex",
+    "sáb",
+    "dom"
+  ],
+  "from": "De",
+  "to": "Até",
+  "date": "Data",
+  "month": "Mês",
+  "year": "Ano",
+  "date_format": "dd/mm/aaaa",
+  "typed_label": {
+    "kind": "fn",
+    "params": ["label"],
+    "template": "{label} (dia/mês/ano)"
+  },
+  "clear": {
+    "kind": "fn",
+    "params": ["label"],
+    "template": "Limpar {label}"
+  },
+  "out_of_span": {
+    "kind": "fn",
+    "params": ["first", "last"],
+    "template": "A busca aceita datas de {first} a {last}."
+  },
+  "undated": "—",
+  "short_date": {
+    "kind": "fn",
+    "params": ["year", "month", "day"],
+    "template": "{day} de {month_short} de {year}"
+  },
+  "long_date": {
+    "kind": "fn",
+    "params": ["year", "month", "day"],
+    "template": "{day} de {month_name} de {year}"
+  },
+  "numeric_date": {
+    "kind": "fn",
+    "params": ["year", "month", "day"],
+    "template": "{day}/{month}/{year}"
+  }
+}

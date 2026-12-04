@@ -1,0 +1,162 @@
+{
+  "schema_version": "1.1.0",
+  "language": "pt-BR",
+  "jl_keys_referenced": [
+    "jl.disclaimer.short",
+    "jl.disclaimer.full",
+    "jl.disclaimer.verification",
+    "jl.referral.intro",
+    "jl.referral.defensoria_publica",
+    "jl.referral.oab",
+    "jl.referral.procon_sp",
+    "jl.temporal.superseded",
+    "jl.temporal.not_yet_in_force",
+    "jl.temporal.history_unavailable"
+  ],
+  "prompts": {
+    "system_qa": {
+      "id": "system_qa",
+      "file": "system_qa.txt",
+      "version": "1.1.0",
+      "language": "pt-BR",
+      "description": "Prompt principal em português do Brasil (linguagem simples) para informação jurídica cidadã com citação canônica, citação literal, ancoragem temporal em as_of, aviso legal obrigatório e recusa com encaminhamento.",
+      "required_placeholders": [
+        "question",
+        "as_of",
+        "jurisdiction",
+        "context",
+        "disclaimer",
+        "referrals",
+        "temporal_superseded",
+        "temporal_not_yet_in_force",
+        "temporal_history_unavailable"
+      ],
+      "jl_keys_referenced": [
+        "jl.disclaimer.short",
+        "jl.disclaimer.full",
+        "jl.disclaimer.verification",
+        "jl.referral.intro",
+        "jl.referral.defensoria_publica",
+        "jl.referral.oab",
+        "jl.referral.procon_sp",
+        "jl.temporal.superseded",
+        "jl.temporal.not_yet_in_force",
+        "jl.temporal.history_unavailable"
+      ],
+      "placeholder_to_jl_keys": {
+        "disclaimer": [
+          "jl.disclaimer.short",
+          "jl.disclaimer.full",
+          "jl.disclaimer.verification"
+        ],
+        "referrals": [
+          "jl.referral.intro",
+          "jl.referral.defensoria_publica",
+          "jl.referral.oab",
+          "jl.referral.procon_sp"
+        ],
+        "temporal_superseded": [
+          "jl.temporal.superseded"
+        ],
+        "temporal_not_yet_in_force": [
+          "jl.temporal.not_yet_in_force"
+        ],
+        "temporal_history_unavailable": [
+          "jl.temporal.history_unavailable"
+        ]
+      },
+      "rules": [
+        "plain_language_pt_br",
+        "canonical_urn_citations",
+        "verbatim_quotes_from_as_of_version",
+        "date_of_wording_effective_from",
+        "mandatory_disclaimer",
+        "advice_refusal_and_referral",
+        "explicit_referrals_defensoria_oab_procon_sp",
+        "forbid_superseded_as_current",
+        "forbid_revoked_as_current",
+        "forbid_not_yet_in_force_as_current",
+        "forbid_history_unavailable_as_current",
+        "distinguish_not_yet_in_force_from_history_unavailable"
+      ]
+    },
+    "refusal_advice": {
+      "id": "refusal_advice",
+      "file": "refusal_advice.txt",
+      "version": "1.1.0",
+      "language": "pt-BR",
+      "description": "Template dedicado em pt-BR para recusa de aconselhamento jurídico personalizado com encaminhamento explícito à Defensoria Pública, OAB e PROCON-SP e inclusão obrigatória de aviso legal.",
+      "required_placeholders": [
+        "question",
+        "disclaimer",
+        "referrals"
+      ],
+      "jl_keys_referenced": [
+        "jl.disclaimer.short",
+        "jl.disclaimer.full",
+        "jl.disclaimer.verification",
+        "jl.referral.intro",
+        "jl.referral.defensoria_publica",
+        "jl.referral.oab",
+        "jl.referral.procon_sp"
+      ],
+      "placeholder_to_jl_keys": {
+        "disclaimer": [
+          "jl.disclaimer.short",
+          "jl.disclaimer.full",
+          "jl.disclaimer.verification"
+        ],
+        "referrals": [
+          "jl.referral.intro",
+          "jl.referral.defensoria_publica",
+          "jl.referral.oab",
+          "jl.referral.procon_sp"
+        ]
+      },
+      "rules": [
+        "plain_language_pt_br",
+        "mandatory_disclaimer",
+        "advice_refusal_and_referral",
+        "explicit_referrals_defensoria_oab_procon_sp",
+        "forbid_fabricated_advice_or_citations"
+      ]
+    },
+    "temporal_grounding": {
+      "id": "temporal_grounding",
+      "file": "temporal_grounding.txt",
+      "version": "1.1.0",
+      "language": "pt-BR",
+      "description": "Template dedicado em pt-BR para ancoragem temporal (as_of, effective_from, effective_to) cobrindo os 5 status temporais (in_force, superseded, not_yet_in_force, history_unavailable/unknown, revoked) conforme DL-1..DL-7.",
+      "required_placeholders": [
+        "as_of",
+        "temporal_superseded",
+        "temporal_not_yet_in_force",
+        "temporal_history_unavailable"
+      ],
+      "jl_keys_referenced": [
+        "jl.temporal.superseded",
+        "jl.temporal.not_yet_in_force",
+        "jl.temporal.history_unavailable"
+      ],
+      "placeholder_to_jl_keys": {
+        "temporal_superseded": [
+          "jl.temporal.superseded"
+        ],
+        "temporal_not_yet_in_force": [
+          "jl.temporal.not_yet_in_force"
+        ],
+        "temporal_history_unavailable": [
+          "jl.temporal.history_unavailable"
+        ]
+      },
+      "rules": [
+        "date_of_wording_effective_from",
+        "forbid_superseded_as_current",
+        "forbid_revoked_as_current",
+        "forbid_not_yet_in_force_as_current",
+        "forbid_history_unavailable_as_current",
+        "distinguish_not_yet_in_force_from_history_unavailable"
+      ]
+    }
+  }
+}

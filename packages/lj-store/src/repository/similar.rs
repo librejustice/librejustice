@@ -465,11 +465,18 @@ mod tests {
 
     #[test]
     fn notable_partial_indexes_hold_the_legs_literal() {
-        for sql in [
-            include_str!("../../migrations/0478_idx_decisions_notable_articles.sql"),
-            include_str!("../../migrations/0479_chunks_vec_notable.sql"),
-        ] {
-            assert!(sql.contains(&format!("WHERE publication_codes && {};", notable_array())));
+        let release = include_str!("../../migrations/0512_release_2026_12_01.sql");
+        for index in ["idx_decisions_notable_articles", "chunks_vec_notable"] {
+            let ddl = release
+                .split_once(&format!(
+                    "CREATE INDEX CONCURRENTLY IF NOT EXISTS {index} ON "
+                ))
+                .expect("index in release migration")
+                .1
+                .split_once(';')
+                .expect("terminated index DDL")
+                .0;
+            assert!(ddl.ends_with(&format!("WHERE publication_codes && {}", notable_array())));
         }
     }
 

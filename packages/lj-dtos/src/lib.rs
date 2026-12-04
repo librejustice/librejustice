@@ -1303,6 +1303,15 @@ pub struct LawArticleVersion {
 /// The place a reader resolves on when the URL names none.
 pub const DEFAULT_READER_PLACE: &str = "FR-M";
 
+/// Optional place for an unscoped request entering the overlay.
+pub const OVERLAY_READER_PLACE: Option<&str> = if BRAZIL_OVERLAY { Some("BR") } else { None };
+
+/// Set JL_OVERLAY=1 for both the server and hydration builds.
+pub const BRAZIL_OVERLAY: bool = match option_env!("JL_OVERLAY") {
+    Some(value) => matches!(value.as_bytes(), b"1"),
+    None => false,
+};
+
 /// A jurisdiction a reader can hold to: its code in the addresses, its name, and
 /// the seat roots its scope covers (`FR`, `EU`, `INTL.CEDH`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1311,6 +1320,17 @@ pub struct ReaderJurisdiction {
     pub code: String,
     pub label: String,
     pub seats: Vec<String>,
+}
+
+/// Brazil's overlay indexes norms even when the decision store has no Brazilian courts.
+pub fn include_overlay_jurisdiction(known: &mut Vec<ReaderJurisdiction>) {
+    if BRAZIL_OVERLAY && !known.iter().any(|entry| entry.code == "br") {
+        known.push(ReaderJurisdiction {
+            code: "br".into(),
+            label: "Brasil".into(),
+            seats: vec!["BR".into()],
+        });
+    }
 }
 
 /// The cookie holding the code of the jurisdiction a reader chose.

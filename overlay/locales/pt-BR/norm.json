@@ -1,0 +1,466 @@
+{
+  "article_n": {
+    "kind": "fn",
+    "params": ["num"],
+    "template": "Artigo {num}"
+  },
+  "article_of": {
+    "kind": "fn",
+    "params": ["num", "text"],
+    "template": "Artigo {num} — {text}"
+  },
+  "art_short": {
+    "kind": "fn",
+    "params": ["num"],
+    "template": "art. {num}"
+  },
+  "article_status": {
+    "kind": "match",
+    "params": ["status"],
+    "returns_option": true,
+    "arms": {
+      "VIGUEUR": "Em vigor",
+      "MODIFIE": "Alterado",
+      "ABROGE": "Revogado",
+      "PERIME": "Caducado",
+      "REMPLACE": "Substituído",
+      "TRANSFERE": "Transferido",
+      "DEPLACE": "Deslocado",
+      "ANNULE": "Anulado",
+      "DENONCE": "Denunciado",
+      "DISJOINT": "Desmembrado",
+      "VIGUEUR_DIFF": "Vigência diferida",
+      "ABROGE_DIFF": "Revogação diferida",
+      "MODIFIE_MORT_NE": "Alterado, nunca entrou em vigor"
+    },
+    "default": null
+  },
+  "read_from": "Lido a partir de",
+  "not_found_title": "Artigo não encontrado - Justiça Livre",
+  "no_version_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Nenhuma versão deste artigo em {day}"
+  },
+  "unknown_address": "Este endereço não designa nenhum local nem data conhecidos",
+  "see_in_force": "Ver a versão em vigor",
+  "gap_explained": {
+    "kind": "fn",
+    "params": ["status", "closed", "resumed"],
+    "template": "{status} em {closed}, o artigo volta a constar em {resumed}: não existia com este número na data consultada."
+  },
+  "gap_unexplained": {
+    "kind": "fn",
+    "params": ["closed", "resumed"],
+    "template": "O artigo existe antes e depois desta data, mas não possuímos nenhuma versão entre {closed} e {resumed}."
+  },
+  "version_before": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Versão anterior, de {day}"
+  },
+  "version_after": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Versão seguinte, de {day}"
+  },
+  "in_force_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Redação em vigor em {day}"
+  },
+  "wording_of": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Redação de {day}"
+  },
+  "since": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "desde {day}"
+  },
+  "article_expired": "Este artigo não está mais em vigor",
+  "version_expired": "Esta versão não está mais em vigor",
+  "in_force": "Em vigor",
+  "will_enter_into_force": "Este artigo entrará em vigor",
+  "will_be_modified": "Este artigo será alterado",
+  "neighbours": "Artigos vizinhos",
+  "article_versions": "Versões do artigo",
+  "back_to_in_force": "Voltar à versão em vigor",
+  "on_date": "Na data de",
+  "source_legi": "Base LEGI · DILA",
+  "source_jorf": "Diário Oficial · DILA",
+  "same_chapter": "No mesmo capítulo",
+  "text_unavailable": "Texto indisponível.",
+  "unofficial_translation": "Tradução não oficial",
+  "automatic_translation": "Tradução automática, não revisada",
+  "original_text": "Texto original",
+  "original_text_arabic": "Texto original (árabe)",
+  "original_text_in": {
+    "kind": "fn",
+    "params": ["lang"],
+    "template": "Texto original ({lang})"
+  },
+  "notes": "Notas",
+  "modifies": "Altera",
+  "creates": "Cria",
+  "repeals": "Revoga",
+  "preparatory_work": ", trabalhos preparatórios no Légifrance",
+  "parliamentary_work": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "Trabalhos parlamentares · {n}"
+  },
+  "places_and_more": {
+    "kind": "fn_arms",
+    "params": ["places", "more"],
+    "arms": {
+      "1": "{places} e mais 1 local",
+      "other": "{places} e mais {more} locais"
+    }
+  },
+  "at_this_date": "nesta data",
+  "today": "hoje",
+  "read_from_place": {
+    "kind": "fn",
+    "params": ["place"],
+    "template": "Local: {place} — "
+  },
+  "not_applicable_frozen": {
+    "kind": "fn",
+    "params": ["lead", "day"],
+    "template": "{lead}este artigo não se aplica nesse local: não estava em vigor em {day}, data em que a competência sobre a matéria passou à coletividade."
+  },
+  "not_applicable": {
+    "kind": "fn",
+    "params": ["lead", "when"],
+    "template": "{lead}este artigo não se aplica nesse local {when}."
+  },
+  "no_mention": {
+    "kind": "fn",
+    "params": ["lead"],
+    "template": "{lead}uma lei só se aplica nesse local se houver previsão expressa, e não foi encontrada menção que estenda este artigo."
+  },
+  "frozen": {
+    "kind": "fn",
+    "params": ["lead", "day"],
+    "template": "{lead}a matéria passou à competência local em {day}. O texto nacional permanece aplicável na redação dessa data enquanto não for substituído localmente: eis essa redação."
+  },
+  "outside_window": {
+    "kind": "fn",
+    "params": ["place", "when"],
+    "template": "Nenhuma versão conhecida deste artigo vigora {when} (local: {place})."
+  },
+  "applies_elsewhere": " Onde se aplica: ",
+  "by_rule": {
+    "kind": "fn",
+    "params": ["rule"],
+    "template": "Conforme a regra: «{rule}»"
+  },
+  "applies_in": {
+    "kind": "fn",
+    "params": ["lead", "places"],
+    "template": "{lead}Vigência territorial: {places}"
+  },
+  "since_clause": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": " desde {day}"
+  },
+  "start_undated": " (início sem data na fonte)",
+  "stops_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": ", deixa de vigorar em {day}"
+  },
+  "end_computed": " (término deduzido da versão seguinte)",
+  "by_source": {
+    "kind": "fn",
+    "params": ["clause"],
+    "template": "Conforme a fonte: «{clause}»"
+  },
+  "competing": {
+    "kind": "fn",
+    "params": ["place", "when"],
+    "template": "Várias versões vigoram {when} (local: {place}) e a fonte não indica qual prevalece. Também se aplica, em outra versão: "
+  },
+  "applies_in_short": {
+    "kind": "fn",
+    "params": ["place"],
+    "template": "vigência em: {place}"
+  },
+  "also_applies": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "aplica-se também em 1 outro local",
+      "other": "aplica-se também em {n} outros locais"
+    }
+  },
+  "metropole": "França metropolitana",
+  "overseas_identity": "Ultramar, identidade legislativa",
+  "overseas_specialty": "Ultramar, especialidade legislativa",
+  "other_states": "Outros Estados",
+  "other_version": "outra versão",
+  "filter_places": "Filtrar (ex. Mayotte…)",
+  "no_place_matches": "Nenhum local correspondente.",
+  "undetermined_date": "em data a definir",
+  "on_day": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "em {day}"
+  },
+  "in_force_from_to": {
+    "kind": "fn",
+    "params": ["start", "end"],
+    "template": "Em vigor de {start} a {end}"
+  },
+  "in_force_since": {
+    "kind": "fn",
+    "params": ["start"],
+    "template": "Em vigor desde {start}"
+  },
+  "compare_versions": "Comparar versões",
+  "versions": "Versões",
+  "initial_version": "Versão inicial",
+  "upcoming": "futura",
+  "by": "por ",
+  "related_articles": "Artigos relacionados",
+  "often_cited_with": "Frequentemente citado com",
+  "cited_together_in": {
+    "kind": "fn",
+    "params": ["decisions"],
+    "template": "Citados juntos em {decisions}"
+  },
+  "copy_reference": "Copiar referência",
+  "most_cited": "Artigos mais citados",
+  "cited_by": "Citado por",
+  "this_article": "este artigo",
+  "this_division": "esta divisão",
+  "cites_division_articles": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "cita 1 artigo da divisão",
+      "other": "cita {n} artigos da divisão"
+    }
+  },
+  "loading_decisions": "Carregando decisões…",
+  "citing_unavailable": {
+    "kind": "fn",
+    "params": ["error"],
+    "template": "Decisões citantes indisponíveis ({error})."
+  },
+  "no_citing_decision": {
+    "kind": "fn",
+    "params": ["subject"],
+    "template": "Ainda não foi identificada nenhuma decisão que cite {subject}."
+  },
+  "see_all_citing": {
+    "kind": "fn",
+    "params": ["subject"],
+    "template": "Ver todas as decisões que citam {subject}"
+  },
+  "cites_art_one": {
+    "kind": "fn",
+    "params": ["num"],
+    "template": "cita o art. {num}"
+  },
+  "cites_art_list": {
+    "kind": "fn",
+    "params": ["first", "last"],
+    "template": "cita os art. {first} e {last}"
+  },
+  "cites_art_more": {
+    "kind": "fn_arms",
+    "params": ["named", "more"],
+    "arms": {
+      "1": "cita os art. {named} e mais 1",
+      "other": "cita os art. {named} e mais {more}"
+    }
+  },
+  "invalid_article": "Referência de artigo inválida",
+  "invalid_section": "Referência de seção inválida",
+  "nothing_at_address": "Nenhum artigo nem divisão neste endereço",
+  "invalid_code": "Código inválido",
+  "norms": "Normas",
+  "code_not_found_title": "Código não encontrado - Justiça Livre",
+  "code_description": {
+    "kind": "fn",
+    "params": ["title", "articles"],
+    "template": "{title}: {articles} artigos. Texto consolidado, versões por data."
+  },
+  "year_n": {
+    "kind": "fn",
+    "params": ["year"],
+    "template": "ano {year}"
+  },
+  "undated": "sem data",
+  "data_sources": "Dados e fontes",
+  "n_articles": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "{n} artigos"
+  },
+  "last_modified_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Última alteração em {day}"
+  },
+  "signed_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Data de assinatura: {day}"
+  },
+  "published_in": {
+    "kind": "fn",
+    "params": ["issue"],
+    "template": "Publicação: {issue}"
+  },
+  "journal_name": {
+    "kind": "match",
+    "params": ["label"],
+    "returns_option": false,
+    "arms": {
+      "Bulletin officiel du canton du Valais": "Boletim Oficial do Cantão de Valais",
+      "Feuille officielle du canton de Berne": "Diário Oficial do Cantão de Berna",
+      "Feuille officielle du canton de Fribourg": "Diário Oficial do Cantão de Friburgo",
+      "Journal officiel de l'Union européenne": "Jornal Oficial da União Europeia",
+      "Moniteur belge": "Diário Oficial da Bélgica (Moniteur belge)",
+      "Moniteur belge (Communauté et Région flamandes)": "Diário Oficial da Bélgica (Comunidade e Região Flamenga)",
+      "Moniteur belge (Communauté française)": "Diário Oficial da Bélgica (Comunidade Francesa)",
+      "Moniteur belge (Communauté germanophone)": "Diário Oficial da Bélgica (Comunidade Germanófona)",
+      "Moniteur belge (Région de Bruxelles-Capitale, COCOM et COCOF)": "Diário Oficial da Bélgica (Região de Bruxelas-Capital, COCOM e COCOF)",
+      "Moniteur belge (Région wallonne)": "Diário Oficial da Bélgica (Região da Valônia)",
+      "Recueil officiel du droit fédéral": "Coletânea Oficial do Direito Federal"
+    },
+    "default": "{label}"
+  },
+  "nor": {
+    "kind": "fn",
+    "params": ["nor"],
+    "template": "NOR: {nor}"
+  },
+  "jo_text": "Texto no Diário Oficial · Légifrance",
+  "text_will_change": "Esta norma será alterada",
+  "text_repealed": "Esta norma está revogada.",
+  "text_heading": "Texto",
+  "pub_notice": "Nota explicativa",
+  "pub_summary": "Resumo",
+  "pub_visas": "Preâmbulo",
+  "pub_text": "Texto publicado",
+  "pub_signatories": "Signatários",
+  "pub_preparatory": "Trabalhos preparatórios",
+  "search_in_code": "Pesquisar neste código",
+  "search_in_code_placeholder": "Pesquisar neste código…",
+  "loading_toc": "Carregando o sumário…",
+  "toc_unavailable": {
+    "kind": "fn",
+    "params": ["error"],
+    "template": "Sumário indisponível ({error})."
+  },
+  "full_text": "Texto integral",
+  "toc": "Sumário",
+  "text_plan": "Estrutura do texto",
+  "n_art": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "{n} art."
+  },
+  "read": "Ler",
+  "loading": "Carregando…",
+  "contents": "Sumário",
+  "section_not_found_title": "Seção não encontrada - Justiça Livre",
+  "section_description": {
+    "kind": "fn",
+    "params": ["title", "text"],
+    "template": "{title}, {text}. Leitura contínua dos artigos da divisão, texto consolidado em vigor."
+  },
+  "section_count": {
+    "kind": "fn_arms",
+    "params": ["in_force", "repealed"],
+    "arms": {
+      "1_0": "1 artigo em vigor",
+      "other_0": "{in_force} artigos em vigor",
+      "other_1": "{in_force} em vigor, 1 revogado",
+      "other_other": "{in_force} em vigor, {repealed} revogados"
+    }
+  },
+  "show_repealed": "Exibir artigos revogados",
+  "hide_repealed": "Ocultar artigos revogados",
+  "related_articles_divisions": "Artigos e divisões relacionados",
+  "in_this_division": "Nesta divisão",
+  "previous_block": "← Bloco anterior",
+  "next_block": "Próximo bloco →",
+  "neighbour_divisions": "Divisões vizinhas",
+  "nota": "Nota",
+  "compare_not_found_title": "Comparação não encontrada - Justiça Livre",
+  "change_n": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "Alteração {n}"
+  },
+  "reference_version": "Versão de referência",
+  "absent_paragraph": "Parágrafo ausente nesta versão",
+  "compared_version": "Versão comparada",
+  "deleted_paragraph": "Parágrafo suprimido",
+  "compare_title": {
+    "kind": "fn",
+    "params": ["num", "text"],
+    "template": "Versões do artigo {num} ({text}) - Justiça Livre"
+  },
+  "identical": "As duas redações são idênticas, palavra por palavra.",
+  "n_changes": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 alteração",
+      "other": "{n} alterações"
+    }
+  },
+  "go_to_first": "Ir para a primeira",
+  "back_to_article": {
+    "kind": "fn",
+    "params": ["num", "text"],
+    "template": "← Artigo {num} ({text})"
+  },
+  "comparator": "Comparador de versões",
+  "reference": "Referência",
+  "compared": "Comparada",
+  "removed": "removido",
+  "removed_from": " da versão de referência",
+  "added": "adicionado",
+  "added_in": " na versão comparada",
+  "notice_description_on": {
+    "kind": "fn",
+    "params": ["title", "journal", "day"],
+    "template": "{title} — publicado em {day} ({journal})."
+  },
+  "notice_description": {
+    "kind": "fn",
+    "params": ["title", "journal"],
+    "template": "{title} — publicação oficial ({journal})."
+  },
+  "fact_published": "Publicação",
+  "fact_text_date": "Data da norma",
+  "fact_nature": "Natureza",
+  "fact_issuer": "Órgão emissor",
+  "in_force_text": "Texto em vigor: ",
+  "see_official": "Ver publicação oficial",
+  "action_verb": {
+    "kind": "match",
+    "params": ["action"],
+    "returns_option": true,
+    "arms": {
+      "modifie": "altera",
+      "cree": "cria",
+      "abroge": "revoga"
+    },
+    "default": null
+  },
+  "amends": {
+    "kind": "fn",
+    "params": ["title", "verbs", "codes"],
+    "template": "{title}: {verbs} dispositivos de {codes}."
+  }
+}

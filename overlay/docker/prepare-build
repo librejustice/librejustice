@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+# Run in a disposable Linux checkout of the commit being packaged.
+export JL_OVERLAY=1
+export JL_PT_BR_LOCALE_DIR="$PWD/overlay/locales/pt-BR"
+export LIBREJUSTICE_STATE_DIR="/cache/brazil/$(git rev-parse HEAD:overlay/locales/pt-BR)"
+# Missing from the upstream repository, but invoked by build-app. Install
+# only in this builder's private checkout, without replacing an upstream task.
+export RUSTUP_TOOLCHAIN=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml","rb"))["toolchain"]["channel"])')
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+export MISE_AUTO_INSTALL=false
+mise trust
+if ! mise tasks ls --no-header | awk '{print $1}' | grep -Fx open-source-libraries >/dev/null; then
+    install -Dm755 overlay/docker/license-texts .mise/tasks/open-source-libraries
+fi
+mise install uv node
+mkdir -p "$LIBREJUSTICE_STATE_DIR"
+mise run build-app
+# cargo-leptos copies public/ into the site. Verify every original file,
+# including the generated models, fonts, CMaps, skill archives and licenses.
+(cd packages/lj-web/public && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/public.sha256
+(cd target/site && sha256sum --check --quiet /tmp/public.sha256)

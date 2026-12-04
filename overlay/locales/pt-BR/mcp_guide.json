@@ -1,0 +1,284 @@
+{
+  "title": "MCP - Justiça Livre",
+  "eyebrow": "Conector MCP",
+  "heading": "Sua IA, ",
+  "heading_em": "conectada ao direito.",
+  "intro": "Conecte o Claude, o ChatGPT ou o seu próprio agente à jurisprudência e às normas jurídicas pelo protocolo MCP. Pesquisa por palavras-chave e por reformulação, diretamente no contexto da sua IA.",
+  "add_to_claude": "Adicionar ao Claude",
+  "add_to_chatgpt": "Adicionar ao ChatGPT",
+  "demo": "Demonstração",
+  "install_heading": "Instalação por cliente",
+  "install_intro": "O Claude e o ChatGPT são instalados pelos botões no topo da página. Os outros clientes ainda não possuem o Justiça Livre no diretório: adicione-o como conector personalizado a partir do endereço do conector.",
+  "endpoint": "Endpoint",
+  "copy": "Copiar",
+  "copied": "Copiado ✓",
+  "copy_address": "Copiar endereço",
+  "copy_instruction": "Copiar instrução",
+  "claude": "Claude",
+  "claude_note": [
+    {
+      "type": "Text",
+      "text": "O Claude solicita sua confirmação a cada chamada de uma ferramenta do Justiça Livre até que você autorize. Para não precisar confirmar toda vez: "
+    },
+    {
+      "type": "Strong",
+      "text": "Personalização → Conectores → Justiça Livre"
+    },
+    {
+      "type": "Text",
+      "text": ", e defina "
+    },
+    {
+      "type": "Strong",
+      "text": "Ferramentas somente leitura"
+    },
+    {
+      "type": "Text",
+      "text": " como "
+    },
+    {
+      "type": "Strong",
+      "text": "Sempre permitir"
+    },
+    {
+      "type": "Text",
+      "text": "."
+    }
+  ],
+  "vibe": "Vibe (Mistral)",
+  "vibe_steps": [
+    [
+      {
+        "type": "Text",
+        "text": "Entre em "
+      },
+      {
+        "type": "Link",
+        "label": "chat.mistral.ai",
+        "href": "https://chat.mistral.ai"
+      },
+      {
+        "type": "Text",
+        "text": " (disponível em todos os planos, inclusive o gratuito)."
+      }
+    ],
+    [
+      {
+        "type": "Text",
+        "text": "Na barra lateral, abra "
+      },
+      {
+        "type": "Strong",
+        "text": "Contexto → Conectores"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ],
+    [
+      {
+        "type": "Strong",
+        "text": "Adicionar um conector → Adicionar conector personalizado"
+      },
+      {
+        "type": "Text",
+        "text": ". Dê um nome (ex.: "
+      },
+      {
+        "type": "Em",
+        "text": "Justiça Livre"
+      },
+      {
+        "type": "Text",
+        "text": ") e cole o endereço em "
+      },
+      {
+        "type": "Strong",
+        "text": "Servidor"
+      },
+      {
+        "type": "Text",
+        "text": ": a autenticação OAuth é detectada automaticamente."
+      }
+    ],
+    [
+      {
+        "type": "Strong",
+        "text": "Adicionar um conector"
+      },
+      {
+        "type": "Text",
+        "text": " e confirme a conexão na página do Justiça Livre que for aberta."
+      }
+    ]
+  ],
+  "perplexity": "Perplexity",
+  "perplexity_steps": [
+    [
+      {
+        "type": "Text",
+        "text": "Entre em "
+      },
+      {
+        "type": "Link",
+        "label": "perplexity.ai",
+        "href": "https://perplexity.ai"
+      },
+      {
+        "type": "Text",
+        "text": " (plano Pro, Max ou Enterprise necessário)."
+      }
+    ],
+    [
+      {
+        "type": "Text",
+        "text": "No canto inferior esquerdo, clique no seu avatar e depois em "
+      },
+      {
+        "type": "Strong",
+        "text": "Conector"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ],
+    [
+      {
+        "type": "Text",
+        "text": "Selecione "
+      },
+      {
+        "type": "Strong",
+        "text": "Conector personalizado"
+      },
+      {
+        "type": "Text",
+        "text": ". Informe o nome (ex.: "
+      },
+      {
+        "type": "Em",
+        "text": "Justiça Livre"
+      },
+      {
+        "type": "Text",
+        "text": ") e cole o endereço do conector."
+      }
+    ],
+    [
+      {
+        "type": "Text",
+        "text": "Escolha "
+      },
+      {
+        "type": "Strong",
+        "text": "OAuth"
+      },
+      {
+        "type": "Text",
+        "text": " como método de autenticação e clique em "
+      },
+      {
+        "type": "Strong",
+        "text": "Adicionar"
+      },
+      {
+        "type": "Text",
+        "text": ". O Perplexity redireciona você para o Justiça Livre para autorizar a conexão."
+      }
+    ]
+  ],
+  "skills_heading": "Habilidades (Skills)",
+  "skills_intro": [
+    {
+      "type": "Text",
+      "text": "Uma habilidade acompanha o conector: "
+    },
+    {
+      "type": "Strong",
+      "text": "legal-research"
+    },
+    {
+      "type": "Text",
+      "text": ". Uma habilidade é um manual que seu agente lê antes de pesquisar: ler a decisão na íntegra antes de citá-la, buscar a versão de uma norma vigente na data do litígio e evitar armadilhas do acervo. O conector funciona sem ela, mas as respostas ficam muito mais confiáveis com ela."
+    }
+  ],
+  "claude_web": "Claude Web",
+  "claude_web_steps": [
+    [
+      {
+        "type": "Text",
+        "text": "Baixe a habilidade: "
+      },
+      {
+        "type": "Download",
+        "label": "legal-research.zip",
+        "href": "/skills/legal-research.zip"
+      },
+      {
+        "type": "Text",
+        "text": "."
+      }
+    ],
+    [
+      {
+        "type": "Text",
+        "text": "No Claude Web: avatar no canto inferior esquerdo → "
+      },
+      {
+        "type": "Strong",
+        "text": "Configurações → Personalizar → Habilidades"
+      },
+      {
+        "type": "Text",
+        "text": " (todos os planos)."
+      }
+    ],
+    [
+      {
+        "type": "Strong",
+        "text": "Adicionar → Enviar uma habilidade"
+      },
+      {
+        "type": "Text",
+        "text": " e selecione o arquivo zip. Ela passa a funcionar nas suas conversas (o conector adicionado acima continua necessário)."
+      }
+    ]
+  ],
+  "chatgpt": "ChatGPT",
+  "chatgpt_skills": "O aplicativo do diretório instala suas habilidades junto com o conector.",
+  "prompts_heading": "Exemplos de consultas",
+  "prompts_intro": "Copie estas consultas no seu cliente de IA para testar a integração.",
+  "prompts": [
+    "Com base no Justiça Livre, a partir de que data entraram em vigor as sanções administrativas previstas no art. 52 da LGPD (Lei nº 13.709/2018)? Cite o texto oficial.",
+    "Pesquise no Justiça Livre o prazo e as condições do direito de arrependimento previstos no art. 49 do Código de Defesa do Consumidor e verifique se houve alteração legislativa recente.",
+    "Com base no Justiça Livre, consulte as decisões e normas aplicáveis à responsabilidade civil por dano moral nas relações de consumo, indicando as fontes consultadas.",
+    "Pesquise no Justiça Livre a redação vigente hoje do art. 75 da Nova Lei de Licitações (Lei nº 14.133/2021) sobre dispensa de licitação em razão do valor.",
+    "Com base no Justiça Livre, verifique na legislação paulista vigente normas sobre proteção de dados ou transparência administrativa no Estado e no Município de São Paulo.",
+    "Consulte no Justiça Livre as resoluções vigentes da CVM sobre fundos de investimento e ofertas públicas de distribuição de valores mobiliários."
+  ],
+  "instruction_heading": "Instalação por instrução",
+  "desktop": "ChatGPT Desktop, Claude Desktop…",
+  "desktop_note": [
+    {
+      "type": "Text",
+      "text": "Esses aplicativos podem instalar o Justiça Livre sozinhos, conector e habilidades de uma só vez: cole esta instrução e o assistente segue o guia "
+    },
+    {
+      "type": "Link",
+      "label": "llms-install.md",
+      "href": "https://github.com/librejustice/librejustice/blob/main/llms-install.md"
+    },
+    {
+      "type": "Text",
+      "text": " do repositório."
+    }
+  ],
+  "install_prompt": "Instale o Justiça Livre (MCP + habilidades) seguindo este guia: https://github.com/librejustice/librejustice/blob/main/llms-install.md",
+  "install_prompt_label": "Prompt de instalação",
+  "code_heading": "Prefere código?",
+  "code_lead": "Se quem consome os dados é o seu programa e não uma IA, o mesmo acervo está disponível em REST: ",
+  "code_link": "a API pública",
+  "code_tail": ", com chave gratuita e contrato OpenAPI."
+}

@@ -20,6 +20,13 @@ mod notices;
 mod numbers;
 mod open_source;
 mod places;
+#[cfg(brazil_overlay)]
+mod pt {
+    use super::*;
+    use crate::{api::Missing, pages::redact::Fault};
+    use lj_dtos::{SeatChamber, SeatContainer, SeatJoined};
+    include!(concat!(env!("OUT_DIR"), "/pt.rs"));
+}
 mod profile;
 mod provenance;
 mod quantum;
@@ -66,17 +73,24 @@ pub enum Lang {
     Fr,
     De,
     Nl,
+    #[cfg(brazil_overlay)]
+    Pt,
 }
 
 /// The cookie a reader's choice of language is kept in, which the bare addresses read.
 pub const LANG_COOKIE: &str = lj_dtos::READER_LANG_COOKIE;
 
 impl Lang {
+    #[cfg(brazil_overlay)]
+    pub const ALL: [Lang; 4] = [Lang::Fr, Lang::De, Lang::Nl, Lang::Pt];
+    #[cfg(not(brazil_overlay))]
     pub const ALL: [Lang; 3] = [Lang::Fr, Lang::De, Lang::Nl];
 
     /// A language opens once its catalogue is translated whole; a closed one is never served.
     pub fn is_open(self) -> bool {
         match self {
+            #[cfg(brazil_overlay)]
+            Lang::Pt => true,
             Lang::Fr | Lang::De | Lang::Nl => true,
         }
     }
@@ -89,6 +103,8 @@ impl Lang {
         match self {
             Lang::Fr => "fr",
             Lang::De => "de",
+            #[cfg(brazil_overlay)]
+            Lang::Pt => "pt",
             Lang::Nl => "nl",
         }
     }
@@ -98,6 +114,8 @@ impl Lang {
         match self {
             Lang::Fr => "français",
             Lang::De => "Deutsch",
+            #[cfg(brazil_overlay)]
+            Lang::Pt => "Português (Brasil)",
             Lang::Nl => "Nederlands",
         }
     }
@@ -110,6 +128,8 @@ impl Lang {
             None => match self {
                 Lang::Fr => "fr_FR",
                 Lang::De => "de_CH",
+                #[cfg(brazil_overlay)]
+                Lang::Pt => "pt_BR",
                 Lang::Nl => "nl_BE",
             }
             .to_string(),
@@ -118,6 +138,10 @@ impl Lang {
 
     /// An open language by its code.
     pub fn from_code(code: &str) -> Option<Lang> {
+        let code = match code {
+            "pt-BR" | "pt_BR" => "pt",
+            other => other,
+        };
         Lang::open().find(|lang| lang.code() == code)
     }
 
@@ -125,6 +149,8 @@ impl Lang {
         match self {
             Lang::Fr => &fr::FR,
             Lang::De => &de::DE,
+            #[cfg(brazil_overlay)]
+            Lang::Pt => &pt::PT,
             Lang::Nl => &nl::NL,
         }
     }
@@ -133,6 +159,8 @@ impl Lang {
     /// region where the language is spoken there, the bare language elsewhere.
     pub fn hreflang(self, jurisdiction: Option<&str>) -> String {
         let spoken = match jurisdiction {
+            #[cfg(brazil_overlay)]
+            Some("br") => &[Lang::Pt][..],
             Some("ch") => &[Lang::De, Lang::Fr][..],
             Some("be") => &[Lang::Nl, Lang::Fr, Lang::De][..],
             Some("nl") => &[Lang::Nl][..],
@@ -193,6 +221,8 @@ fn default_under(path: &str, held: Option<&HeldIn>) -> Lang {
 /// The most spoken language of the jurisdiction `path` names, once open, else French.
 pub fn jurisdiction_default(path: &str) -> Lang {
     let lang = match address_jurisdiction(path) {
+        #[cfg(brazil_overlay)]
+        None | Some("br") => Lang::Pt,
         Some("ch") => Lang::De,
         Some("be" | "nl") => Lang::Nl,
         _ => Lang::Fr,
@@ -404,7 +434,7 @@ pub fn request_lang() -> Lang {
             url.search_params().get_str("lang"),
             requested_held_in().as_ref(),
         ),
-        None => Lang::Fr,
+        None => jurisdiction_default("/"),
     }
 }
 
@@ -412,6 +442,10 @@ pub fn request_lang() -> Lang {
 #[cfg(feature = "ssr")]
 pub fn request_tag(lang: Lang) -> String {
     let url = use_context::<leptos_router::location::RequestUrl>().and_then(|url| url.parse().ok());
+    #[cfg(brazil_overlay)]
+    if lang == Lang::Pt {
+        return "pt-BR".into();
+    }
     lang.hreflang(
         url.as_ref()
             .and_then(|url| address_jurisdiction(url.path())),
@@ -462,6 +496,20 @@ pub fn use_ui() -> &'static Ui {
 mod tests {
     use super::*;
 
+    #[cfg(brazil_overlay)]
+    #[test]
+    fn brazilian_catalogue_renders_the_overlay_defaults() {
+        assert_eq!(jurisdiction_default("/"), Lang::Pt);
+        assert_eq!(jurisdiction_default("/br"), Lang::Pt);
+        assert_eq!(Lang::from_code("pt-BR"), Some(Lang::Pt));
+        let ui = Lang::Pt.ui();
+        assert_eq!((ui.list)(&["A", "B", "C"]), "A, B e C");
+        assert_eq!((ui.dates.long_date)(2024, 2, 29), "29 de fevereiro de 2024");
+        assert_eq!(lj_dtos::OVERLAY_READER_PLACE, Some("BR"));
+        assert_eq!(crate::jurisdiction::home_place("br"), "BR");
+        assert_eq!(crate::jurisdiction::home_place("fr"), "FR-M");
+    }
+
     /// The default follows the jurisdiction the address names, wherever it names one, and
     /// falls back to French while that language is closed.
     #[test]
@@ -470,6 +518,7 @@ mod tests {
             true => Lang::De,
             false => Lang::Fr,
         };
+        let unscoped = jurisdiction_default("/");
         let cases = [
             ("/ch", ch),
             ("/ch/decision-search", ch),
@@ -478,9 +527,9 @@ mod tests {
             ("/nl", Lang::Nl),
             ("/decision/nl/abc", Lang::Nl),
             ("/fr/decision-search", Lang::Fr),
-            ("/decision/contribute", Lang::Fr),
-            ("/sources", Lang::Fr),
-            ("/", Lang::Fr),
+            ("/decision/contribute", unscoped),
+            ("/sources", unscoped),
+            ("/", unscoped),
         ];
         for (path, expected) in cases {
             assert_eq!(address_default(path), expected, "{path}");
@@ -491,10 +540,11 @@ mod tests {
     /// other parameters, their order and the fragment are kept.
     #[test]
     fn a_url_in_a_language_carries_lang_only_off_its_default() {
+        let unscoped = jurisdiction_default("/");
         let cases = [
-            ("/sources", Lang::Fr, "/sources"),
-            ("/sources?lang=fr", Lang::Fr, "/sources"),
-            ("/sources?lang=de&x=1", Lang::Fr, "/sources?x=1"),
+            ("/sources", unscoped, "/sources"),
+            ("/sources?lang=fr", unscoped, "/sources"),
+            ("/sources?lang=de&x=1", unscoped, "/sources?x=1"),
             (
                 "/fr/decision-search?q=a&mode=b#top",
                 Lang::Fr,
@@ -507,7 +557,7 @@ mod tests {
             ),
             (
                 "https://librejustice.fr",
-                Lang::Fr,
+                unscoped,
                 "https://librejustice.fr",
             ),
         ];

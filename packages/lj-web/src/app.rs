@@ -36,11 +36,12 @@ const ANTI_FOUC: &str = r#"(() => {
 #[cfg(feature = "ssr")]
 const LANG_REDIRECT: &str = r#"((page) => {
   try {
-    const kept = document.cookie.match(new RegExp("(?:^|;\\s*)" + page.cookie + "=([a-z]{2})(?:;|$)"));
+    const kept = document.cookie.match(new RegExp("(?:^|;\\s*)" + page.cookie + "=(pt[-_]BR|[a-z]{2})(?:;|$)"));
     const url = new URL(location.href);
-    if (!kept || kept[1] === page.lang || !page.open.includes(kept[1])) return;
+    const lang = kept && kept[1].replace(/^pt[-_]BR$/, "pt");
+    if (!lang || lang === page.lang || !page.open.includes(lang)) return;
     if (url.searchParams.has("lang")) return;
-    url.searchParams.set("lang", kept[1]);
+    url.searchParams.set("lang", lang);
     location.replace(url.href);
   } catch {}
 })"#;

@@ -1,0 +1,34 @@
+name: Justiça Livre overlay
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  overlay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare upstream ref and test dependencies
+        run: |
+          git fetch https://github.com/librejustice/librejustice.git main:refs/remotes/upstream/main
+          docker build --tag jl-overlay-ci overlay/ci
+      - name: Verify overlay offline
+        run: |
+          docker run --rm --network none -v "$PWD:/repo" -w /repo \
+            -e UV_OFFLINE=1 -e PYTHONPATH=/repo -e JL_FIXED_NOW=2026-12-02T00:00:00Z \
+            jl-overlay-ci bash -euc '
+              git config --global --add safe.directory /repo
+              actionlint .github/workflows/ci.yml
+              python overlay/ci/core_diff_guard.py
+              make -C overlay test UV_PY=env
+              export JL_OVERLAY_STORE_DIR=/tmp/jl-eval-store
+              export LIBREJUSTICE_STATE_DIR=/tmp/jl-eval-state
+              python overlay/ci/prepare_eval_store.py "$JL_OVERLAY_STORE_DIR"
+              make -C overlay lint-i18n merge-dry-run citations eval UV_PY=env
+              UV_PY=env python -m pytest -q overlay/tests/e2e mcp/test_lj_mcp.py
+            '

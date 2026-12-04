@@ -1,0 +1,35 @@
+source_id: cvm
+url: https://conteudo.cvm.gov.br/legislacao/index.html
+text_source: https://conteudo.cvm.gov.br/legislacao/
+discovery_sources:
+  - https://conteudo.cvm.gov.br/legislacao/resolucoes.html
+  - https://conteudo.cvm.gov.br/legislacao/instrucoes.html
+  - https://conteudo.cvm.gov.br/legislacao/deliberacoes.html
+  - https://dados.cvm.gov.br/
+inventory_scope: >-
+  All CVM normative acts (Resoluções, Instruções, and Deliberações) published
+  on the CVM legislation portal (conteudo.cvm.gov.br/legislacao/), including
+  consolidated DOCX/HTML/PDF full-text documents and wrapper-only
+  metadata_only records.
+format: html+docx+pdf+json
+parser: cvm
+jurisdiction: br.federal.cvm
+update_cadence: weekly
+licence_note: "Public Domain (Brazilian administrative normative acts, Lei 9.610/1998 Art. 8o IV) / CVM Portal aberto (conteudo.cvm.gov.br)"
+licence_status: verified
+invalid_ratio_threshold: 0.05
+core_set:
+  - urn:jl:cvm:resolucao:2022-07-13;160
+  - urn:jl:cvm:resolucao:2022-12-23;175
+  - urn:jl:cvm:resolucao:2021-05-11;30
+  - urn:jl:cvm:instrucao:2003-12-29;400
+index_count_query:
+  category_urls:
+    - https://conteudo.cvm.gov.br/legislacao/index.html?buscado=true&pasta=resolucoes&filtro=todos&contCategoriasCheck=1&vimDaCategoria=/legislacao/resolucoes/&itensPagina=2000
+    - https://conteudo.cvm.gov.br/legislacao/index.html?buscado=true&pasta=instrucoes&filtro=todos&contCategoriasCheck=1&vimDaCategoria=/legislacao/instrucoes/&itensPagina=2000
+    - https://conteudo.cvm.gov.br/legislacao/index.html?buscado=true&pasta=deliberacoes&filtro=todos&contCategoriasCheck=1&vimDaCategoria=/legislacao/deliberacoes/&itensPagina=2000
+  doc_types:
+    - resolucao
+    - instrucao
+    - deliberacao
+schema_version: "1.1.0"

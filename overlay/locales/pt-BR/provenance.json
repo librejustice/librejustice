@@ -1,0 +1,27 @@
+{
+  "title": "Fonte",
+  "source": "Fonte",
+  "ecli": "ECLI",
+  "diffuser": "Distribuidor",
+  "identifier": "Identificador",
+  "freshness": "Atualização da fonte",
+  "authority": "Autoridade",
+  "authority_value": {
+    "kind": "match",
+    "params": ["french"],
+    "returns_option": true,
+    "arms": {
+      "agrégateur de référence": "agregador de referência",
+      "agrégateur tiers": "agregador de terceiros",
+      "source gouvernementale": "fonte governamental",
+      "source institutionnelle": "fonte institucional",
+      "source non vérifiée": "fonte não verificada",
+      "source privée": "fonte privada"
+    },
+    "default": null
+  },
+  "official_page": "Página oficial",
+  "diffuser_page": "Página do distribuidor",
+  "upstream": "Fonte original",
+  "permalink": "Link permanente"
+}

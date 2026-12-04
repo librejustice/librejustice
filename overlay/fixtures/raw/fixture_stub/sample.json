@@ -1,0 +1,51 @@
+{
+  "url": "fixture://overlay/fixtures/raw/fixture_stub/sample.json",
+  "fetched_at": "2026-12-02T23:02:25Z",
+  "source_id": "fixture_stub",
+  "records": [
+    {
+      "id": "urn:jl:fixture_stub:lei:2024-01-15;100",
+      "source_id": "fixture_stub",
+      "jurisdiction": "br.federal",
+      "doc_type": "lei",
+      "number": "100",
+      "date": "2024-01-15",
+      "title": "Lei Stub de Teste nº 100, de 15 de janeiro de 2024",
+      "text": "Art. 1º Esta lei fictícia serve exclusivamente para testes automatizados do ingester compartilhado.",
+      "articles": [
+        {
+          "number": "1",
+          "text": "Art. 1º Esta lei fictícia serve exclusivamente para testes automatizados do ingester compartilhado."
+        }
+      ],
+      "consolidated": true,
+      "status": "in_force",
+      "licence": "Public Domain (Test Fixture)",
+      "source_url": "fixture://overlay/fixtures/raw/fixture_stub/sample.json#100",
+      "fetched_at": "2026-12-02T23:02:25Z",
+      "schema_version": "1.0.0"
+    },
+    {
+      "id": "urn:jl:fixture_stub:lei:2024-02-20;101",
+      "source_id": "fixture_stub",
+      "jurisdiction": "br.federal",
+      "doc_type": "lei",
+      "number": "101",
+      "date": "2024-02-20",
+      "title": "Lei Stub de Teste nº 101, de 20 de fevereiro de 2024",
+      "text": "Art. 1º O consumidor tem direito à informação clara e adequada em língua portuguesa.",
+      "articles": [
+        {
+          "number": "1",
+          "text": "Art. 1º O consumidor tem direito à informação clara e adequada em língua portuguesa."
+        }
+      ],
+      "consolidated": true,
+      "status": "in_force",
+      "licence": "Public Domain (Test Fixture)",
+      "source_url": "fixture://overlay/fixtures/raw/fixture_stub/sample.json#101",
+      "fetched_at": "2026-12-02T23:02:25Z",
+      "schema_version": "1.0.0"
+    }
+  ]
+}

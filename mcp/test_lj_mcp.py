@@ -132,5 +132,14 @@ def test_the_rest_searches_take_every_tool_argument_under_its_name():
     for path, tool in [("/api/search", "search_decisions"), ("/api/search-textes", "search_norms")]:
         params = {p["name"] for p in paths[path]["get"]["parameters"] if "name" in p}
         assert set(tools[tool]) <= params, path
+    assert set(tools["search_decisions"]) <= set(lj_mcp.SEARCH_SCALARS) | set(lj_mcp.SEARCH_LISTS)
+    assert set(tools["search_norms"]) <= set(lj_mcp.TEXTS_SCALARS)
+
+
+@pytest.mark.parametrize("override, expected", [(None, "2021-07-31"), ("2021-08-01", "2021-08-01")])
+def test_brazilian_reader_date_reaches_public_article(override, expected):
+    path = "/norm/br/lei-n-13-709/52"
+    args = {"url": path + "?date=2021-07-31#artigo", "as_of": override}
+    assert lj_mcp.get_norm(args) == ("/api" + path, [("as_of", expected)])
         body = paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"]
         assert {k: v for k, v in body["properties"].items() if k != "offset"} == tools[tool], path

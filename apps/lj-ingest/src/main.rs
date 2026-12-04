@@ -2215,7 +2215,13 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The newest rulings of Canadian courts from their Decisia sites: each court's newest until a listing page holds none the base lacks, each page kept under `<cache>/decisia/{source}/`.
+    /// Import joined Brazilian STJ journal metadata and decision text from JSON Lines.
+    LoadStj {
+        file: std::path::PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// The newest rulings of Canadian courts from their Decisia sites, one request every 30 s through the egress gateway: each court's newest until a listing page holds none the base lacks, each page kept under `<cache>/decisia/{source}/`.
     SyncDecisia {
         /// The A2AJ datasets of the courts to read, `SCC`, `FCA`, `FC`, `TCC`, `CMAC`, `ONCA`; every one when absent.
         #[arg(long, value_delimiter = ',')]
@@ -2713,6 +2719,7 @@ impl Command {
             Command::SyncA2aj { .. } => "sync-a2aj",
             Command::SyncCourtSites { .. } => "sync-court-sites",
             Command::CourtSitePdfs { .. } => "court-site-pdfs",
+            Command::LoadStj { .. } => "load-stj",
             Command::SyncDecisia { .. } => "sync-decisia",
             Command::SyncLegalis { .. } => "sync-legalis",
             Command::JuricafProbe { .. } => "juricaf-probe",
@@ -3818,6 +3825,7 @@ async fn dispatch(command: Command) -> Result<()> {
             .await
         }
         Command::CourtSitePdfs { sites } => pipeline::keep_court_site_pdfs(&sites).await,
+        Command::LoadStj { file, dry_run } => pipeline::load_stj(&file, dry_run).await,
         Command::SyncDecisia {
             court,
             limit,

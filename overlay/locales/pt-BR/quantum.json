@@ -1,0 +1,260 @@
+{
+  "title": "Levantamento de indenizações por dano corporal - Justiça Livre",
+  "description": "Os valores fixados pelos tribunais para déficit funcional, sofrimentos suportados e dano estético, extraídos do texto das decisões: medianas, quartis e cada decisão.",
+  "eyebrow": "Medido nas decisões",
+  "heading": "Levantamento de indenizações por dano corporal",
+  "lead": "Cada ponto representa um valor arbitrado por um tribunal a uma vítima, extraído do texto da decisão. O levantamento descreve o que foi julgado: não fixa tabelas nem valores obrigatórios.",
+  "sums": "valores extraídos",
+  "decisions": "decisões",
+  "years": "anos das decisões",
+  "span": {
+    "kind": "fn",
+    "params": ["first", "last"],
+    "template": "{first} a {last}"
+  },
+  "heads": "rubricas de dano",
+  "method_summary": "Como os valores são extraídos",
+  "method": [
+    "Uma inteligência artificial lê cada decisão duas vezes. Um valor só entra no levantamento se as duas leituras o registrarem de forma idêntica e se a aritmética da decisão confirmar: um total conferido ou um percentual multiplicado pelo valor do ponto. Valores reduzidos por culpa concorrente, limitados pelo pedido ou fixados em bloco para várias rubricas ficam de fora.",
+    "Nem sempre a decisão informa a idade da vítima, o sexo ou o percentual de déficit. Esses valores permanecem no levantamento, agrupados em «não informado», e cada distribuição indica a parcela dos valores posicionados.",
+    "Os valores correspondem aos da data da decisão, sem correção monetária.",
+    "Para o déficit funcional permanente (DFP), o valor do ponto é o indicado na decisão ou, na falta dele, o valor total dividido pelo percentual."
+  ],
+  "head": {
+    "kind": "match",
+    "params": ["poste"],
+    "returns_option": false,
+    "arms": {
+      "DFP": {
+        "label": "Déficit funcional permanente",
+        "axis": "Valor do ponto percentual",
+        "unit": "por ponto percentual"
+      },
+      "SE": {
+        "label": "Sofrimentos suportados",
+        "axis": "Valor arbitrado",
+        "unit": ""
+      },
+      "PEP": {
+        "label": "Dano estético permanente",
+        "axis": "Valor arbitrado",
+        "unit": ""
+      },
+      "PET": {
+        "label": "Dano estético temporário",
+        "axis": "Valor arbitrado",
+        "unit": ""
+      }
+    },
+    "default": {
+      "label": "Déficit funcional temporário",
+      "axis": "Valor diário de déficit total",
+      "unit": "por dia de déficit total"
+    }
+  },
+  "euros": {
+    "kind": "fn",
+    "params": ["v"],
+    "template": "€ {v}"
+  },
+  "x_axis": "Eixo horizontal",
+  "colour": "Cor",
+  "from": "De",
+  "to": "Até",
+  "regime": "Regime",
+  "sex": "Sexo",
+  "courts": "Tribunais",
+  "all": "todos",
+  "unwritten": "não informado",
+  "women": "mulheres",
+  "men": "homens",
+  "woman": "mulher",
+  "man": "homem",
+  "others": "outros",
+  "age": {
+    "label": "Idade da vítima",
+    "named": "a idade",
+    "missing": "idade não informada",
+    "group": {
+      "kind": "fn_arms",
+      "params": ["band"],
+      "arms": {
+        "0": "menos de 10 anos",
+        "8": "80 anos ou mais",
+        "other": "{min_age} a {max_age} anos"
+      }
+    },
+    "tick": {
+      "kind": "fn",
+      "params": ["t"],
+      "template": "{t} anos"
+    }
+  },
+  "rate": {
+    "label": "Percentual de déficit permanente",
+    "named": "o percentual",
+    "missing": "percentual não informado",
+    "group": {
+      "kind": "fn_arms",
+      "params": ["band"],
+      "arms": {
+        "0": "1 a 5%",
+        "1": "6 a 10%",
+        "2": "11 a 15%",
+        "3": "16 a 20%",
+        "4": "21 a 30%",
+        "5": "31 a 50%",
+        "6": "mais de 50%"
+      }
+    },
+    "tick": {
+      "kind": "fn",
+      "params": ["t"],
+      "template": "{t}%"
+    }
+  },
+  "cotation": {
+    "label": "Gradação (1 a 7)",
+    "named": "a gradação",
+    "missing": "gradação não informada",
+    "group": {
+      "kind": "fn",
+      "params": ["half"],
+      "template": "{half} / 7"
+    },
+    "tick": {
+      "kind": "fn",
+      "params": ["t"],
+      "template": "{t} / 7"
+    }
+  },
+  "year": {
+    "label": "Ano da decisão",
+    "named": "o ano",
+    "missing": "ano não informado",
+    "group": {
+      "kind": "fn",
+      "params": ["year"],
+      "template": "{year}"
+    },
+    "tick": {
+      "kind": "fn",
+      "params": ["t"],
+      "template": "{t}"
+    }
+  },
+  "rate_band_colour": "Faixa de percentual",
+  "rate_bands": [
+    "1 a 9%",
+    "10 a 19%",
+    "20 a 49%",
+    "50% ou mais"
+  ],
+  "order_colour": "Ordem jurisdicional",
+  "orders": [
+    "judicial",
+    "administrativa"
+  ],
+  "level_colour": "Tribunal",
+  "sex_colour": "Sexo da vítima",
+  "regime_colour": "Regime",
+  "reading_colour": "Leitura",
+  "level": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "tj": ["tribunais judiciais", "TJ"],
+      "ca": ["tribunais de apelação", "CA"],
+      "ta": ["tribunais administrativos", "TA"],
+      "caa": ["tribunais administrativos de apelação", "CAA"],
+      "ce": ["Conselho de Estado", "CE"]
+    },
+    "default": ["Corte de Cassação", "Cass."]
+  },
+  "regime_name": {
+    "kind": "match",
+    "params": ["code"],
+    "returns_option": false,
+    "arms": {
+      "badinter": "lei Badinter",
+      "droit_commun": "direito comum",
+      "faute_inexcusable": "culpa inescusável",
+      "medicale_faute": "erro médico",
+      "medicale_solidarite": "solidariedade nacional",
+      "nosocomiale": "infecção hospitalar",
+      "fgti": "infração penal (FGTI)",
+      "fiva": "amianto (FIVA)",
+      "civen": "ensaios nucleares (CIVEN)",
+      "gav": "seguro de acidentes da vida"
+    },
+    "default": "outro regime"
+  },
+  "reading": {
+    "kind": "match",
+    "params": ["version"],
+    "returns_option": false,
+    "arms": {
+      "1000": "leitura arbitrada",
+      "500": "duas leituras concordantes"
+    },
+    "default": "extração automática"
+  },
+  "chart_title": "Dispersão dos valores arbitrados",
+  "median": "mediana",
+  "half": "metade dos valores",
+  "eight_in_ten": "oito em cada dez",
+  "coverage": {
+    "kind": "fn_arms",
+    "params": ["total", "placed", "named"],
+    "arms": {
+      "0": "Nenhum valor nesta seleção.",
+      "all_placed": "{total} valores na seleção, todos posicionados no eixo.",
+      "other": "{total} valores na seleção. O eixo posiciona {placed} ({pct}%); {missing} não informam {named} e aparecem na coluna «não informado»."
+    }
+  },
+  "empty": "Nenhum valor nesta seleção.",
+  "table_title": {
+    "kind": "fn",
+    "params": ["axis"],
+    "template": "Distribuição por {axis}"
+  },
+  "table_intro": "Para cada grupo: quantidade de valores, menor valor, primeiro decil, primeiro quartil, mediana, terceiro quartil, nono decil e maior valor. Metade dos valores do grupo fica entre os dois quartis.",
+  "columns": [
+    "indenizações",
+    "menor",
+    "1º decil",
+    "1º quartil",
+    "mediana",
+    "3º quartil",
+    "9º decil",
+    "maior"
+  ],
+  "few": {
+    "kind": "fn_arms",
+    "params": ["n", "values"],
+    "arms": {
+      "1": "apenas um valor: {values}",
+      "other": "menos de cinco valores: {values}"
+    }
+  },
+  "whole_selection": "toda a seleção",
+  "awarded": "arbitrado",
+  "per_month": {
+    "kind": "fn",
+    "params": ["monthly"],
+    "template": "informado como {monthly} por mês, convertido em valor diário para um mês de trinta dias"
+  },
+  "age_years": {
+    "kind": "fn",
+    "params": ["age"],
+    "template": "{age} anos"
+  },
+  "tip_rate": "taxa DFP",
+  "tip_cotation": "gradação",
+  "tip_age": "idade",
+  "tip_sex": "sexo",
+  "tip_regime": "regime",
+  "tip_reading": "leitura",
+  "open_decision": "Clique para abrir a decisão"
+}

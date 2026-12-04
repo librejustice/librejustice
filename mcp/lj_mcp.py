@@ -55,8 +55,10 @@ def get_decision(args):
 
 
 def get_norm(args):
-    as_of = [("as_of", args["as_of"])] if args.get("as_of") else []
-    return legal_text_path(args), as_of, None
+    url = urllib.parse.urlsplit(args.get("url") or "")
+    dates = urllib.parse.parse_qs(url.query).get("date", [])
+    day = args.get("as_of") or next(iter(dates), None)
+    return legal_text_path(args), [("as_of", day)] if day else []
 
 
 # Today's prefix first; the two older ones still name a text.
@@ -72,6 +74,7 @@ def legal_text_path(args):
     if LEGIFRANCE_ID.match(url) or ident:
         return f"/api/article/{urllib.parse.quote(ident or url, safe='')}"
     if url:
+        url = urllib.parse.urlsplit(url).path
         tail = next((url.rpartition(p)[2] for p in LEGAL_TEXT_PREFIXES if p in url), "")
         if not tail.strip("/"):
             raise ValueError(

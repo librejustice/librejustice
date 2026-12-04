@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Publish the exact crate license files named by the upstream API catalogue."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+if sys.argv[1:] != ["--texts"]:
+    sys.exit("expected --texts")
+metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"]))
+roots = {(p["name"], p["version"]): Path(p["manifest_path"]).parent for p in metadata["packages"]}
+out = Path("packages/lj-web/public/licenses/crates")
+out.mkdir(exist_ok=True)
+for line in Path("packages/lj-api/data/open_source_libraries.tsv").read_text().splitlines():
+    fields = line.split("\t")
+    if len(fields) < 5:
+        continue
+    wanted = {pair.split("=")[1] for pair in fields[4].split()}
+    root = roots[tuple(fields[:2])]
+    for path in root.rglob("*"):
+        if not wanted:
+            break
+        if path.is_file() and path.stat().st_size <= 2**21:
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()[:16]
+            if digest in wanted:
+                (out / f"{digest}.txt").write_bytes(data)
+                wanted.remove(digest)
+    if wanted:
+        sys.exit(f"{root}: missing upstream license hashes {sorted(wanted)}")

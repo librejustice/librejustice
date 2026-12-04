@@ -1,0 +1,107 @@
+{
+  "not_found_title": "Entidade não encontrada - Justiça Livre",
+  "company": "Empresa",
+  "association": "Associação",
+  "lawyer": "Advogado",
+  "supreme_lawyer": "Advogado nos Tribunais Superiores",
+  "entity": "Entidade",
+  "supreme_lawyers": "Advogados nos Tribunais Superiores",
+  "decisions_referenced": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "0": "nenhuma decisão registrada",
+      "1": "1 decisão registrada",
+      "other": "{n} decisões registradas"
+    }
+  },
+  "meta_description": {
+    "kind": "fn",
+    "params": ["name", "category", "decisions"],
+    "template": "{name}, {category}. {decisions} no Justiça Livre."
+  },
+  "active": "Ativa",
+  "acronym": {
+    "kind": "fn",
+    "params": ["acronym"],
+    "template": "Sigla: {acronym}"
+  },
+  "denominations": "Histórico de denominações",
+  "since": {
+    "kind": "fn",
+    "params": ["date"],
+    "template": "desde {date}"
+  },
+  "until": {
+    "kind": "fn",
+    "params": ["date"],
+    "template": "até {date}"
+  },
+  "litigation": "Contencioso",
+  "decisions": "Decisões",
+  "as_applicant": "Como parte autora",
+  "as_defendant": "Como parte ré",
+  "for_applicant": "Pelo autor",
+  "for_defendant": "Pelo réu",
+  "no_decision": "Nenhuma decisão menciona esta entidade no momento.",
+  "by_jurisdiction": "Por tribunal",
+  "by_year": "Por ano",
+  "registry": "Registro",
+  "head_office": "Sede",
+  "activity": "Atividade econômica",
+  "created": "Criação",
+  "workforce": "Quadro de pessoal",
+  "head_office_siret": "Registro da matriz",
+  "vat": "Inscrição fiscal",
+  "establishments": "Estabelecimentos",
+  "establishments_count": {
+    "kind": "fn_arms",
+    "params": ["total", "open"],
+    "arms": {
+      "none": "{total}",
+      "0": "{total}, nenhum ativo",
+      "1": "{total}, sendo 1 ativo",
+      "other": "{total}, sendo {open} ativos"
+    }
+  },
+  "officers": "Dirigentes",
+  "accounts": "Balanços publicados",
+  "turnover": {
+    "kind": "fn",
+    "params": ["amount"],
+    "template": "Faturamento {amount}"
+  },
+  "net_result": {
+    "kind": "fn",
+    "params": ["amount"],
+    "template": "resultado {amount}"
+  },
+  "notices": "Publicações oficiais",
+  "notices_total": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 publicação no total.",
+      "other": "{n} publicações no total."
+    }
+  },
+  "documents": "Atos e balanços anuais",
+  "show_documents": "Mostrar documentos arquivados",
+  "loading": "Carregando…",
+  "no_documents": "Nenhum documento arquivado no registro.",
+  "annual_accounts": "Balanços anuais",
+  "deeds": "Atos societários",
+  "documents_source": "Fonte: registro nacional de empresas.",
+  "documents_unavailable": "Lista indisponível no momento. ",
+  "see_inpi": "Consultar na fonte oficial",
+  "loading_decisions": "Carregando decisões…",
+  "decisions_unavailable": {
+    "kind": "fn",
+    "params": ["error"],
+    "template": "Decisões indisponíveis ({error})."
+  },
+  "no_decision_on_page": "Nenhuma decisão nesta página.",
+  "counsel": "Advogado",
+  "applicant": "Autor / Recorrente",
+  "defendant": "Réu / Recorrido"
+}

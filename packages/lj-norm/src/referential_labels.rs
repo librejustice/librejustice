@@ -27,6 +27,7 @@ pub fn jurisdiction_label(code: &str) -> Option<&'static str> {
         "AM" => "Arménie",
         "AO" => "Angola",
         "AT" => "Autriche",
+        "BR" => "Brésil",
         "BE" => "Belgique",
         "BF" => "Burkina Faso",
         "BG" => "Bulgarie",

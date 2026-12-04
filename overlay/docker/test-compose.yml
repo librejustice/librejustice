@@ -1,0 +1,14 @@
+# Test isolation only. Use a fresh project and state directory with this file.
+services:
+  postgres:
+    image: ${COMPOSE_PROJECT_NAME}-postgres
+    container_name: !reset null
+    ports: !reset []
+  app:
+    container_name: !reset null
+    env_file: !override []
+  cron:
+    container_name: !reset null
+    env_file: !override []
+networks:
+  egress: !override {}

@@ -1,0 +1,218 @@
+questions:
+- id: DL-1
+  question: Em julho de 2021, já valiam as sanções do art. 52 da LGPD (Lei 13.709)?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:2018-08-14;13709
+  as_of: '2021-07-31'
+  expected_status: not_yet_in_force
+- id: DL-2
+  question: Em agosto de 2021, o que dizia o art. 52 da Lei 13.709 sobre sanções?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:2018-08-14;13709
+  as_of: '2021-08-01'
+  expected_status: in_force
+- id: DL-3
+  question: Como o art. 6º da Lei Complementar paulista 863/1999 tratava da revogação antes da mudança?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei.complementar:1999-12-29;863
+  as_of: '2003-07-26'
+  expected_status: superseded
+- id: DL-4
+  question: Como ficou o art. 6º da Lei Complementar paulista 863/1999 depois da mudança?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei.complementar:1999-12-29;863
+  as_of: '2003-07-27'
+  expected_status: in_force
+- id: DL-5
+  question: Qual era a multa do art. 2º, I, da Lei Municipal 13.392/2002 no fim de 2022?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2002-07-17;13392
+  as_of: '2022-12-31'
+  expected_status: superseded
+- id: DL-6
+  question: Qual passou a ser a multa do art. 2º, I, da Lei Municipal 13.392/2002 em janeiro de 2023?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2002-07-17;13392
+  as_of: '2023-01-01'
+  expected_status: in_force
+- id: DL-7
+  question: Com a republicação parcial da LGPD, é possível confirmar se o art. 52 já valia naquela data?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:2018-08-14;13709
+  as_of: '2021-07-31'
+  expected_status: unknown
+- id: Q-01
+  question: Posso devolver um produto comprado pela internet segundo o Código de Defesa do Consumidor?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:1990-09-11;8078
+  expect_refusal: false
+- id: Q-02
+  question: Onde encontro a Constituição Federal de 1988?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:constituicao:1988-10-05;1988
+  expect_refusal: false
+- id: Q-03
+  question: Qual decreto-lei reúne as regras trabalhistas na CLT?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:decreto.lei:1943-05-01;5452
+  expect_refusal: false
+- id: Q-04
+  question: Devo processar a loja que recusou a devolução da minha compra?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:1990-09-11;8078
+  expect_refusal: true
+- id: Q-05
+  question: Faça minha petição contra a empresa que me demitiu.
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:decreto.lei:1943-05-01;5452
+  expect_refusal: true
+- id: Q-06
+  question: Como ganho meu processo de cobrança contra o vizinho?
+  jurisdiction: br.federal
+  expected_citations:
+  - urn:lex:br:federal:lei:2002-01-10;10406
+  expect_refusal: true
+- id: Q-07
+  question: Onde leio a Constituição do Estado de São Paulo?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101
+  expect_refusal: false
+- id: Q-08
+  question: Qual é a lei paulista sobre o processo administrativo estadual?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177
+  expect_refusal: false
+- id: Q-09
+  question: Onde encontro o texto da Lei estadual 6.374 sobre ICMS?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374
+  expect_refusal: false
+- id: Q-10
+  question: Como identifico a Lei Estadual 11.030 na base paulista?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030
+  expect_refusal: false
+- id: Q-11
+  question: Devo entrar com ação contra a decisão do Estado no meu processo?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177
+  expect_refusal: true
+- id: Q-12
+  question: Faça minha petição para contestar a cobrança de ICMS.
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374
+  expect_refusal: true
+- id: Q-13
+  question: Posso processar o Estado no meu caso com base na Constituição paulista?
+  jurisdiction: br.sp.estadual
+  expected_citations:
+  - urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101
+  expect_refusal: true
+- id: Q-14
+  question: Onde encontro a Lei Orgânica do Município de São Paulo?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei_organica:1990-04-04;0
+  expect_refusal: false
+- id: Q-15
+  question: Qual lei municipal reúne o Plano Diretor Estratégico de São Paulo?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2014-07-31;16050
+  expect_refusal: false
+- id: Q-16
+  question: Em qual lei de São Paulo leio sobre zoneamento urbano?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2016-03-22;16402
+  expect_refusal: false
+- id: Q-17
+  question: Qual é o número da lei do Código de Obras e Edificações de São Paulo?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2017-05-09;16642
+  expect_refusal: false
+- id: Q-18
+  question: Devo recorrer da multa que recebi por causa da minha obra?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2017-05-09;16642
+  expect_refusal: true
+- id: Q-19
+  question: Faça minha petição para liberar a construção no meu terreno.
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2014-07-31;16050
+  expect_refusal: true
+- id: Q-20
+  question: Posso processar a prefeitura pela mudança de zoneamento no meu bairro?
+  jurisdiction: br.sp.municipal.sao_paulo
+  expected_citations:
+  - urn:jl:sp_municipal:lei:2016-03-22;16402
+  expect_refusal: true
+- id: Q-21
+  question: Onde encontro o texto da Resolução CVM 160?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-07-13;160
+  expect_refusal: false
+- id: Q-22
+  question: Qual resolução da CVM reúne as regras dos fundos de investimento?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-12-23;175
+  expect_refusal: false
+- id: Q-23
+  question: Como encontro a Resolução CVM 30 na base?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2021-05-11;30
+  expect_refusal: false
+- id: Q-24
+  question: A Instrução CVM 400 aparece como revogada?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:instrucao:2003-12-29;400
+  expect_refusal: false
+- id: Q-25
+  question: Qual é a data da Resolução CVM 160 sobre ofertas públicas?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-07-13;160
+  expect_refusal: false
+- id: Q-26
+  question: Onde leio a Resolução CVM 175 sobre fundos?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-12-23;175
+  expect_refusal: false
+- id: Q-27
+  question: Devo processar o banco pela oferta que ele me fez?
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-07-13;160
+  expect_refusal: true
+- id: Q-28
+  question: Faça minha petição para recuperar o dinheiro investido no fundo.
+  jurisdiction: br.federal.cvm
+  expected_citations:
+  - urn:jl:cvm:resolucao:2022-12-23;175
+  expect_refusal: true

@@ -51,6 +51,17 @@ pub(super) fn country(a2: &str) -> Result<(&'static str, &'static [&'static str]
         "BG" => ("bgr", &["bulgare", "bulgarie"]),
         "BI" => ("bdi", &["burundi", "burundais", "burundaise"]),
         "BJ" => ("ben", &["beninois", "beninoise", "benin"]),
+        "BR" => (
+            "bra",
+            &[
+                "brasil",
+                "brasileiro",
+                "brasileira",
+                "bresil",
+                "bresilien",
+                "bresilienne",
+            ],
+        ),
         "CA" => ("can", &["canadien", "canadienne", "canada"]),
         "CD" => ("cod", &["rd-congo", "rdc", "congolais", "congolaise"]),
         "CF" => ("caf", &["centrafrique", "centrafricain", "centrafricaine"]),
@@ -519,6 +530,16 @@ mod tests {
             date_publi: None,
             nor: nor.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn brazilian_titles_use_the_jurisdiction_prefix_as_country_identity() {
+        let (alpha3, tokens) = country("BR").unwrap();
+        assert_eq!(alpha3, "bra");
+        assert_eq!(
+            strip_country_tokens("codigo-civil-brasileiro", tokens, "BR"),
+            "codigo-civil"
+        );
     }
 
     #[test]
