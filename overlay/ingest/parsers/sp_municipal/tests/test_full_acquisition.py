@@ -329,3 +329,18 @@ def test_overlapping_reader_and_annex_worker_keep_one_official_response(tmp_path
         first, second = pool.map(reader, [b"time one", b"time two"])
     assert first == second
     assert first == full_text.Captures(tmp_path, lambda _: pytest.fail("unnecessary fetch")).read(SOURCE)
+
+
+def test_subject_inflection_for_disputed_dates_requires_printed_identity(tmp_path):
+    from overlay.ingest.parsers.sp_municipal import archive, full_text
+    url = full_text.archive_url(ROW)
+    record = (f'<td>LEI Nº 13.392 16/07/2002 (<a href="{url}">texto original</a>)</td>'
+              '<td>Ementa:</td><td></td><td>Dispõe sobre denominação de vias públicas.</td>').encode()
+    detail = '<div class="bx-ementa">Dispõe sobre a denominação de via pública.</div>'.encode()
+    captures = full_text.Captures(tmp_path / "captures", lambda _: record)
+    with pytest.raises(ValueError, match="confirm"):
+        archive.lookup(ROW, "13392", captures, detail=(SOURCE, detail))
+    _, result = archive.lookup(ROW, "13392", captures, detail=(SOURCE, detail),
+                               pdf_identity=("lei", "13392", "2002-07-16"))
+    assert result["subject_match"] == "subject_inflection_and_printed_heading"
+    assert result["camara_ementa"] != result["prefeitura_ementa"]

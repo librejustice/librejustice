@@ -225,7 +225,14 @@ def resolve(row, manifest, captures):
                         pages = extract(data, cache_dir=captures.directory.parent / "transcriptions")
                     else:
                         pages = extract(data)
-                    if not catalogue and pages and pdf_heading(pages[0]) == (
+                    printed = pdf_heading(pages[0]) if pages else None
+                    if not catalogue and printed and printed[:2] == (row["doc_type"], published_number(row)) and printed[2] != row["date"]:
+                        try:
+                            catalogue = archive.prove(row, published_number(row), url, data, captures,
+                                                     detail=detail, pdf_identity=printed)
+                        except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
+                            errors.append(f"Câmara and PDF identity: {exc}")
+                    if not catalogue and printed == (
                             row["doc_type"], published_number(row), row["date"]):
                         catalogue = archive.retain(row, url, data, captures, {
                             "identity_method": "official_pdf_heading", "heading_transcription": method})

@@ -50,7 +50,7 @@ def normalized_summary(value):
     return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
 
 
-def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=False):
+def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=False, pdf_identity=None):
     kind = TYPES[row["doc_type"]]
     fields = [("IsisScript", "iah.xis"), ("base", "legis"), ("lang", "pt"),
               ("form", "A"), ("hits", "10"), ("nextAction", "search")]
@@ -99,20 +99,36 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
                            "para", "um", "uma", "que", "sobre", "dispoe", "autoriza", "institui", "altera",
                            "aprova", "outras", "providencias"}
             distinctive = set(subject.split()) - boilerplate
-            if len(distinctive) < 2 or subject not in {normalized_summary(part) for part in detail_matches}:
+            if len(distinctive) < 2:
+                continue
+            subjects = [normalized_summary(part) for part in detail_matches]
+            bare = lambda text: re.sub(r"\bsobre (?:a|o|as|os) ", "sobre ", text)
+            equivalent = next((s for s in subjects if bare(s) == bare(subject)), None)
+            reason = "same_subject"
+            if not equivalent and pdf_identity == (row["doc_type"], number, official_date.isoformat()):
+                # The printed heading independently confirms the date and identity
+                # when the two catalogue headings inflect these nouns differently.
+                inflections = {"vias": "via", "publicas": "publica", "imoveis": "imovel"}
+                def inflected(text):
+                    return [inflections.get(term, term) for term in bare(text).split()]
+                equivalent = next((s for s in subjects if inflected(s) == inflected(subject)), None)
+                reason = "subject_inflection_and_printed_heading"
+            if not equivalent:
                 continue
             discrepancies = {"prefeitura_date": row["date"], "camara_date": official_date.isoformat(),
-                             "matched_ementa": subject, "prefeitura_url": detail_url,
-                             "prefeitura_sha256": hashlib.sha256(detail_bytes).hexdigest()}
+                             "prefeitura_ementa": equivalent, "camara_ementa": subject, "subject_match": reason,
+                             "prefeitura_url": detail_url, "prefeitura_sha256": hashlib.sha256(detail_bytes).hexdigest()}
+            if equivalent == subject:
+                discrepancies["matched_ementa"] = subject
         break
     else:
         raise ValueError("Câmara catalogue does not confirm the dated original PDF")
     return href, {**discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
 
 
-def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None):
+def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None, pdf_identity=None):
     if evidence is None:
-        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url)
+        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url, pdf_identity=pdf_identity)
     return retain(row, pdf_url, data, captures, {"identity_method": "camara_catalogue", **evidence})
 
 
