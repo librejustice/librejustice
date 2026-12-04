@@ -283,6 +283,7 @@ def test_bound_volume_neighboring_acts_stay_outside_target_transcription():
     after = "LEI Nº 13.393 DE 18 DE JULHO DE 2002\nArt. 1º Publicação seguinte."
     doc = pdf_document(ROW, MANIFEST, [before + "\n" + target, after], SOURCE, b"%PDF-")
     assert doc["text"] == target
+    assert doc["source_page_range"] == {"first": 1, "last": 1, "total": 2}
     assert len(doc["articles"]) == 1
     assert "seguinte" not in doc["articles"][0]["text"]
 

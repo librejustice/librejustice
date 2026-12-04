@@ -1,4 +1,5 @@
 """Resolve municipal texts from the Prefeitura and Câmara's original publications."""
+from bisect import bisect_right
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 import gzip
@@ -147,7 +148,16 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     readable = [watermark.sub("", text).strip() for text in pages]
     if not readable or any(len(re.findall(r"\w+", page)) < 4 for page in readable):
         raise ValueError("PDF page has no usable text layer")
-    source_text = isolate_act("\n\n".join(readable), row, catalogue)
+    complete_pages = "\n\n".join(readable)
+    source_text = isolate_act(complete_pages, row, catalogue)
+    start = complete_pages.index(source_text)
+    offsets = []
+    position = 0
+    for page in readable:
+        offsets.append(position)
+        position += len(page) + 2
+    page_range = {"first": bisect_right(offsets, start),
+                  "last": bisect_right(offsets, start + len(source_text) - 1), "total": len(readable)}
     header = parser._clean_text(source_text[:1200])
     article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-]|,[º°])")
     marks = list(article.finditer(source_text))
@@ -163,7 +173,7 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
                          "text": source_text[mark.start():end].strip(), "history": "unavailable"})
     retrieved = now_iso_utc()
     return {**row, "number": published_number(row), "title": row.get("title") or header, "jurisdiction": parser.JURISDICTION,
-            "text": source_text, "articles": articles, "availability": "full_text",
+            "text": source_text, "articles": articles, "availability": "full_text", "source_page_range": page_range,
             "consolidated": False, "status": "unknown", "licence": manifest["licence_note"],
             "source_url": url, "schema_version": "1.1.0", "fetched_at": retrieved,
             "capture": {"sha256": hashlib.sha256(data).hexdigest(), "media_type": "application/pdf",

@@ -68,3 +68,5 @@ When a text remains unresolved, the worker follows the Prefeitura act's publishe
 Portuguese OCR saves each completed page under `<state>/transcriptions`, keyed by the original PDF SHA-256 and the OCR recipe/engine version. An interrupted long scan resumes at the first missing page. OCR text is a machine transcription awaiting review and the original PDF is preserved.
 
 Historical scans with large raster pages and an invisible PDF text layer are transcribed from the images using Portuguese OCR. The older scanner's hidden OCR may contain legible headings alongside corrupted statutory text. Visible publisher text layers and newly generated OCR carry separate provenance labels.
+
+A normalized PDF act provides a one-based `source_page_range` with the first and last page of the selected text and the total pages in the preserved PDF. Several acts can share one printed page; the target's heading delimits its normalized text.
