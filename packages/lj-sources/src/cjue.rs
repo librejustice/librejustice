@@ -437,11 +437,11 @@ impl CjueClient {
         Self::with_urls(SPARQL_URL, RESOURCE_BASE_URL)
     }
 
-    /// The production client, reading through the egress gateway `proxy`.
+    /// The production client, reading through `proxy`.
     pub fn through(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "CELLAR is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         Ok(Self::build(

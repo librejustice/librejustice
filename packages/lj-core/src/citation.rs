@@ -39,6 +39,7 @@ const COURT_NAMES: &[(&str, &str)] = &[
     ("CNDA", "cnda"),
     ("CNIL", "cnil"),
     ("TCOM", "tcom"),
+    ("TC", "tc"),
     ("CC", "cass"),
     ("CAA", "caa"),
     ("TJ", "tgi"),
@@ -340,6 +341,36 @@ pub fn query_day(query: &str) -> Option<String> {
         .then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
+/// The folded words of the first day the query writes in full: « 17 fevrier 1995 ».
+pub fn query_day_words(query: &str) -> Vec<String> {
+    let folded = fold(query);
+    DAY_RE
+        .find(&folded)
+        .map(|m| {
+            m.as_str()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+static YEAR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:1[789]|20)\d\d\b").unwrap());
+
+/// The year the query writes: its full day's, else the one year it writes alone.
+pub fn query_year(query: &str) -> Option<i32> {
+    if let Some(day) = query_day(query) {
+        return day[..4].parse().ok();
+    }
+    let mut years = YEAR_RE.find_iter(query).map(|m| m.as_str());
+    let first = years.next()?;
+    match years.all(|y| y == first) {
+        true => first.parse().ok(),
+        false => None,
+    }
+}
+
 /// The query cites a court and a full day and asks nothing else: it designates
 /// the decisions of that court on that day.
 pub fn cites_a_day(query: &str, seats: &HashSet<String>) -> bool {
@@ -349,6 +380,64 @@ pub fn cites_a_day(query: &str, seats: &HashSet<String>) -> bool {
     let folded = crate::case_names::case_name_key(query);
     let words: Vec<&str> = folded.split(' ').collect();
     strip_court(&words).is_some() && remainder_cites(&words, seats)
+}
+
+/// The words that date a text or an act: « loi du 5 juillet 1985 ».
+const TEXT_WORDS: &[&str] = &[
+    "loi",
+    "decret",
+    "arrete",
+    "directive",
+    "circulaire",
+    "reglement",
+    "convention",
+    "deliberation",
+    "courrier",
+    "lettre",
+    "contrat",
+    "bail",
+];
+
+/// The query writes a court beside a full day no text word dates: it cites the
+/// decisions of that court on that day, whatever else it asks. The court ends
+/// at most four words before the day, a chamber between them, or starts at most
+/// two words after it.
+pub fn cites_a_court_day(query: &str) -> bool {
+    let folded = crate::case_names::case_name_key(query);
+    let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
+    let Some((start, end)) = day_span(&words) else {
+        return false;
+    };
+    if words[start.saturating_sub(5)..start]
+        .iter()
+        .any(|w| TEXT_WORDS.contains(w))
+    {
+        return false;
+    }
+    COURT_NAMES.iter().any(|(_, name)| {
+        let name: Vec<&str> = name.split(' ').collect();
+        (0..=words.len().saturating_sub(name.len()))
+            .filter(|&i| words[i..].starts_with(&name))
+            .any(|i| {
+                let after = i + name.len();
+                (after <= start && start - after <= 4) || (i >= end && i - end <= 2)
+            })
+    })
+}
+
+/// Where the first full day stands among folded words: « 1er mars 2021 »,
+/// « 03 11 2026 », « 2023 05 12 ».
+fn day_span(words: &[&str]) -> Option<(usize, usize)> {
+    let number = |w: &str, max: u32| w.parse::<u32>().is_ok_and(|n| (1..=max).contains(&n));
+    let year = |w: &str| w.len() == 4 && number(w, 2262);
+    words
+        .windows(3)
+        .position(|w| {
+            ((w[0] == "1er" || number(w[0], 31)) && MONTHS.contains(&w[1]) && year(w[2]))
+                || (number(w[0], 31) && number(w[1], 12) && year(w[2]))
+                || (year(w[0]) && number(w[1], 12) && number(w[2], 31))
+        })
+        .map(|i| (i, i + 3))
 }
 
 /// Whether a folded word sequence names a court.
@@ -524,6 +613,21 @@ mod tests {
     }
 
     #[test]
+    fn the_year_is_the_day_s_or_the_one_written_alone() {
+        for (q, year) in [
+            ("Barel 1954", Some(1954)),
+            ("Conseil d'État 19 mai 1933 Benjamin", Some(1933)),
+            ("arrêt Terrier 1903", Some(1903)),
+            ("GISTI 1978 1990", None),
+            ("Nicolo", None),
+            ("pourvoi 20-20.648", None),
+            ("article 1240 du code civil", None),
+        ] {
+            assert_eq!(query_year(q), year, "requête {q:?}");
+        }
+    }
+
+    #[test]
     fn la_cour_et_le_jour_designent_sans_nom_ni_numero() {
         let sieges = seats(&["toulouse", "paris", "nimes"]);
         for (q, cite) in [
@@ -535,13 +639,35 @@ mod tests {
             ("Conseil d'État 2023 permis de construire", false),
             ("conseil d'état 1920", false),
             (
-                "cour d'appel nîmes 9 mars 2021 heures supplémentaires",
+                "cour d'appel nîmes 16 mars 2021 licenciement économique",
                 false,
             ),
             ("loi du 26 janvier 2024 immigration", false),
             ("14 mai 1997", false),
         ] {
             assert_eq!(cites_a_day(q, &sieges), cite, "requête {q:?}");
+        }
+    }
+
+    #[test]
+    fn a_court_beside_a_day_cites_it_unless_a_text_dates_it() {
+        for (q, cite) in [
+            ("Cour de cassation chambre commerciale 19 mars 1996 abus de majorité", true),
+            ("Cass. crim. 21 mai 2008 nullité de la garde à vue", true),
+            ("Tribunal des conflits 6 juin 2011 Fargeot-Lenoir", true),
+            ("TC 2 mai 2011 Delvaux Holding", true),
+            ("Marvaud 21 juillet 1982 Conseil d'Etat sanction disciplinaire", true),
+            ("concubinage Cour de cassation 13 octobre 2016", true),
+            ("cour d'appel de lyon 05/10/2025 article L.311-4", true),
+            ("cour d'appel nîmes 16 mars 2021 licenciement économique", true),
+            ("arrêté du 8 juillet 2024 tribunal judiciaire frais de déplacement", false),
+            ("directive 95/46/CE du 24 octobre 1995 relative à la protection des données", false),
+            ("loi 71-1130 du 31 décembre 1971 article 5 avocats ressort de cour d'appel", false),
+            ("décret n° 2025-412 du 14 avril 2025 liste des experts cour d'appel", false),
+            ("Conseil constitutionnel loi pour contrôler l'immigration améliorer l'intégration 25 janvier 2024", false),
+            ("Conseil d'État 2023 permis de construire", false),
+        ] {
+            assert_eq!(cites_a_court_day(q), cite, "{q:?}");
         }
     }
 }

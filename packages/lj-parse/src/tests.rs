@@ -176,9 +176,9 @@ fn from_source_fields_dispatches_on_source_fields_shape() {
     );
     assert_eq!(json_new.sections, json_orig.sections);
 
-    // Familles scrapées : le préfixe du `source_uid` route AVANT la forme de
-    // `source_fields` — les colonnes HUDOC `appno`/`ecli` n'ont aucun discriminant
-    // XML/DILA. Le préfixe `cedh/` route vers le parseur dédié.
+    // Families read from a site: the `source_uid` prefix routes BEFORE the shape of
+    // `source_fields`, the HUDOC columns `appno`/`ecli` carrying no XML/DILA
+    // discriminant. The `cedh/` prefix routes to its own parser.
     let cedh_columns = json!({ "appno": "1/20", "ecli": "ECLI:CE:ECHR:2026:X" });
     let cedh_body = "Considérant ce qui suit : motifs. PAR CES MOTIFS, la Cour décide.";
     let cedh_sf = build_source_fields(&cedh_columns, &[]);

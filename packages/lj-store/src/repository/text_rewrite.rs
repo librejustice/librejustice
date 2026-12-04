@@ -120,12 +120,14 @@ impl DecisionRepository<'_> {
                 .await?;
             // The passages are keyed on the checksum, which this rewrite keeps.
             let rewritten: Vec<i64> = rows.iter().map(|r| r.get(3)).collect();
-            self.conn
-                .execute(
-                    "DELETE FROM legal_article_passage WHERE article_id = ANY($1)",
-                    &[&rewritten],
-                )
-                .await?;
+            for table in ["legal_article_passage", "legal_question_passage"] {
+                self.conn
+                    .execute(
+                        &format!("DELETE FROM {table} WHERE article_id = ANY($1)"),
+                        &[&rewritten],
+                    )
+                    .await?;
+            }
             let written: HashSet<(String, String, NaiveDate)> = rows
                 .iter()
                 .map(|r| (r.get(0), r.get(1), r.get(2)))

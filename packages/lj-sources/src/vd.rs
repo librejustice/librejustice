@@ -1,6 +1,5 @@
-//! The Vaud systematic collection (BLV), from the API its publication site reads: the
-//! consolidated acts in force, each act's versions, and each version's Akoma Ntoso rendering,
-//! through the egress proxy.
+//! The Vaud systematic collection (BLV), from its publication API: the consolidated acts in force,
+//! each act's versions, and each version's Akoma Ntoso rendering.
 
 use serde::Deserialize;
 

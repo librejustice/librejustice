@@ -1,4 +1,4 @@
-//! The UN Digital Library through the egress proxy: its search as MARCXML, and a record's files.
+//! The UN Digital Library: its search as MARCXML, and a record's files.
 
 use std::time::Duration;
 

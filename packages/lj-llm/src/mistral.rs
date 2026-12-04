@@ -16,8 +16,7 @@ use serde_json::json;
 
 use crate::ratelimit::{now_unix, Ledger, Quota};
 
-// chat/completions serves mistral-small and mistral-medium no request on the free
-// tier; conversations serves them at the announced rate.
+// The conversations route serves mistral-small and mistral-medium at the announced rate.
 const MISTRAL_URL: &str = "https://api.mistral.ai/v1/conversations";
 const OCR_URL: &str = "https://api.mistral.ai/v1/ocr";
 const MAX_RETRIES: u32 = 5;
@@ -48,10 +47,10 @@ impl CallTag {
     }
 }
 
-/// The proxy a tagged pool's calls leave through, refused when empty.
+/// The proxy a pool's calls leave through, refused when empty.
 pub fn egress(egress_proxy: &str) -> Result<reqwest::Proxy> {
     if egress_proxy.is_empty() {
-        anyhow::bail!("a tagged pool goes out through LIBREJUSTICE_EGRESS_PROXY, which is empty");
+        anyhow::bail!("LIBREJUSTICE_EGRESS_PROXY is empty");
     }
     reqwest::Proxy::all(egress_proxy).context("mistral: egress proxy")
 }
@@ -324,7 +323,7 @@ impl MistralClient {
                 reservation.settle(quota, None, now_unix());
             }
             // 401 : clé refusée, sautée ensuite.
-            // A 402 organisation never spends its budget, so the ledger would pick it
+            // A 402 key never spends its budget, so the ledger would pick it
             // first once the live keys saturate.
             if status == 401 || status == 402 {
                 self.mark_dead(key_idx, status);

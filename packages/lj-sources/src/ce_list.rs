@@ -12,7 +12,7 @@ use crate::error::{Result, SourceError};
 
 pub const BASE_URL: &str = "https://www.conseil-etat.fr";
 pub const LIST_PATH: &str = "/decisions-de-justice/jurisprudence/les-grandes-decisions-depuis-1873";
-/// User-Agent de contact (scraping courtois d'un site public sans API).
+/// The contact User-Agent.
 pub const USER_AGENT: &str = "librejustice-ce-list/0.1 (+https://librejustice.fr)";
 /// Throttle de courtoisie entre requêtes réseau, appliqué par l'appelant.
 pub const THROTTLE: Duration = Duration::from_millis(500);

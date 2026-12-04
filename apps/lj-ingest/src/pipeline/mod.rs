@@ -12,6 +12,7 @@
 //! sets the pace) for the volume sources, `drain_batch` (sequential) for maintenance.
 
 mod a2aj;
+mod acco;
 mod actes;
 mod adlc;
 mod affiliations;
@@ -56,6 +57,7 @@ mod corpus_toc;
 mod court_sites;
 mod court_summaries;
 mod courtlistener;
+mod ctn;
 mod curated_probe;
 mod ddd;
 mod decisia;
@@ -70,6 +72,7 @@ mod doctrine_oai;
 mod embed;
 mod embed_missing;
 mod embed_norms;
+mod embed_parliament;
 mod entscheidsuche;
 mod entscheidsuche_rekey;
 mod eu_bodies;
@@ -108,11 +111,13 @@ mod legalis;
 mod legi;
 mod legilux_rulings;
 mod legimonaco;
+pub mod manual_names;
 mod move_to_journal;
 mod norms;
 mod ocr_pdf;
 mod opencaselaw;
 mod opendata;
+mod opendata_api;
 mod page_layer;
 mod parliament;
 mod parliament_amendments;
@@ -154,7 +159,8 @@ mod visits;
 mod wiki_names;
 
 pub use a2aj::sync_a2aj;
-pub use actes::{discover_actes, fetch_actes, list_actes};
+pub use acco::sync_acco;
+pub use actes::{discover_actes, fetch_actes, list_actes, place_actes, requeue_actes};
 pub use adlc::sync_adlc;
 pub use affiliations::derive_affiliations;
 pub use amf::sync_amf;
@@ -198,6 +204,7 @@ pub use consiliaweb::{rewrite_consiliaweb, sync_consiliaweb};
 pub use court_sites::{keep_court_site_pdfs, sync_court_sites};
 pub use court_summaries::sync_court_summaries;
 pub use courtlistener::{stage_courtlistener, Phase as CourtlistenerPhase};
+pub use ctn::sync_ctn;
 pub use curated_probe::probe_curated;
 pub use ddd::{ingest_ddd, sync_ddd};
 pub use decisia::sync_decisia;
@@ -210,6 +217,7 @@ pub use doctrine_names::{sync_doctrine_names, DoctrineNamesScan};
 pub use doctrine_oai::{sync_doctrine_oai, DoctrineScan};
 pub use embed_missing::{embed_missing, parse_shard};
 pub use embed_norms::embed_norms;
+pub use embed_parliament::embed_parliament;
 pub use entscheidsuche::sync_entscheidsuche;
 pub use entscheidsuche_rekey::{entscheidsuche_rekey, Pairing as RekeyPairing};
 pub use eu_bodies::fill_eu_bodies;
@@ -262,11 +270,12 @@ pub use norms::{backfill_text_languages, sync_norms, NormsCountry, NormsScan};
 pub use ocr_pdf::ocr_pdf;
 pub use opencaselaw::sync_opencaselaw;
 pub use opendata::{ingest_judilibre, ingest_opendata, refetch_judilibre};
+pub use opendata_api::opendata_by_decision;
 pub use parliament::sync_parliament;
 pub use parliament_amendments::sync_parliament_amendments;
 pub use parliament_debates::sync_parliament_debates;
 pub use parliament_texts::{sync_parliament_texts, TextKind};
-pub use parties::relink_parties;
+pub use parties::{rejudge_parties, relink_parties};
 pub use precompute::{precompute_all, resync_corpus_counts, resync_jurisdiction_counts};
 pub use quantum::{extract_quantum, load_quantum_gold, load_quantum_readings};
 pub use questions::{sync_questions, QuestionSource};
@@ -275,7 +284,7 @@ pub use raadvst::sync_raadvst;
 pub use rechtspraak::sync_rechtspraak;
 pub use reconcile::{reconcile_all, resolve_pending_citations};
 pub use reextract::{reextract_fields, Worklist};
-pub use registries::{load_registries, RegistrySource};
+pub use registries::{load_registries, RegistrySource, REGISTRY_CHUNK};
 pub use rekey::{destar_article_keys, rekey_article_keys, rekey_identity_keys};
 pub use rgd::load_rgd;
 pub use roles::backfill_text_roles;
@@ -634,11 +643,10 @@ struct Candidate {
     /// rebasées sur `full_text`. `None` pour les formats dont `prepare_write`
     /// reconstruit `source_fields` depuis `raw_payload`.
     prebuilt_source_fields: Option<serde_json::Value>,
-    /// Champs structurés déjà extraits par le parser pur (CNDA) : `extract::routed`
-    /// ne route que les 7 ordres FR ; un fond scrapé hors nomenclature
-    /// opendata/Judilibre porte donc ses propres champs (solution_uid, date_lecture…)
-    /// calculés par `parse_cnda`. `None` → `prepare_write` passe par l'extracteur
-    /// routé `ExtractedFields::from_decision`.
+    /// Structured fields the pure parser already extracted (CNDA): `extract::routed` routes only
+    /// the 7 French orders, so a fond outside the opendata/Judilibre nomenclature carries its own
+    /// fields (solution_uid, date_lecture...) computed by `parse_cnda`. With `None`,
+    /// `prepare_write` goes through the routed extractor `ExtractedFields::from_decision`.
     prebuilt_extracted: Option<ExtractedFields>,
 }
 

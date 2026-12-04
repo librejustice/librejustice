@@ -34,7 +34,7 @@ pub enum Fetched {
     Pdf(Vec<u8>),
     /// 401, 404 or 410: the prefecture no longer serves the file to the public.
     Gone,
-    /// 403, 429, 503 or a refusal on the connection, from a host outside the gateway.
+    /// 403, 429, 503 or a refusal on the connection.
     Refused(Refusal),
 }
 
@@ -44,7 +44,6 @@ const GATEWAY_HOSTS: &[&str] = &["www.prefecturedepolice.interieur.gouv.fr"];
 pub struct RaaClient {
     attrap: PacedClient,
     http: reqwest::Client,
-    /// The gateway sits beside the proxy, never behind it.
     local: reqwest::Client,
     page_gateway: Option<String>,
 }
@@ -108,9 +107,9 @@ impl RaaClient {
             .is_some_and(|h| GATEWAY_HOSTS.contains(&h));
         let response = if gated {
             let Some(gateway) = &self.page_gateway else {
-                return Err(SourceError::Invalid(format!(
-                    "LIBREJUSTICE_PAGE_GATEWAY is empty: {url} is read through the page gateway"
-                )));
+                return Err(SourceError::Invalid(
+                    "LIBREJUSTICE_PAGE_GATEWAY is empty".into(),
+                ));
             };
             self.local
                 .get(format!("{gateway}/fetch"))
@@ -145,8 +144,7 @@ impl RaaClient {
     }
 }
 
-/// The lowest address `host` resolves to: the prefectures' hosts sit behind a few shared
-/// fronts, and the hosts resolving alike share one.
+/// The lowest address `host` resolves to; hosts resolving alike share one pace.
 pub async fn front(host: &str) -> Option<std::net::IpAddr> {
     tokio::net::lookup_host((host, 443))
         .await

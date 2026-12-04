@@ -79,7 +79,7 @@ pub struct CoeClient {
 }
 
 impl CoeClient {
-    /// `key` is the one the Treaty Office's pages hand their visitors for its API.
+    /// `key` is the Treaty Office's API key.
     pub fn new(proxy: &str, key: &str) -> Result<Self> {
         if key.is_empty() {
             return Err(SourceError::Invalid(

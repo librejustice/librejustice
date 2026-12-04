@@ -1,12 +1,12 @@
 //! `load-rgd`: the Conseil d'État's and the Tribunal des conflits' decisions of the Revue générale
-//! du droit, from one pull of its WordPress listing kept under the state dir.
+//! du droit, from the posts kept under the state dir.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use lj_core::case_names::case_name_key;
 use lj_core::decision::Decision;
@@ -24,8 +24,7 @@ use super::{
     BATCH_SIZE,
 };
 
-/// 7 of the 6,568 posts of 01/12/2026 hold under 200 characters, a file's link and no text; the
-/// shortest decision holds 456.
+/// A post under 200 characters holds a file's link and no text; the shortest decision holds 456.
 const MIN_TEXT_CHARS: usize = 200;
 
 /// Every `<prefix>*.json` under `dir/<sub>`, in name order.
@@ -95,7 +94,9 @@ pub async fn load_rgd(dir: &Path, dry_run: bool) -> Result<()> {
         candidates.push(Candidate {
             decision_id: None,
             public_id: generate_public_id(),
-            content_checksum: content_checksum(&serde_json::to_vec(row)?),
+            content_checksum: content_checksum(&serde_json::to_vec(
+                &json!({"fields": source_fields, "text": text}),
+            )?),
             decision: Decision::from_source_fields(&text, &source_fields, &uid),
             prebuilt_source_fields: Some(source_fields),
             prebuilt_extracted: None,

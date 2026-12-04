@@ -9,7 +9,7 @@ use lj_parse::{JoSggIssue, JoSite};
 use crate::error::Result;
 use crate::publisher::PacedClient;
 
-/// On 22-23/11/2026, about 60 requests to sgg-mali.ml five to six seconds apart drew no refusal.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(5);
 
 pub struct JoSggClient {

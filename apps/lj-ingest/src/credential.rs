@@ -34,17 +34,21 @@ pub async fn import(
     account: Option<&str>,
     url: Option<&str>,
 ) -> Result<()> {
-    let raw = std::env::var(from).with_context(|| format!("{from} absent"))?;
+    let raw = std::env::var(from).with_context(|| format!("{from} is unset"))?;
     let keys = split_keys(&raw);
     if keys.is_empty() {
-        bail!("{from} ne porte aucune clé");
+        bail!("{from} carries no key");
     }
     let tenants = match tenants_var {
         Some(var) => {
-            let raw = std::env::var(var).with_context(|| format!("{var} absent"))?;
+            let raw = std::env::var(var).with_context(|| format!("{var} is unset"))?;
             let names: Vec<String> = raw.split(',').map(|n| n.trim().to_string()).collect();
             if names.len() != keys.len() {
-                bail!("{var} porte {} noms pour {} clés", names.len(), keys.len());
+                bail!(
+                    "{var} carries {} names for {} keys",
+                    names.len(),
+                    keys.len()
+                );
             }
             names
         }
@@ -125,7 +129,7 @@ fn parked(c: &Credential) -> Option<String> {
 pub async fn name(fingerprint: &str, tenant: Option<&str>, account: Option<&str>) -> Result<()> {
     with_repo!(conn, repo);
     if !repo.name_credential(fingerprint, tenant, account).await? {
-        bail!("aucune clé sous l'empreinte {fingerprint}");
+        bail!("no key under the fingerprint {fingerprint}");
     }
     println!("{fingerprint} named");
     Ok(())
@@ -134,7 +138,7 @@ pub async fn name(fingerprint: &str, tenant: Option<&str>, account: Option<&str>
 pub async fn forget(fingerprint: &str) -> Result<()> {
     with_repo!(conn, repo);
     if !repo.forget_credential(fingerprint).await? {
-        bail!("aucune clé sous l'empreinte {fingerprint}");
+        bail!("no key under the fingerprint {fingerprint}");
     }
     println!("{fingerprint} removed from the pool");
     Ok(())
@@ -278,14 +282,14 @@ pub async fn login() -> Result<()> {
         .build()?;
     let auth = oauth::start_device_auth(&http, oauth::CODEX_CLIENT_ID).await?;
 
-    println!("Ouvrir {}", oauth::VERIFICATION_URL);
+    println!("Open {}", oauth::VERIFICATION_URL);
     println!("Enter the code: {}", auth.user_code);
     println!("Window open until {}", auth.expires_at);
 
     let deadline = Utc::now() + Duration::minutes(15);
     let tokens = loop {
         if Utc::now() > deadline {
-            bail!("fenêtre device expirée sans approbation");
+            bail!("device window expired without approval");
         }
         tokio::time::sleep(auth.interval).await;
         if let Some(t) = oauth::poll_device_token(&http, oauth::CODEX_CLIENT_ID, &auth).await? {
@@ -293,8 +297,7 @@ pub async fn login() -> Result<()> {
         }
     };
 
-    // The fingerprint keys on the pair, which is the quota boundary: one seat carries a
-    // window per workspace.
+    // The fingerprint keys on the user and workspace pair.
     let print = key_fingerprint(&format!("{}:{}", tokens.user_id, tokens.account_id));
     let tenant = tokens
         .email
@@ -367,13 +370,13 @@ pub async fn refresh() -> Result<()> {
     }
     println!("{turned} token(s) refreshed, {refused} refused");
     if refused > 0 {
-        bail!("{refused} compte(s) sans jeton frais");
+        bail!("{refused} account(s) without a fresh token");
     }
     Ok(())
 }
 
-/// Live quota of every OpenAI account of a pool, windows and reset credits. A seat that answers
-/// an error is named and the next one read; the run fails once every seat has been tried.
+/// Usage windows and reset credits of every OAuth credential. One that answers an error is
+/// named and the next one read; the run fails once all were tried.
 pub async fn usage() -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent("librejustice-ingest")
@@ -426,7 +429,7 @@ async fn seat_usage(http: &reqwest::Client, c: &Credential) -> Result<()> {
     Ok(())
 }
 
-/// Burns a reset credit on one account.
+/// Redeems a reset credit on one account.
 pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
     let http = reqwest::Client::builder()
         .user_agent("librejustice-ingest")
@@ -464,7 +467,6 @@ pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
     for w in before.windows() {
         println!("before: {}", window_line(w));
     }
-    // A credit resets every window the seat announces.
     let full = before
         .windows()
         .into_iter()
@@ -485,12 +487,15 @@ pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
     } else if !place.is_empty() {
         if !force {
             bail!(
-                "one credit resets every window at once, and these still have room: {}. \
-                 Exhaust them first, `--force` to go through",
+                "these windows still have room: {}; `--force` to go through",
                 place.join(" ; ")
             );
         }
-        println!("forced, {} thrown away: {}", place.len(), place.join("; "));
+        println!(
+            "forced, {} window(s) with room: {}",
+            place.len(),
+            place.join("; ")
+        );
     }
     let credits = codex::reset_credits(&http, token, account).await?;
     let credit = credits
@@ -500,7 +505,7 @@ pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
         .min_by_key(|c| (c.expires_at.is_none(), c.expires_at.as_deref()))
         .ok_or_else(|| anyhow!("no reset credit available on {label}"))?;
     println!(
-        "burns the credit {}",
+        "redeems the credit {}",
         credit
             .expires_at
             .as_deref()
@@ -511,17 +516,19 @@ pub async fn reset_credit(label: &str, force: bool) -> Result<()> {
     let redeem = format!("lj-{}-{}", credential.fingerprint, Utc::now().timestamp());
     codex::consume_reset_credit(&http, token, account, &redeem, &credit.id).await?;
 
-    println!("credit spent, the reset takes about 75 s to show");
+    println!("credit redeemed, waiting for the windows to drop");
     let after = poll_reset(&http, token, account, &before).await?;
     for w in after.windows() {
         println!("after: {}", window_line(w));
     }
-    // The 429 that exhausted the week parked the seat until its natural reset; a
-    // seat parked by hand stays parked.
+    // A seat parked by a refusal comes back; one parked by hand stays parked.
     if !parked_until_enabled(&credential) {
         repo.enable_credential(&credential.fingerprint).await?;
     }
-    println!("{label}: credit burnt, {} left", after.credits_available());
+    println!(
+        "{label}: credit redeemed, {} left",
+        after.credits_available()
+    );
     Ok(())
 }
 
@@ -551,11 +558,11 @@ async fn poll_reset(
 fn access(c: &Credential) -> Result<(&str, &str)> {
     let token = c
         .access_token()
-        .ok_or_else(|| anyhow!("{} sans access_token", c.tenant))?;
+        .ok_or_else(|| anyhow!("{} without access_token", c.tenant))?;
     let account = c
         .account
         .as_deref()
-        .ok_or_else(|| anyhow!("{} sans compte ChatGPT", c.tenant))?;
+        .ok_or_else(|| anyhow!("{} without an account id", c.tenant))?;
     Ok((token, account))
 }
 

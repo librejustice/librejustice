@@ -15,7 +15,7 @@
 //!
 //! Encoding boundary: the HTML is decoded here, latin-1 or UTF-8 depending on
 //! what the bytes carry, plus the `0x19` cleanup (mis-mapped Windows-1252
-//! apostrophe). A CRP's PDF is read through the egress gateway by [`CrpClient`].
+//! apostrophe). A CRP's PDF is read by [`CrpClient`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -28,7 +28,7 @@ use crate::downloader::http::get_with_body_retrying;
 use crate::error::{Result, SourceError};
 
 pub const BASE_URL: &str = "https://www.conseil-etat.fr";
-/// User-Agent de contact (scraping courtois d'un site public sans API).
+/// The contact User-Agent.
 pub const USER_AGENT: &str = "librejustice-ariane/0.1 (+https://librejustice.fr)";
 /// Throttle de courtoisie entre requêtes réseau (appliqué par l'appelant).
 pub const THROTTLE: Duration = Duration::from_millis(500);
@@ -230,7 +230,7 @@ pub fn census_by_year(
         "{BASE_URL}/xsearch?type=json&SourceStr4={}&PageNumber=1",
         fond.as_str()
     );
-    let (status, _, body) = get_with_body_retrying(&url, || client.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, None, || client.get(&url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
             "recensement {}: statut {status}",
@@ -271,7 +271,7 @@ pub fn search_page(
         "{BASE_URL}/xsearch?type=json&SourceStr4={}&SourceInt1={year}&PageNumber={page}",
         fond.as_str()
     );
-    let (status, _, body) = get_with_body_retrying(&url, || client.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, None, || client.get(&url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
             "xsearch {} {year} p{page}: statut {status}",
@@ -298,7 +298,7 @@ pub fn ajce_html_cached(
     let url = format!(
         "{BASE_URL}/plugin?plugin=Service.downloadFilePagePlugin&Index=Ariane_Web&Id=/Ariane_Web/AW_AJCE/|{num}"
     );
-    let (status, _, body) = get_with_body_retrying(&url, || client.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, None, || client.get(&url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
             "download AJCE {num}: statut {status}"
@@ -334,7 +334,7 @@ pub fn dce_html_cached(
     let url = format!(
         "{BASE_URL}/plugin?plugin=Service.downloadFilePagePlugin&Index=Ariane_Web&Id=/Ariane_Web/AW_DCE/|{num}"
     );
-    let (status, _, body) = get_with_body_retrying(&url, || client.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, None, || client.get(&url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
             "download DCE {num}: statut {status}"
@@ -378,8 +378,7 @@ impl CrpClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "ArianeWeb's conclusions are read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                    .into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

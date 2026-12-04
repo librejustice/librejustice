@@ -330,7 +330,7 @@ impl Follow<'_> {
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
         let Some(reader) = Ocr::tenants(&repo, tenant).await? else {
-            bail!("no Vibe key in the pool for the tenants {tenant:?}");
+            bail!("no OCR key in the pool for the tenants {tenant:?}");
         };
         let reading = reader.document_kept(&self.bucket, answer, pdf, label).await;
         reader.park_spent(&repo).await?;

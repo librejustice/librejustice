@@ -33,6 +33,10 @@ pub const API_GUIDE: ApiGuideUi = ApiGuideUi {
             "Artikelen zoeken in de regelgeving. `query`, `code` om tot één tekst te beperken, `as_of` om te zoeken in de versies die op die dag golden.",
         ),
         (
+            "POST /api/search, /api/search-textes",
+            "Dezelfde zoekopdrachten, met hun parameters in een JSON-body.",
+        ),
+        (
             "GET /api/decision/{id}",
             "Een volledige beslissing, met haar tekst en haar metadata.",
         ),
@@ -91,6 +95,8 @@ fn heading_law(adjective: Option<&str>) -> String {
 fn example(base: &str) -> String {
     format!(
         "curl -H 'Authorization: Bearer ljk_uw_sleutel' \\\n  \
-         '{base}/api/search?query=inreisverbod+gezinsleven+artikel+8+EVRM&limit=3'"
+         -H 'Content-Type: application/json' \\\n  \
+         -d '{{\"query\": \"inreisverbod gezinsleven artikel 8 EVRM\", \"limit\": 3}}' \\\n  \
+         '{base}/api/search'"
     )
 }

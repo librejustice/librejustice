@@ -1,4 +1,4 @@
-//! The parliament's sources, through the egress proxy: Assemblée, DILA, Sénat.
+//! The parliament's sources: Assemblée, DILA, Sénat.
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Read};
@@ -63,6 +63,9 @@ pub fn an_debates_archive(legislature: u16) -> String {
 }
 
 pub const SENAT_DEBATES: &str = "https://data.senat.fr/data/debats/cri.zip";
+
+/// The Assemblée's register of every actor and organ since its 11th legislature, one file each.
+pub const AN_REGISTER_ARCHIVE: &str = "17/amo/tous_acteurs_mandats_organes_xi_legislature/AMO30_tous_acteurs_tous_mandats_tous_organes_historique.json.zip";
 
 /// The Assemblée's amendments of a legislature, one JSON file each under `json/<dossier>/<text>/`.
 pub fn an_amendments_archive(legislature: u16) -> String {
@@ -151,13 +154,13 @@ impl ParliamentClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the questions are read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .proxy(reqwest::Proxy::all(proxy)?)
-            // The Assemblée's server cut HTTP/2 transfers mid-file through the gateway on 18/11/2026.
+            // HTTP/1.1: the Assemblée's server can cut HTTP/2 transfers mid-file.
             .http1_only()
             // DILA serves its `.taz` as `Content-Encoding: gzip`: an issue is kept as the file it is.
             .no_gzip()
@@ -203,25 +206,18 @@ impl ParliamentClient {
         Ok(self.send(self.http.get(url)).await?.text().await?)
     }
 
-    /// A page's bytes, `None` when the site answers 404, asked again when its transfer is cut.
+    /// A page's bytes, `None` when the site answers 404, a cut transfer resumed by `Range`.
     pub async fn page(&self, url: &str) -> Result<Option<Vec<u8>>> {
-        for attempt in 1.. {
-            let response = match self.send(self.http.get(url)).await {
-                Ok(response) => response,
-                Err(SourceError::Http(e)) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
-                    return Ok(None);
-                }
-                Err(e) => return Err(e),
-            };
-            match response.bytes().await {
-                Ok(page) => return Ok(Some(page.to_vec())),
-                Err(e) if attempt < ATTEMPTS && (e.is_body() || e.is_decode()) => {
-                    tracing::warn!(attempt, error = %e, "parliament: page cut mid-transfer, asked again");
-                }
-                Err(e) => return Err(e.into()),
+        let response = match self.send(self.http.get(url)).await {
+            Ok(response) => response,
+            Err(SourceError::Http(e)) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
+                return Ok(None);
             }
-        }
-        unreachable!("the attempts loop returns")
+            Err(e) => return Err(e),
+        };
+        let mut page = Vec::new();
+        self.resumed(url, response, &mut page).await?;
+        Ok(Some(page))
     }
 
     pub async fn bytes(&self, url: &str) -> Result<Vec<u8>> {
@@ -237,7 +233,7 @@ impl ParliamentClient {
                 request = request.header(reqwest::header::IF_MODIFIED_SINCE, stamp.trim());
             }
         }
-        let mut response = self.send(request).await?;
+        let response = self.send(request).await?;
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             return Ok(false);
         }
@@ -249,38 +245,7 @@ impl ParliamentClient {
         let total = response.content_length();
         let part = dest.with_extension("part");
         let mut out = tokio::fs::File::create(&part).await?;
-        let (mut have, mut stalls) = (0u64, 0);
-        loop {
-            let before = have;
-            let cut = loop {
-                match response.chunk().await {
-                    Ok(Some(bytes)) => {
-                        out.write_all(&bytes).await?;
-                        have += bytes.len() as u64;
-                    }
-                    Ok(None) => break None,
-                    Err(e) => break Some(e),
-                }
-            };
-            let Some(error) = cut else { break };
-            stalls = if have > before { 0 } else { stalls + 1 };
-            if stalls == STALLS {
-                return Err(error.into());
-            }
-            tracing::debug!(url, have, error = %error, "questions: transfer cut, resumed");
-            // The Assemblée's server served empty ranges for a minute at a time on 18/11/2026.
-            tokio::time::sleep(PACE * (1 << stalls)).await;
-            let range = self
-                .http
-                .get(url)
-                .header(reqwest::header::RANGE, format!("bytes={have}-"));
-            response = self.send(range).await?;
-            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                return Err(SourceError::Invalid(format!(
-                    "{url}: no range served after a cut"
-                )));
-            }
-        }
+        let have = self.resumed(url, response, &mut out).await?;
         out.flush().await?;
         if total.is_some_and(|t| t != have) {
             return Err(SourceError::Invalid(format!(
@@ -297,6 +262,68 @@ impl ParliamentClient {
             })?,
         }
         Ok(true)
+    }
+
+    /// `response`'s body into `out`, a cut transfer resumed by `Range` from the bytes it brought,
+    /// or read again whole past them when the site answers the range with the whole page; their
+    /// count.
+    async fn resumed(
+        &self,
+        url: &str,
+        mut response: reqwest::Response,
+        out: &mut (impl tokio::io::AsyncWrite + Unpin),
+    ) -> Result<u64> {
+        let total = response.content_length();
+        let (mut have, mut stalls, mut skip) = (0u64, 0, 0u64);
+        loop {
+            let before = have;
+            let cut = loop {
+                match response.chunk().await {
+                    Ok(Some(bytes)) => {
+                        let held = skip.min(bytes.len() as u64);
+                        skip -= held;
+                        let bytes = &bytes[held as usize..];
+                        out.write_all(bytes).await?;
+                        have += bytes.len() as u64;
+                    }
+                    Ok(None) => break None,
+                    Err(e) => break Some(e),
+                }
+            };
+            let Some(error) = cut else { return Ok(have) };
+            stalls = if have > before { 0 } else { stalls + 1 };
+            if stalls == STALLS {
+                return Err(error.into());
+            }
+            tracing::debug!(url, have, error = %error, "parliament: transfer cut, resumed");
+            response = loop {
+                // A range may come back empty, without its 206, or as the whole page.
+                tokio::time::sleep(PACE * (1 << stalls)).await;
+                let range = self
+                    .http
+                    .get(url)
+                    .header(reqwest::header::RANGE, format!("bytes={have}-"));
+                let answer = self.send(range).await?;
+                if answer.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                    skip = 0;
+                    break answer;
+                }
+                if answer.status() == reqwest::StatusCode::OK
+                    && total.is_some()
+                    && answer.content_length() == total
+                {
+                    skip = have;
+                    break answer;
+                }
+                stalls += 1;
+                if stalls == STALLS {
+                    return Err(SourceError::Invalid(format!(
+                        "{url}: no range served after a cut, {}",
+                        answer.status()
+                    )));
+                }
+            };
+        }
     }
 }
 
@@ -482,6 +509,92 @@ mod tests {
         assert_eq!(
             AnSet::OralWithoutDebate.archive(15),
             "15/questions/questions_orales_sans_debat/Questions_orales_sans_debat_XV.json.zip"
+        );
+    }
+
+    /// Serves a page whose first transfer is cut, `first`, after `abc`, then
+    /// answers the first range it is asked with the whole page and the next with `def`; the ranges
+    /// asked, in turn.
+    fn serve_cut_page(
+        first: &'static str,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let ranges = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked = ranges.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut range = None;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("range") {
+                            range = Some(value.trim().to_string());
+                        }
+                    }
+                }
+                let mut asked = asked.lock().unwrap();
+                let response = match (&range, asked.len()) {
+                    (None, _) => first,
+                    (Some(_), 1) => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef"
+                    }
+                    (Some(_), _) => {
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-5/*\r\n\
+                                Content-Length: 3\r\nConnection: close\r\n\r\ndef"
+                    }
+                };
+                asked.push(range);
+                drop(asked);
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        (proxy, ranges)
+    }
+
+    #[tokio::test]
+    async fn a_page_cut_mid_transfer_is_resumed_from_its_last_byte_a_range_refused_asked_again() {
+        let (proxy, ranges) =
+            serve_cut_page("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+        let client = ParliamentClient::new(&proxy).unwrap();
+        let page = client
+            .page("http://parliament.test/RAPP.html")
+            .await
+            .unwrap();
+        assert_eq!(page.as_deref(), Some(&b"abcdef"[..]));
+        assert_eq!(
+            *ranges.lock().unwrap(),
+            [
+                None,
+                Some("bytes=3-".to_string()),
+                Some("bytes=3-".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_page_cut_mid_transfer_is_read_past_its_bytes_when_the_range_comes_whole() {
+        let (proxy, ranges) =
+            serve_cut_page("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc");
+        let client = ParliamentClient::new(&proxy).unwrap();
+        let page = client
+            .page("http://parliament.test/RINF.html")
+            .await
+            .unwrap();
+        assert_eq!(page.as_deref(), Some(&b"abcdef"[..]));
+        assert_eq!(
+            *ranges.lock().unwrap(),
+            [None, Some("bytes=3-".to_string())]
         );
     }
 }

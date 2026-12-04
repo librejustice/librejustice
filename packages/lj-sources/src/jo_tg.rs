@@ -9,8 +9,7 @@ use crate::error::{Result, SourceError};
 use crate::publisher::PacedClient;
 
 const API: &str = "https://odoo.jo.gouv.tg/api/journal-officiel";
-/// On 23/11/2026, 38 listing pages, 330 act pages and 120 other requests five seconds apart drew
-/// no refusal.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(5);
 const PAGE: usize = 100;
 

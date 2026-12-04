@@ -151,7 +151,7 @@ async fn base_reinitialisee() -> Result<u64> {
         .map_err(|e| anyhow!("derniere_recovery_a_chaud: {e}"))?;
     match quand.filter(|t| chrono::Utc::now() - *t < chrono::Duration::hours(25)) {
         Some(t) => {
-            tracing::warn!(quand = %t, "database: hot recovery, every connection killed");
+            tracing::warn!(quand = %t, "database: crash recovery since start");
             Ok(1)
         }
         None => Ok(0),

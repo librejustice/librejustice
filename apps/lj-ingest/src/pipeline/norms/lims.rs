@@ -1,4 +1,4 @@
-//! Québec's and New Brunswick's codified texts, from the LIMS pages a browser fetched into the cache.
+//! Québec's and New Brunswick's codified texts, from the LIMS pages kept in the cache.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

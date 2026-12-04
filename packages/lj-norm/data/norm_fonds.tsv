@@ -6,6 +6,7 @@ FR	ORDONNANCE	lois
 FR	DECRET_LOI	lois
 FR	DECRET	decrets
 FR	ARRETE	arretes
+FR	ACCORD_ENTREPRISE	accords-entreprise
 FR	IDCC	conventions-collectives
 FR	AVENANT	conventions-collectives
 FR	ACCORD	conventions-collectives

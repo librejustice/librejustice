@@ -1,4 +1,4 @@
-//! The French Community's acts Justel does not list, from Gallilex's pages and PDFs a browser fetched into the cache.
+//! The French Community's acts Justel does not list, from Gallilex's pages and PDFs kept in the cache.
 
 use std::collections::HashSet;
 

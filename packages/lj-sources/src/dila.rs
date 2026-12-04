@@ -50,6 +50,8 @@ pub enum DilaFond {
     Jorf,
     /// Conventions collectives nationales (KALICONT/KALIARTI).
     Kali,
+    /// Company agreements (ACCOTEXT), each with its Word or OpenDocument file.
+    Acco,
 }
 
 impl DilaFond {
@@ -65,6 +67,7 @@ impl DilaFond {
             DilaFond::Legi => "LEGI",
             DilaFond::Jorf => "JORF",
             DilaFond::Kali => "KALI",
+            DilaFond::Acco => "ACCO",
         }
     }
 
@@ -80,6 +83,7 @@ impl DilaFond {
             DilaFond::Legi => "legi",
             DilaFond::Jorf => "jorf",
             DilaFond::Kali => "kali",
+            DilaFond::Acco => "acco",
         }
     }
 
@@ -94,6 +98,7 @@ impl DilaFond {
             "legi" => Ok(DilaFond::Legi),
             "jorf" => Ok(DilaFond::Jorf),
             "kali" => Ok(DilaFond::Kali),
+            "acco" => Ok(DilaFond::Acco),
             other => Err(SourceError::Invalid(format!("fond DILA inconnu: {other}"))),
         }
     }
@@ -224,8 +229,12 @@ fn classify_listing(html: &str, fond: DilaFond) -> Vec<DilaTarball> {
     out
 }
 
-pub(crate) fn http_client() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
+pub(crate) fn http_client(proxy: Option<&str>) -> Result<reqwest::blocking::Client> {
+    let mut builder = reqwest::blocking::Client::builder();
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
+    Ok(builder
         .user_agent(DILA_USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         // Timeout TOTAL généreux : un stock global multi-Go streamé peut prendre
@@ -243,7 +252,7 @@ pub(crate) fn http_client() -> Result<reqwest::blocking::Client> {
 fn list_tarballs(client: &reqwest::blocking::Client, fond: DilaFond) -> Result<Vec<DilaTarball>> {
     let url = format!("{DILA_BASE_URL}/{}/", fond.segment());
     let (status, _, body) = with_stall_watchdog("GET listing", Duration::from_secs(60), || {
-        get_with_body_retrying(&url, || client.get(&url).send())
+        get_with_body_retrying(&url, None, || client.get(&url).send())
     })?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
@@ -311,7 +320,7 @@ fn download_tarball(
     // plusieurs minutes ; au-delà = spin.
     let (status, _, octets) =
         with_stall_watchdog(&format!("GET {name}"), Duration::from_secs(600), || {
-            get_to_file_retrying(&url, &tmp, || client.get(&url).send())
+            get_to_file_retrying(&url, &tmp, None, || client.get(&url).send())
         })?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
@@ -341,15 +350,15 @@ fn download_tarball(
 /// s'avance archive par archive via [`DilaBatch::commit`]. Un téléchargement
 /// perdu se refait pour rien du tout — le fichier reste sur disque et
 /// `download_tarball` le saute.
-#[instrument(skip(data_dir))]
-pub fn sync_dila(data_dir: &Path, fond: DilaFond) -> Result<DilaBatch> {
+#[instrument(skip(data_dir, proxy))]
+pub fn sync_dila(data_dir: &Path, fond: DilaFond, proxy: Option<&str>) -> Result<DilaBatch> {
     let tarballs_path = tarballs_dir(data_dir, fond);
     fs::create_dir_all(&tarballs_path)?;
     let source_dir = data_dir.join(DILA_DIR).join(fond.stock_infix());
     let manifest_path = source_dir.join("manifest.json");
     let manifest = DilaManifest::load(&manifest_path)?;
 
-    let client = http_client()?;
+    let client = http_client(proxy)?;
     let tarballs = list_tarballs(&client, fond)?;
 
     let mut stocks: Vec<String> = Vec::new();

@@ -1,10 +1,10 @@
-//! Référentiel d'entités : chargement des registres externes (SIRENE, RNA…)
-//! par remplacement de namespace + COPY binaire.
+//! The entity registries (SIRENE, RNA…) and how they are loaded.
 //!
-//! L'appelant (lj-ingest) streame la source et pousse des lots ; le
-//! remplacement est encadré par `entity_namespace_clear` (DELETE du
-//! namespace) et les lots par `entity_copy` — le tout dans la transaction que
-//! possède l'appelant.
+//! The loader (lj-ingest) streams a registry into session temp tables
+//! ([`DecisionRepository::entity_stage_init`]), then writes a namespace chunk by
+//! chunk of uids, each chunk its own statement: the rows that differ from the
+//! stock, the new ones, and the deletion of the gone ones
+//! ([`DecisionRepository::entity_stage_apply`]).
 
 use super::types::{
     DecisionPartyReadRow, EntityContentieuxCounts, EntityDecisionRow, EntityDenominationReadRow,
@@ -46,6 +46,8 @@ pub struct EntityWriteItem {
     /// `lj_active_at` à la résolution. `None` = pas d'évidence (registres non
     /// datés : SIRENE porte ses périodes dans `denominations`, RNA rien).
     pub activity: Option<serde_json::Value>,
+    /// Date de création au registre (`siren:` seulement).
+    pub created: Option<chrono::NaiveDate>,
 }
 
 /// État courant d'une entité `cnb:` lu pour le diff d'upsert du reload.
@@ -94,36 +96,56 @@ pub struct EntityHistoryWriteItem {
     pub date_fin: Option<chrono::NaiveDate>,
 }
 
+/// What [`DecisionRepository::entity_stage_apply`] wrote for one chunk.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct StageApplied {
+    pub inserted: u64,
+    pub updated: u64,
+    pub deleted: u64,
+    /// Documents whose actors linked to a deleted uid were unlinked.
+    pub unlinked: u64,
+}
+
 impl DecisionRepository<'_> {
-    /// Vide un namespace (`siren`, `rna`…) avant rechargement complet —
-    /// idempotence par remplacement. À appeler dans la transaction du chargeur ;
-    /// lève le `statement_timeout` du pool pour le reste de cette transaction (le
-    /// DELETE de masse entretient les index annuaire, au-delà des 30 s).
-    pub async fn entity_namespace_clear(&self, namespace: &str) -> Result<u64> {
+    /// Creates the session's staging tables, `lj_entity_stage` for a registry's rows and
+    /// `lj_history_stage` for its dated former names. They live as long as the connection.
+    pub async fn entity_stage_init(&self) -> Result<()> {
         self.conn
-            .batch_execute("SET LOCAL statement_timeout = 0")
+            .batch_execute(
+                "CREATE TEMP TABLE lj_entity_stage ( \
+                 uid text NOT NULL, nature text NOT NULL, denomination text NOT NULL, \
+                 denominations jsonb NOT NULL, sigle text, forme text, active boolean NOT NULL, \
+                 surname_key text, category text NOT NULL, ape text, barreau text, \
+                 activity jsonb, created date); \
+                 CREATE TEMP TABLE lj_history_stage ( \
+                 entity_uid text NOT NULL, denomination text NOT NULL, \
+                 date_debut date, date_fin date)",
+            )
             .await?;
-        let pattern = format!("{namespace}:%");
-        let n = self
-            .conn
-            .execute("DELETE FROM entity WHERE uid LIKE $1", &[&pattern])
-            .await?;
-        Ok(n)
+        Ok(())
     }
 
-    /// COPY binaire d'un lot d'entités. Les uids d'un run sont uniques
-    /// (source = stock dédupliqué) — violation de PK = bug amont, erreur
-    /// franche. `denominations` part avec le seul nom courant `[{"d": …}]`
-    /// (écrivain unique de la forme) ; l'historique arrive par
-    /// `entity_history_merge`.
+    /// Binary COPY of a batch of entities into `lj_entity_stage`. A run's uids are unique,
+    /// the stock deduplicated. `denominations` carries the current name and the undated
+    /// ones (`[{"d": …}]`); the dated history joins at write, in [`Self::entity_stage_apply`].
+    pub async fn entity_stage_copy(&self, items: &[EntityWriteItem]) -> Result<()> {
+        self.copy_entities("lj_entity_stage", items).await
+    }
+
+    /// Binary COPY of a batch of new entities into `entity`, the `cnb:` identities a
+    /// snapshot adds. A primary-key violation is an upstream bug and fails the load.
     pub async fn entity_copy(&self, items: &[EntityWriteItem]) -> Result<()> {
+        self.copy_entities("entity", items).await
+    }
+
+    async fn copy_entities(&self, table: &str, items: &[EntityWriteItem]) -> Result<()> {
         let sink = self
             .conn
-            .copy_in(
-                "COPY entity (uid, nature, denomination, denominations, \
+            .copy_in(&format!(
+                "COPY {table} (uid, nature, denomination, denominations, \
                  sigle, forme, active, surname_key, category, ape, barreau, \
-                 activity) FROM STDIN (FORMAT binary)",
-            )
+                 activity, created) FROM STDIN (FORMAT binary)"
+            ))
             .await?;
         let writer = BinaryCopyInWriter::new(
             sink,
@@ -140,6 +162,7 @@ impl DecisionRepository<'_> {
                 Type::TEXT,
                 Type::TEXT,
                 Type::JSONB,
+                Type::DATE,
             ],
         );
         tokio::pin!(writer);
@@ -165,6 +188,7 @@ impl DecisionRepository<'_> {
                     &it.ape,
                     &it.barreau,
                     &it.activity,
+                    &it.created,
                 ])
                 .await?;
         }
@@ -199,7 +223,7 @@ impl DecisionRepository<'_> {
     /// Mise à jour bulk d'entités `cnb:` existantes (upsert du reload) :
     /// active/activity/barreau/denomination/forme/surname_key. `denominations` est
     /// reconstruit depuis la dénomination courante (écrivain unique de la forme,
-    /// comme `entity_copy`).
+    /// comme `entity_stage_copy`).
     pub async fn entity_cnb_update_bulk(&self, items: &[CnbEntityUpdate]) -> Result<u64> {
         if items.is_empty() {
             return Ok(0);
@@ -493,26 +517,12 @@ impl DecisionRepository<'_> {
         Ok(n)
     }
 
-    /// Table de staging (temporaire, transaction du chargeur) des
-    /// dénominations historiques — fusionnées d'un bloc par
-    /// `entity_history_merge` en fin de chargement.
-    pub async fn entity_history_stage_init(&self) -> Result<()> {
-        self.conn
-            .batch_execute(
-                "CREATE TEMP TABLE entity_history_stage ( \
-                 entity_uid text NOT NULL, denomination text NOT NULL, \
-                 date_debut date, date_fin date) ON COMMIT DROP",
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// COPY binaire d'un lot de dénominations historiques vers le staging.
+    /// Binary COPY of a batch of dated former names into `lj_history_stage`.
     pub async fn entity_history_stage_copy(&self, items: &[EntityHistoryWriteItem]) -> Result<()> {
         let sink = self
             .conn
             .copy_in(
-                "COPY entity_history_stage (entity_uid, denomination, \
+                "COPY lj_history_stage (entity_uid, denomination, \
                  date_debut, date_fin) FROM STDIN (FORMAT binary)",
             )
             .await?;
@@ -534,32 +544,115 @@ impl DecisionRepository<'_> {
         Ok(())
     }
 
-    /// Fusionne le staging dans `entity.denominations` : union nom(s) en
-    /// place + historique, dédupliquée par objet (l'historique SIRENE porte
-    /// des périodes dupliquées). Renvoie le nombre d'entités enrichies.
-    pub async fn entity_history_merge(&self) -> Result<u64> {
+    /// Indexes the staged rows, folds the staged history into one array per entity
+    /// (`lj_history_agg`), and returns the chunks [`Self::entity_stage_apply`] writes
+    /// `namespace` by: uid ranges `[lo, hi)` in byte order, each spanning `chunk` staged
+    /// rows, the first from the namespace's start and the last to its end, so that a
+    /// gone uid falls in one of them.
+    pub async fn entity_stage_chunks(
+        &self,
+        namespace: &str,
+        chunk: i64,
+    ) -> Result<Vec<(String, String)>> {
         self.conn
-            .batch_execute("CREATE INDEX ON entity_history_stage (entity_uid)")
-            .await?;
-        let n = self
-            .conn
-            .execute(
-                "UPDATE entity e SET denominations = ( \
-                     SELECT jsonb_agg(DISTINCT el) FROM ( \
-                         SELECT jsonb_array_elements(e.denominations) AS el \
-                         UNION ALL \
-                         SELECT jsonb_strip_nulls(jsonb_build_object( \
-                                    'd', s.denomination, \
-                                    'du', s.date_debut::text, \
-                                    'au', s.date_fin::text)) \
-                         FROM entity_history_stage s WHERE s.entity_uid = e.uid \
-                     ) u \
-                 ) \
-                 WHERE e.uid IN (SELECT DISTINCT entity_uid FROM entity_history_stage)",
-                &[],
+            .batch_execute(
+                "SET statement_timeout = 0; \
+                 CREATE INDEX ON lj_entity_stage (uid text_pattern_ops); \
+                 CREATE TEMP TABLE lj_history_agg AS \
+                 SELECT entity_uid AS uid, jsonb_agg(jsonb_strip_nulls(jsonb_build_object( \
+                            'd', denomination, 'du', date_debut::text, 'au', date_fin::text))) AS els \
+                 FROM lj_history_stage GROUP BY entity_uid; \
+                 CREATE INDEX ON lj_history_agg (uid); \
+                 ANALYZE lj_entity_stage; ANALYZE lj_history_agg",
             )
             .await?;
-        Ok(n)
+        let rows = self
+            .conn
+            .query(
+                "SELECT uid FROM ( \
+                     SELECT uid, row_number() OVER (ORDER BY uid USING ~<~) AS rn \
+                     FROM lj_entity_stage) t \
+                 WHERE (rn - 1) % $1 = 0 ORDER BY uid USING ~<~",
+                &[&chunk],
+            )
+            .await?;
+        self.conn.batch_execute("RESET statement_timeout").await?;
+        let mut lows: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+        match lows.first_mut() {
+            Some(first) => *first = format!("{namespace}:"),
+            None => lows.push(format!("{namespace}:")),
+        }
+        let highs = lows
+            .iter()
+            .skip(1)
+            .cloned()
+            .chain(std::iter::once(format!("{namespace};")));
+        Ok(lows.iter().cloned().zip(highs).collect())
+    }
+
+    /// Writes the staged rows of uids in `[lo, hi)` (byte order) to `entity`, in one
+    /// statement: a new uid is inserted, a row is updated only where a column differs from
+    /// the stock, its decision count kept, and a uid of the range the stock no longer
+    /// holds is deleted, the actors linked to it unlinked. The staged history joins the
+    /// entity's names, deduplicated.
+    pub async fn entity_stage_apply(&self, lo: &str, hi: &str) -> Result<StageApplied> {
+        let row = self
+            .conn
+            .query_one(
+                "WITH up AS ( \
+                     INSERT INTO entity AS e (uid, nature, denomination, denominations, sigle, \
+                         forme, active, surname_key, category, ape, barreau, activity, created) \
+                     SELECT s.uid, s.nature, s.denomination, \
+                            CASE WHEN h.uid IS NULL THEN s.denominations ELSE ( \
+                                SELECT jsonb_agg(DISTINCT el) FROM ( \
+                                    SELECT jsonb_array_elements(s.denominations) \
+                                    UNION ALL SELECT jsonb_array_elements(h.els)) u (el)) END, \
+                            s.sigle, s.forme, s.active, s.surname_key, s.category, s.ape, \
+                            s.barreau, s.activity, s.created \
+                     FROM lj_entity_stage s LEFT JOIN lj_history_agg h ON h.uid = s.uid \
+                     WHERE s.uid ~>=~ $1 AND s.uid ~<~ $2 \
+                     ON CONFLICT (uid) DO UPDATE SET nature = excluded.nature, \
+                         denomination = excluded.denomination, \
+                         denominations = excluded.denominations, sigle = excluded.sigle, \
+                         forme = excluded.forme, active = excluded.active, \
+                         surname_key = excluded.surname_key, category = excluded.category, \
+                         ape = excluded.ape, barreau = excluded.barreau, \
+                         activity = excluded.activity, created = excluded.created, \
+                         updated_at = now() \
+                     WHERE (e.nature, e.denomination, e.denominations, e.sigle, e.forme, \
+                            e.active, e.surname_key, e.category, e.ape, e.barreau, e.activity, \
+                            e.created) \
+                           IS DISTINCT FROM (excluded.nature, excluded.denomination, \
+                            excluded.denominations, excluded.sigle, excluded.forme, \
+                            excluded.active, excluded.surname_key, excluded.category, \
+                            excluded.ape, excluded.barreau, excluded.activity, excluded.created) \
+                     RETURNING xmax = 0 AS inserted \
+                 ), gone AS ( \
+                     DELETE FROM entity e WHERE e.uid ~>=~ $1 AND e.uid ~<~ $2 \
+                       AND NOT EXISTS (SELECT 1 FROM lj_entity_stage s WHERE s.uid = e.uid) \
+                     RETURNING e.uid \
+                 ), unlinked AS ( \
+                     UPDATE decision_actors x \
+                     SET actors = public.lj_actor_remap_entities(x.actors, g.uids, \
+                         array_fill(NULL::text, ARRAY[cardinality(g.uids)])) \
+                     FROM (SELECT array_agg(uid) AS uids FROM gone) g \
+                     WHERE public.lj_actor_terms(x.actors) \
+                           && ARRAY(SELECT 'e|' || uid FROM gone) \
+                     RETURNING 1 \
+                 ) \
+                 SELECT count(*) FILTER (WHERE inserted), count(*) FILTER (WHERE NOT inserted), \
+                        (SELECT count(*) FROM gone), (SELECT count(*) FROM unlinked) \
+                 FROM up",
+                &[&lo, &hi],
+            )
+            .await?;
+        let n = |i: usize| row.get::<_, i64>(i) as u64;
+        Ok(StageApplied {
+            inserted: n(0),
+            updated: n(1),
+            deleted: n(2),
+            unlinked: n(3),
+        })
     }
 
     /// Volumétrie par namespace (rapport de fin de chargement).
@@ -574,7 +667,7 @@ impl DecisionRepository<'_> {
 
     /// The SIRENs of the companies the decisions name, the most named first.
     pub async fn litigating_companies(&self) -> Result<Vec<String>> {
-        // 34 s cold on 28/11/2026, 141 k heap pages read for 209 k companies: past the
+        // 34 s cold, 141 k heap pages read for 209 k companies: past the
         // pool's `statement_timeout`, lifted in its own transaction.
         self.conn.batch_execute("BEGIN").await?;
         let result = async {

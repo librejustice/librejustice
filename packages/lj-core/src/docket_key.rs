@@ -533,6 +533,10 @@ mod tests {
             ["5432", "05432"]
         );
         assert!(faibles.iter().all(|n| n.weak));
+        assert_eq!(
+            keys("TC 6 juin 2011 Fargeot-Lenoir 3792"),
+            ["3792", "03792"]
+        );
         assert!(!is_bare_number("5432"));
         assert!(!declares_reference_explicitly("5432 conseil d'etat 1975"));
         for q in [

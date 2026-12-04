@@ -1,5 +1,5 @@
 //! Legilux, the Luxembourg legislation portal: its acts in force and their consolidated states
-//! from its SPARQL endpoint, and each state's Akoma Ntoso file, through the egress proxy.
+//! from its SPARQL endpoint, and each state's Akoma Ntoso file.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;

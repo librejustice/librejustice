@@ -168,6 +168,12 @@ impl Backend for ServiceBackend {
             .map_err(|e| map_not_found(e, Missing::Code))
     }
 
+    async fn fetch_parliament_page(&self, slug: &str) -> ApiResult<lj_dtos::ParliamentPage> {
+        lj_api::parliament::page(&self.state, slug)
+            .await
+            .map_err(|e| map_not_found(e, Missing::Code))
+    }
+
     async fn search_textes(
         &self,
         q: &str,

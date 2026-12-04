@@ -20,8 +20,7 @@ impl OpenCaseLawClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the OpenCaseLaw dataset is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                    .into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

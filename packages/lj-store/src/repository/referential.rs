@@ -60,6 +60,9 @@ const RELAX_CANDIDATES: i64 = 25;
 
 const SLUG_LOCK_KEY: i64 = 0x6c6a_5f73_6c75_6773;
 
+/// Serialises the reading-rank refreshers, two of which deadlock on the same dirty texts' rows.
+const READING_RANK_LOCK_KEY: i64 = 0x6c6a_5f72_616e_6b73;
+
 /// Ce qu'un passage de recueil vers la clé qualifiée a déplacé, puis écrit.
 /// `non_couvertes` non nul = passage annulé, le recueil reste à la clé nue.
 #[derive(Debug, Default, Clone, Copy)]
@@ -573,13 +576,26 @@ impl DecisionRepository<'_> {
     /// `legal_article` dated by its text. `IfAbsent`
     /// writes only on a text with no row in `legal_article`. A protected act keeps
     /// no body. Returns the texts written.
-    #[tracing::instrument(name = "db.write_text_bodies", skip(self, bodies), fields(db.system = "postgresql", source, n = bodies.len()))]
     pub async fn write_text_bodies(
         &self,
         source: &str,
         bodies: &[(String, String)],
         mode: BodyWrite,
     ) -> Result<Vec<String>> {
+        self.write_text_bodies_until(source, bodies, &vec![None; bodies.len()], mode)
+            .await
+    }
+
+    /// [`Self::write_text_bodies`], each body piece ending at the date beside it.
+    #[tracing::instrument(name = "db.write_text_bodies", skip(self, bodies, ends), fields(db.system = "postgresql", source, n = bodies.len()))]
+    pub async fn write_text_bodies_until(
+        &self,
+        source: &str,
+        bodies: &[(String, String)],
+        ends: &[Option<NaiveDate>],
+        mode: BodyWrite,
+    ) -> Result<Vec<String>> {
+        assert_eq!(bodies.len(), ends.len(), "one end per body");
         if bodies.is_empty() {
             return Ok(Vec::new());
         }
@@ -611,8 +627,9 @@ impl DecisionRepository<'_> {
                 "
                 WITH t AS (
                   SELECT t.text_uid, t.text_date, coalesce(t.status, '') AS status,
-                         v.texte, v.checksum
-                  FROM unnest($1::text[], $2::text[], $3::bigint[]) AS v(text_uid, texte, checksum)
+                         v.texte, v.checksum, v.date_fin
+                  FROM unnest($1::text[], $2::text[], $3::bigint[], $7::date[])
+                       AS v(text_uid, texte, checksum, date_fin)
                   JOIN legal_text t USING (text_uid)
                   WHERE t.title NOT LIKE $5
                     AND (NOT $6 OR NOT EXISTS
@@ -624,14 +641,15 @@ impl DecisionRepository<'_> {
                     AND a.date_debut <> t.text_date
                 )
                 INSERT INTO legal_article
-                  (source, source_uid, text_uid, num, num_key, status, date_debut,
+                  (source, source_uid, text_uid, num, num_key, status, date_debut, date_fin,
                    texte, content_checksum, position, translation, source_asof)
-                SELECT $4, t.text_uid, t.text_uid, '', 'body', t.status, t.text_date,
+                SELECT $4, t.text_uid, t.text_uid, '', 'body', t.status, t.text_date, t.date_fin,
                        t.texte, t.checksum, 0, 'officiel', CURRENT_DATE
                 FROM t
                 ON CONFLICT (text_uid, num_key, date_debut) DO UPDATE SET
                   source = EXCLUDED.source,
                   status = EXCLUDED.status,
+                  date_fin = coalesce(EXCLUDED.date_fin, legal_article.date_fin),
                   texte = EXCLUDED.texte,
                   content_checksum = EXCLUDED.content_checksum,
                   source_asof = EXCLUDED.source_asof,
@@ -645,6 +663,7 @@ impl DecisionRepository<'_> {
                     &source,
                     &protected,
                     &(mode == BodyWrite::IfAbsent),
+                    &ends,
                 ],
             )
             .await?;
@@ -799,7 +818,8 @@ impl DecisionRepository<'_> {
                 "SELECT jurisdiction, slug FROM legal_text WHERE slug IS NOT NULL \
                  UNION SELECT t.jurisdiction, r.ancien_slug FROM legal_text_slug_redirect r \
                  JOIN legal_text t USING (text_uid) \
-                 UNION SELECT 'FR', slug FROM parliament_document WHERE slug IS NOT NULL",
+                 UNION SELECT 'FR', slug FROM parliament_document WHERE slug IS NOT NULL \
+                 UNION SELECT 'FR', slug FROM parliament_dossier WHERE slug IS NOT NULL",
                 &[],
             )
             .await?;
@@ -1582,17 +1602,22 @@ impl DecisionRepository<'_> {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
-    /// Turns `ABROGE` every text of `nature` outside `kept`, and returns how many
-    /// it turned.
-    #[tracing::instrument(name = "db.retire_legal_texts_except", skip(self, kept), fields(db.system = "postgresql", nature, kept = kept.len()))]
-    pub async fn retire_legal_texts_except(&self, nature: &str, kept: &[String]) -> Result<u64> {
+    /// Turns `ABROGE` every text of `nature` whose uid starts with `uid_prefix` outside `kept`,
+    /// and returns how many it turned.
+    #[tracing::instrument(name = "db.retire_legal_texts_except", skip(self, kept), fields(db.system = "postgresql", nature, uid_prefix, kept = kept.len()))]
+    pub async fn retire_legal_texts_except(
+        &self,
+        nature: &str,
+        uid_prefix: &str,
+        kept: &[String],
+    ) -> Result<u64> {
         Ok(self
             .conn
             .execute(
                 "UPDATE legal_text SET status = 'ABROGE' \
-                 WHERE nature = $1 AND text_uid <> ALL($2) \
+                 WHERE nature = $1 AND starts_with(text_uid, $2) AND text_uid <> ALL($3) \
                    AND status IS DISTINCT FROM 'ABROGE'",
-                &[&nature, &kept],
+                &[&nature, &uid_prefix, &kept],
             )
             .await?)
     }
@@ -2231,7 +2256,7 @@ impl DecisionRepository<'_> {
                              FROM legal_article a
                              WHERE a.text_uid = t.text_uid AND a.num = '')
                        END AS body,
-                       t.status, t.nor, t.date_texte::text, t.jurisdiction
+                       t.status, t.nor, t.date_texte, t.jurisdiction
                 FROM legal_text t
                 WHERE t.text_uid = $1
                 ",
@@ -3532,6 +3557,12 @@ impl DecisionRepository<'_> {
                 self.conn
                     .batch_execute("SET LOCAL statement_timeout = 0")
                     .await?;
+                self.conn
+                    .execute(
+                        "SELECT pg_advisory_xact_lock($1)",
+                        &[&READING_RANK_LOCK_KEY],
+                    )
+                    .await?;
                 self.refresh_reading_ranks_batch(BATCH).await
             }
             .await;
@@ -4091,7 +4122,7 @@ impl DecisionRepository<'_> {
         text_uid: Option<&str>,
         jurisdictions: &[&str],
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
         at: Option<NaiveDate>,
         valid_from: Option<NaiveDate>,
         budget: Option<std::time::Duration>,
@@ -4171,8 +4202,7 @@ impl DecisionRepository<'_> {
     /// query's grams against the bags of citation contexts
     /// (`legal_article.usage_terms`), as the ids of the article versions served,
     /// best first. Empty on a reference or navigational query, where the leg is
-    /// cut. It costs nine tenths of the search (1.5 to 2.3 s of 1.7 to 2.5 s,
-    /// 19/11/2026), so a base too loaded to finish it can leave the others to answer.
+    /// cut. It costs most of the search, so the others answer without it.
     #[tracing::instrument(name = "db.article_usage_leg", skip_all, fields(db.system = "postgresql"))]
     #[allow(clippy::too_many_arguments)]
     pub async fn article_usage_leg(
@@ -4183,7 +4213,7 @@ impl DecisionRepository<'_> {
         text_uid: Option<&str>,
         jurisdictions: &[&str],
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
         at: Option<NaiveDate>,
         valid_from: Option<NaiveDate>,
     ) -> Result<Vec<i64>> {
@@ -4199,7 +4229,7 @@ impl DecisionRepository<'_> {
         art_read.push_str(&dropped.row("a.jurisdiction", "a.nature"));
         let art_place = params.push_places(&places.articles).row("a");
         // A filter few bags pass otherwise walks every bag the query matches, one
-        // article lookup each: 26,664 for a code and a date on 29/11/2026, 166,435
+        // article lookup each: 26,664 for a code and a date, 166,435
         // buffers for no row. What reads the text alone is applied to the bags.
         let g_ph = params.push(Box::new(lj_textsearch::usage::usage_grams(query)));
         let terms = format!("paradedb.match('terms', ${g_ph})");
@@ -4302,7 +4332,7 @@ impl DecisionRepository<'_> {
         text_uid: Option<&str>,
         jurisdictions: &[&str],
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
         named: Option<&NamedText>,
         usage: &[i64],
         vector: &[i64],
@@ -4859,7 +4889,7 @@ impl DecisionRepository<'_> {
         text_uid: Option<&str>,
         jurisdictions: &[&str],
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
         at: Option<NaiveDate>,
         valid_from: Option<NaiveDate>,
     ) -> Result<ArticleFacetMember> {
@@ -4922,7 +4952,7 @@ impl DecisionRepository<'_> {
         text_uid: Option<&str>,
         jurisdictions: &[&str],
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
         at: Option<NaiveDate>,
         valid_from: Option<NaiveDate>,
     ) -> Result<ArticleFacetMember> {
@@ -7031,7 +7061,7 @@ impl ArticleSearchParams {
         &mut self,
         text_uid: Option<&str>,
         source: Option<&str>,
-        category: Option<(&str, bool)>,
+        category: Option<(&[&str], bool)>,
     ) -> (String, String, CategoryClause) {
         let mut art = String::new();
         let mut txt = String::new();
@@ -7050,9 +7080,9 @@ impl ArticleSearchParams {
         (art, txt, clause)
     }
 
-    /// Binds the cells of `category`, kept (`true`) or dropped.
-    fn push_category(&mut self, category: Option<(&str, bool)>) -> CategoryClause {
-        let Some((category, keep)) = category else {
+    /// Binds the cells of `categories`, kept (`true`) or dropped.
+    fn push_category(&mut self, category: Option<(&[&str], bool)>) -> CategoryClause {
+        let Some((categories, keep)) = category else {
             return CategoryClause {
                 cells: Vec::new(),
                 keep: false,
@@ -7062,8 +7092,9 @@ impl ArticleSearchParams {
             lj_norm::category::Members::In(v) => (self.push(Box::new(strings(&v))), true),
             lj_norm::category::Members::NotIn(v) => (self.push(Box::new(strings(&v))), false),
         };
-        let cells = lj_norm::category::category_cells(category)
-            .into_iter()
+        let cells = categories
+            .iter()
+            .flat_map(|category| lj_norm::category::category_cells(category))
             .map(|c| (bind(c.orders), bind(c.natures)))
             .collect();
         CategoryClause { cells, keep }

@@ -1,7 +1,4 @@
-//! HAL source (`api.archives-ouvertes.fr`) : public Solr search API, no key.
-//!
-//! The User-Agent is declared honestly: presenting a browser string triggers
-//! the anti-scraping wall that sits in front of the web host.
+//! HAL source (`api.archives-ouvertes.fr`): public Solr search API, no key.
 
 use crate::error::{Result, SourceError};
 use lj_parse::HalDeposit;

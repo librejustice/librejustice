@@ -198,8 +198,7 @@ pub async fn enumerate() -> Result<MoteurRun> {
     let (pages, total) = pagination(&premiere);
     let mut rows = parse_rows(&premiere);
     let mut echecs = 0;
-    // Every page is asked of the first one: the grid honours a postback built
-    // on an already-spent `__VIEWSTATE`, which spares threading the last page.
+    // Every page is asked of the first one.
     for n in 2..=pages.min(PAGES_MAX) {
         let Some(cible) = cible_page(&premiere, n) else {
             echecs += 1;

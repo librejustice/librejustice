@@ -77,11 +77,10 @@ podman compose -f infra/docker-compose.yml up -d --no-recreate postgres
 # cargo-leptos à chaque changement (hot-reload :3001). La base est celle de
 # `LIBREJUSTICE_DB_URL` : aucun Postgres local requis.
 [tasks.dev]
-description = "lj-server fusionné (API + MCP + SSR Leptos, :3000), compilé une fois et arrêté au bout de 2 h ; DB = LIBREJUSTICE_DB_URL (.env → prod)"
+description = "lj-server (API + MCP + Leptos SSR, :3000), built once and stopped after 2 h; DB = LIBREJUSTICE_DB_URL"
 env = { LIBREJUSTICE_API_DEPLOYMENT_ENVIRONMENT = "dev", LIBREJUSTICE_API_PUBLIC_BASE_URL = "http://localhost:3000", LIBREJUSTICE_API_WEB_BASE_URL = "http://localhost:3000" }
 depends = ["build-skill-zips"]
-# No watch, and a lifetime: two watchers left behind ran 2 and 4 days on the
-# prod host, rebuilding on every neighbour's edit.
+# No watch, and a lifetime of two hours.
 run = "timeout 2h cargo leptos serve --project librejustice-dev"
 
 # Zips des skills du plugin servis par /mcp-guide (upload claude.ai :
@@ -824,8 +823,8 @@ run = "hurl --variable public=${LIBREJUSTICE_CONTRACT_BASE_URL:-http://localhost
 # bearer » attend un 401 et reste vert même si le serveur refuse toutes les
 # identités valides. À jouer après chaque deploy, avec `contract`.
 #
-# Ne provisionne rien : le compte utilisé est celui qu'un agent prend pour être
-# connecté à l'app, il existe déjà et survit au run — aucun vrai compte emprunté.
+# Provisions nothing: the account is the app's test account, which exists already
+# and outlives the run.
 #
 # Cible en https obligatoire, le cookie étant `Secure` : la prod, pas la beta,
 # servie en clair.

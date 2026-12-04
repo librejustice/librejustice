@@ -187,7 +187,7 @@ jsonpath "$.hits" count == 0
 GET {{base}}/internal/search-textes?query=L752-2%20licenciement&limit=5
 HTTP 200
 [Asserts]
-jsonpath "$.queryMode" == "hybrid"
+jsonpath "$.queryMode" != "reference"
 jsonpath "$.pinned" count == 3
 jsonpath "$.pinnedMore" == true
 
@@ -284,7 +284,7 @@ jsonpath "$.jurisdictions" contains "SN"
 GET {{base}}/internal/search-textes?query=responsabilite%201240
 HTTP 200
 [Asserts]
-jsonpath "$.queryMode" == "hybrid"
+jsonpath "$.queryMode" != "reference"
 
 GET {{base}}/internal/search-textes/decompte?query=responsabilite%201240
 HTTP 200

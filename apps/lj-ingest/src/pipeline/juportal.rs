@@ -471,7 +471,7 @@ async fn wanted(
 
 /// The Conseil d'État last, its own site serving its stock; before it, stage by stage, the newest
 /// year first, and within a year the Cour de cassation and the Cour constitutionnelle before the
-/// other courts: the portal answers a page in 13 to 26 s by day, so a stock walk lasts weeks.
+/// other courts.
 fn walk_order(stage: u8, ecli: &str) -> (bool, u8, Reverse<String>, bool, String) {
     let mut parts = ecli.split(':').skip(2);
     let court = parts.next().unwrap_or_default();

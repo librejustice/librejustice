@@ -561,6 +561,538 @@
             "$ref": "#/components/responses/RateLimited"
           }
         }
+      },
+      "post": {
+        "operationId": "searchDecisionsByBody",
+        "tags": [
+          "Case law"
+        ],
+        "summary": "Search decisions",
+        "description": "Hybrid meaning and keyword search over the decisions, with structured filters and per-facet counts. The parameters are sent as a JSON body.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "ai_rerank": {
+                    "default": true,
+                    "description": "When enabled (default), reorders results by actual relevance to the query using an LLM reranker. Keep on for agentic use, shortlist quality is significantly higher. Cost: a few seconds of extra latency. Disable only for high-rate exploratory searches where latency matters more than ranking quality.",
+                    "type": "boolean"
+                  },
+                  "date_from": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Earliest decision date, inclusive (YYYY-MM-DD)."
+                  },
+                  "date_to": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Latest decision date, inclusive (YYYY-MM-DD)."
+                  },
+                  "formation": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "maxLength": 60,
+                          "type": "string"
+                        },
+                        "maxItems": 10,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Restrict to the formation that decided, as a path under the court type: \"FR.TJ.JEX\", \"FR.TJ.JAF\", \"FR.TJ.JLD\", \"FR.TA.JUGE_REFERES\", \"FR.CC.RESTREINTE\". Take the paths from facets.formation."
+                  },
+                  "legal_article": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "maxLength": 140,
+                          "type": "string"
+                        },
+                        "maxItems": 20,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Restrict to decisions citing a specific article of a specific code, as a composite key \"<instrument>|<article>\" where <instrument> is a slug or an exact text name, resolved like legal_instrument (e.g. \"code-civil|1240\", \"code-de-justice-administrative|L761-1\"). The instrument prefix is required: the same article number exists in several codes. It can be used, for instance, to recover a kind of référé with \"code-de-justice-administrative|L521-3\" or a QPC with \"constitution-du-4-octobre-1958|61-1\"."
+                  },
+                  "legal_domain": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "CIVIL",
+                            "COMMERCIAL",
+                            "PUBLIC",
+                            "SOCIAL",
+                            "FISCAL",
+                            "PROPRIETE_INTELLECTUELLE",
+                            "EUROPEEN",
+                            "CRIMINEL",
+                            "CONSTITUTIONNEL",
+                            "CIVIL_PROCEDURES_CIVILES_EXECUTION",
+                            "CIVIL_DROIT_IMMOBILIER_CONSTRUCTION",
+                            "CIVIL_DROIT_LOCATIF",
+                            "CIVIL_DROIT_PERSONNES_FAMILLE",
+                            "CIVIL_DROIT_COPROPRIETE_PROPRIETE_IMMOBILIERE",
+                            "CIVIL_DROIT_ASSURANCES",
+                            "CIVIL_DROIT_RESPONSABILITE",
+                            "CIVIL_DROIT_BANCAIRE_BOURSIER",
+                            "CIVIL_DROIT_SUCCESSIONS",
+                            "CIVIL_DROIT_EXPROPRIATION_PREEMPTION",
+                            "CIVIL_DIVORCE_SEPARATION_CORPS",
+                            "CIVIL_DROIT_RURAL",
+                            "CIVIL_DROIT_RESPONSABILITE_CONTRATS",
+                            "CIVIL_DROIT_SAISIE_IMMOBILIERE",
+                            "CIVIL_DROIT_MINEURS",
+                            "CIVIL_DROIT_INTERNATIONAL_PRIVE",
+                            "COMMERCIAL_DROIT_ENTREPRISES_DIFFICULTE",
+                            "COMMERCIAL_DROIT_BANCAIRE_BOURSIER",
+                            "COMMERCIAL_DROIT_CONTRATS",
+                            "COMMERCIAL_DROIT_SOCIETES",
+                            "COMMERCIAL_DROIT_NUMERIQUE",
+                            "COMMERCIAL_DROIT_TRANSPORT",
+                            "COMMERCIAL_DROIT_ASSURANCES",
+                            "COMMERCIAL_DROIT_CONCURRENCE",
+                            "COMMERCIAL_DROIT_CONSOMMATION",
+                            "COMMERCIAL_DROIT_ARBITRAGE",
+                            "PUBLIC_DROIT_ETRANGERS_NATIONALITE",
+                            "PUBLIC_DROIT_URBANISME_IMMOBILIER_PUBLIC",
+                            "PUBLIC_DROIT_TRAVAIL",
+                            "PUBLIC_DROIT_PENAL_PUBLIC",
+                            "PUBLIC_DROIT_AIDE_ACTION_SOCIALE",
+                            "PUBLIC_DROIT_ENVIRONNEMENT",
+                            "PUBLIC_DROIT_LIBERTES_FONDAMENTALES",
+                            "PUBLIC_DROIT_COMMANDE_PUBLIQUE",
+                            "SOCIAL_DROIT_TRAVAIL",
+                            "SOCIAL_DROIT_AIDE_ACTION_SOCIALE",
+                            "SOCIAL_DROIT_PENAL_SOCIAL",
+                            "FISCAL_DROIT_DOUANIER",
+                            "PROPRIETE_INTELLECTUELLE_INDUSTRIELLE",
+                            "PROPRIETE_INTELLECTUELLE_LITTERAIRE_ARTISTIQUE",
+                            "EUROPEEN_LIBERTES_CIRCULATION",
+                            "EUROPEEN_AIDES_ETAT",
+                            "EUROPEEN_POLITIQUE_AGRICOLE",
+                            "EUROPEEN_ACTION_EXTERIEURE",
+                            "EUROPEEN_DROIT_INSTITUTIONNEL"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Filter by legal domain (curated domain tree): 9 roots and their leaves (e.g. CIVIL_DROIT_LOCATIF). Selecting a root also matches all its leaves."
+                  },
+                  "legal_instrument": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "maxLength": 100,
+                          "type": "string"
+                        },
+                        "maxItems": 10,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Restrict to decisions citing one or more given codes or statutes. Accepts a slug from facets.legal_instrument (e.g. \"code-civil\") or an exact text name resolved server-side (e.g. \"Code civil\")."
+                  },
+                  "limit": {
+                    "default": 10,
+                    "description": "Maximum number of results (default 10).",
+                    "maximum": 20,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "mode": {
+                    "default": "auto",
+                    "description": "'auto' is the right choice in almost all cases. auto: automatically switches among 'semantic', 'lexical' and 'reference'. semantic: meaning + keyword hybrid, quoted phrases filter presence. lexical: keyword-only, every word required, quoted phrases exact, ET / AND / OU / OR / SAUF / NOT / PROCHE5 / NEAR5 / répar*. reference: lookup by identity, on the docket number, the ECLI, the case name, or the court and the date.",
+                    "enum": [
+                      "auto",
+                      "lexical",
+                      "semantic",
+                      "reference"
+                    ],
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99,
+                    "default": 0,
+                    "description": "Rank of the first result served, capped at 99. This is a search, not an export: narrow the filters rather than paging far."
+                  },
+                  "publication": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "PUBLIE_RAPPORT",
+                            "PUBLIE_BULLETIN",
+                            "LETTRE_CHAMBRE",
+                            "COMMUNIQUE",
+                            "INEDIT_BULLETIN",
+                            "PUBLIE_LEBON",
+                            "MENTIONNE_LEBON",
+                            "INEDIT_LEBON"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Filter by publication, at the grain the Cour de cassation itself uses (any-of, membership is multiple: a decision matches every value whose code it carries). Judicial order: PUBLIE_RAPPORT (annual report, the strongest signal), PUBLIE_BULLETIN, LETTRE_CHAMBRE, COMMUNIQUE, INEDIT_BULLETIN. Administrative order: PUBLIE_LEBON, MENTIONNE_LEBON, INEDIT_LEBON. Lower courts carry no publication statement and match no value."
+                  },
+                  "query": {
+                    "description": "The primary input, in the language of the decisions sought: a question or descriptive keywords on a legal issue (« licenciement discrimination syndicale charge de la preuve »), with quoted phrases for a name or a precise formula (« \"Société Générale\" responsabilité du banquier »); a boolean formula (« \"force majeure\" ET épidémie SAUF grippe »); or a reference (« 21PA01295 », « CE 13 juillet 2016 », « Czabaj »).",
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "search_in": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "headnote",
+                            "judgment",
+                            "annexes",
+                            "conclusions"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Parts searched, a decision's three when absent: headnote (the court's sommaire or analyse), judgment (the decision without its annexes), annexes (the moyens annexés of Cour de cassation judgments), conclusions (an Advocate General's or a rapporteur public's opinion, which decides nothing)."
+                  },
+                  "seat": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "maxLength": 60,
+                          "type": "string"
+                        },
+                        "maxItems": 10,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Restrict to one or more seats, as a dotted path from the legal order down to the room: \"FR\" (an order), \"FR.CA\" (a type), \"FR.CA.PARIS\" (a court), \"FR.CC.C1_CIVILE\", \"FR.CA.PARIS.P5.C3\", \"FR.TJ.PARIS.REFERES\" (a room), \"EU.CJUE\", \"INTL.CEDH\". A path matches itself and everything below it, so start at the order and go deeper. Types: TJ (tribunal judiciaire), CA (cour d'appel), CC (Cour de cassation), TCOM (tribunal des activités économiques), CPH (conseil de prud'hommes), TA (tribunal administratif), CAA (cour administrative d'appel), CE (Conseil d'État), CNDA (asylum), CONSTIT (Conseil constitutionnel), TC (Tribunal des conflits), CNIL, DDD, CEDH and CJUE. Take the paths from facets.seat."
+                  },
+                  "solution": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "GRANTED",
+                            "PARTLY_GRANTED",
+                            "DISMISSED",
+                            "INADMISSIBLE",
+                            "CLOSED",
+                            "OTHER"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Filter by what became of the claim, whatever the court (référentiel solution). INADMISSIBLE: not examined; CLOSED: withdrawn, settled or moot. Each decision's `ruling` gives the court's own word (Cassation, Non-violation…)."
+                  },
+                  "sort": {
+                    "default": "relevance",
+                    "description": "Result ordering. Use 'relevance' (default) unless the user wants chronological order. A date order excludes mode 'semantic'.",
+                    "enum": [
+                      "relevance",
+                      "date_desc",
+                      "date_asc"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Results, per-facet counts and total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "facets": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "hits": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ai_summary": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "chars": {
+                            "type": "integer"
+                          },
+                          "cited_articles": {
+                            "additionalProperties": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "type": "object"
+                          },
+                          "court_summary": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "court_summary_kind": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "date": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "format": "date"
+                          },
+                          "docket_numbers": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "formation": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "legal_domain": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "official_url": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "publication": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "ruling": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "seat": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "snippet": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "solution": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "url",
+                          "chars"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "pinned": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "total",
+                    "hits"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
       }
     },
     "/api/search-textes": {
@@ -602,7 +1134,7 @@
           {
             "name": "scope",
             "in": "query",
-            "description": "Category of norms. Absent: all but `travaux_parlementaires` (parliamentary questions and their answers), which `facets.scope` counts.",
+            "description": "Category of norms. Absent: all but `travaux_parlementaires` (parliamentary questions, reports, debates and amendments) and `accords_entreprise` (company agreements), which `facets.scope` counts.",
             "schema": {
               "type": "string",
               "enum": [
@@ -612,6 +1144,7 @@
                 "reglementation",
                 "traites",
                 "conventions_collectives",
+                "accords_entreprise",
                 "doctrine_administrative",
                 "information_publique",
                 "travaux_parlementaires"
@@ -768,6 +1301,243 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "searchLegalTextsByBody",
+        "tags": [
+          "Legal texts"
+        ],
+        "summary": "Search articles of legal texts",
+        "description": "Finds an article from its subject or its wording when the number is unknown. Matches titles (boosted) and bodies. The parameters are sent as a JSON body.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "as_of": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Consultation date (YYYY-MM-DD): searches the versions valid at that date (point-in-time, same semantics as get_norm). Omit to search the versions currently in force."
+                  },
+                  "code": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Restrict to one code/text by its URL slug (\"code-civil\", as in facets.code) or exact name. Omit to search the whole navigable referential."
+                  },
+                  "jurisdiction": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Filter by country/legal order, as an ISO 3166 alpha-2 country code: \"FR\" (France, the bulk of the corpus) or another (\"CH\", \"BE\", \"LU\", \"CA\", \"SN\", \"MA\", …); plus \"EU\" for EU law and \"INTL\" for treaties/international law. A dotted path narrows to a type of text: \"FR.LOI\", \"FR.DECRET\", \"EU.DIRECTIVE\", \"INTL.TREATY\", as in facets.jurisdiction."
+                  },
+                  "limit": {
+                    "default": 10,
+                    "description": "Maximum number of results (default 10).",
+                    "maximum": 20,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99,
+                    "default": 0,
+                    "description": "Rank of the first result served, capped at 99 as on decisions."
+                  },
+                  "query": {
+                    "description": "Query over legal articles, in their language; alias expansion handles acronyms and usual names.",
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "constitution",
+                          "codes",
+                          "legislation",
+                          "reglementation",
+                          "traites",
+                          "conventions_collectives",
+                          "accords_entreprise",
+                          "doctrine_administrative",
+                          "information_publique",
+                          "travaux_parlementaires"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Omitted: every category but travaux_parlementaires (parliamentary questions, reports, debates and amendments) and accords_entreprise (company agreements), which facets.scope counts."
+                  },
+                  "valid_from": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Earliest entry into force (YYYY-MM-DD) of the versions served, which are those in force at `as_of`, else today. A text's publication counts as its first version."
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Matched articles, per-facet counts and total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "facets": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "hits": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "snippet": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "title_path": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "valid_from": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "format": "date"
+                          },
+                          "valid_to": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "format": "date"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "url",
+                          "snippet",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "pinned": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "query": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "query",
+                    "total",
+                    "hits",
+                    "facets"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadBody"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -1397,6 +2167,17 @@
                           },
                           "label": {
                             "type": "string"
+                          },
+                          "source_url": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
                           }
                         },
                         "required": [
@@ -1822,6 +2603,17 @@
                           },
                           "label": {
                             "type": "string"
+                          },
+                          "source_url": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
                           }
                         },
                         "required": [
@@ -2251,6 +3043,17 @@
                           },
                           "label": {
                             "type": "string"
+                          },
+                          "source_url": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null
                           }
                         },
                         "required": [
@@ -2525,6 +3328,21 @@
                   ]
                 },
                 "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "BadBody": {
+        "description": "The body is not a JSON object.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "detail": {
                   "type": "string"
                 }
               }

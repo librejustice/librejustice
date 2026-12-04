@@ -463,8 +463,8 @@ pub struct ArticleBrowseFilters<'a> {
     /// The corpora stated, searched in place of those the query designates.
     pub jurisdictions: &'a [&'a str],
     pub source: Option<&'a str>,
-    /// `(category, true)` keeps one category of `lj_norm::category`, `(category, false)` drops it.
-    pub category: Option<(&'a str, bool)>,
+    /// `(categories, true)` keeps the categories of `lj_norm::category` named, `(categories, false)` drops them.
+    pub category: Option<(&'a [&'a str], bool)>,
     pub at: Option<NaiveDate>,
     /// The earliest entry into force of a version served, `at` being the latest.
     pub valid_from: Option<NaiveDate>,
@@ -863,8 +863,8 @@ pub struct LawCodeSummaryRow {
     /// État de diffusion (`VIGUEUR`/`ABROGE`).
     pub status: Option<String>,
     pub nor: Option<String>,
-    /// Date de signature ISO.
-    pub date_texte: Option<String>,
+    /// Date de signature.
+    pub date_texte: Option<NaiveDate>,
 }
 
 /// A passage ready to insert into `decision_chunks`.
@@ -955,8 +955,6 @@ pub struct ExtractedFields {
     pub defendant_companies: Vec<String>,
     /// Intervenants (rôle intervenant), sans côté.
     pub intervenors: Vec<String>,
-    /// Thèmes Judilibre verbatim (`source_fields->'themes'`).
-    pub themes: Vec<String>,
     /// Ligne du référentiel `jurisdiction` portée par la décision : le code
     /// devient `decisions.jurisdiction_code` (FK), la ligne est créée à la
     /// volée (`ON CONFLICT DO NOTHING`) par le chemin d'écriture.

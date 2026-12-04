@@ -1,5 +1,6 @@
 //! Composants de la page decision.
 
+pub mod amount_marks;
 pub mod decision_body;
 pub mod decision_citantes;
 pub mod decision_commentaires;
@@ -17,7 +18,7 @@ pub mod decision_toc;
 pub mod selection;
 pub mod toc_spy_dom;
 
-pub use decision_body::{use_search_hits, DecisionBody};
+pub use decision_body::{use_opened_marks, DecisionBody, OpenedMarks};
 pub use decision_citantes::DecisionCitantes;
 pub use decision_commentaires::DecisionCommentaires;
 pub use decision_conclusions::DecisionConclusions;

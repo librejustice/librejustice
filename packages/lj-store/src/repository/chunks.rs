@@ -44,17 +44,18 @@ impl DecisionRepository<'_> {
         let jur_type = &decision.jurisdiction_type;
 
         // Copied from the `decisions` row, whose legal arrays the upsert's
-        // `sync_citation_facet_arrays` writes before `replace_chunks`; chunk 0 alone carries `search_title`.
+        // `sync_citation_facet_arrays` writes before `replace_chunks`.
         const DENORM: &str = "\
             (SELECT publication_codes FROM decisions WHERE id=(SELECT did FROM did_cte)),\
             (SELECT date_lecture FROM decisions WHERE id=(SELECT did FROM did_cte)),\
             (SELECT legal_instruments FROM decisions WHERE id=(SELECT did FROM did_cte)),\
             (SELECT legal_article_composite FROM decisions WHERE id=(SELECT did FROM did_cte)),\
-            (SELECT kind FROM decisions WHERE id=(SELECT did FROM did_cte))";
+            (SELECT kind FROM decisions WHERE id=(SELECT did FROM did_cte)),\
+            (SELECT scope_seat(seat_paths) FROM decisions WHERE id=(SELECT did FROM did_cte))";
 
         let cols = "decision_id, chunk_index, jurisdiction_type, char_start, char_end, \
                     embedding, publication_codes, date_lecture, \
-                    legal_instruments, legal_article_composite, kind, search_title, zones";
+                    legal_instruments, legal_article_composite, kind, scope_seat, zones";
 
         // Positional params: $1 = decision_id (CTE), then 7 per chunk.
         let mut params: Vec<Box<dyn ToSql + Sync>> = Vec::with_capacity(1 + chunks.len() * 7);
@@ -64,11 +65,9 @@ impl DecisionRepository<'_> {
         let mut idx = 2; // $1 réservé au CTE.
         for c in chunks {
             // (decision_id, chunk_index, jurisdiction_type, char_start, char_end,
-            //  quantize_to_rabitq8($n::vector)::rabitq8(1024), <denorm>, search_title)
+            //  quantize_to_rabitq8($n::vector)::rabitq8(1024), <denorm>, zones)
             let row = format!(
-                "(${},${},${},${},${},quantize_to_rabitq8(${}::vector)::rabitq8(1024),{},\
-                 CASE WHEN ${} = 0 THEN \
-                 (SELECT search_title FROM decisions WHERE id=(SELECT did FROM did_cte)) END,${})",
+                "(${},${},${},${},${},quantize_to_rabitq8(${}::vector)::rabitq8(1024),{},${})",
                 idx,
                 idx + 1,
                 idx + 2,
@@ -76,7 +75,6 @@ impl DecisionRepository<'_> {
                 idx + 4,
                 idx + 5,
                 DENORM,
-                idx + 1,
                 idx + 6,
             );
             value_rows.push(row);
@@ -100,6 +98,47 @@ impl DecisionRepository<'_> {
         let refs = as_param_refs(&params);
         self.conn.execute(sql.as_str(), &refs).await?;
         Ok(chunks.len())
+    }
+
+    /// The next `batch` passages after `after_id`, those whose `scope_seat` is not
+    /// their decision's rewritten: the last id read and the rows written,
+    /// `None` past the last passage.
+    #[tracing::instrument(name = "db.fill_chunk_scope_seat", skip(self), fields(db.system = "postgresql"))]
+    pub async fn fill_chunk_scope_seat(
+        &self,
+        after_id: i64,
+        batch: i64,
+    ) -> Result<Option<(i64, u64)>> {
+        let last: Option<i64> = self
+            .conn
+            .query_one(
+                "SELECT max(id) FROM (SELECT id FROM decision_chunks WHERE id > $1 ORDER BY id LIMIT $2) b",
+                &[&after_id, &batch],
+            )
+            .await?
+            .get(0);
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        let written = self
+            .conn
+            .execute(
+                "UPDATE decision_chunks c SET scope_seat = scope_seat(d.seat_paths) FROM decisions d \
+                 WHERE c.id > $1 AND c.id <= $2 AND d.id = c.decision_id \
+                   AND c.scope_seat IS DISTINCT FROM scope_seat(d.seat_paths)",
+                &[&after_id, &last],
+            )
+            .await?;
+        Ok(Some((last, written)))
+    }
+
+    /// Marks the space of the passages' dead versions reusable.
+    #[tracing::instrument(name = "db.vacuum_chunks", skip(self), fields(db.system = "postgresql"))]
+    pub async fn vacuum_chunks(&self) -> Result<()> {
+        self.conn
+            .batch_execute("VACUUM (SKIP_LOCKED) decision_chunks")
+            .await?;
+        Ok(())
     }
 
     /// The stored `source_fields` and text of each active provenance of

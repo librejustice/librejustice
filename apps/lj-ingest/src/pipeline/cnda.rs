@@ -1,4 +1,4 @@
-//! Source scrapée non-bulk : CNDA (asile, fiche HTML + PDF Word).
+//! CNDA (asylum): its decisions' HTML records and their PDF or Word files.
 
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;

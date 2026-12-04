@@ -470,11 +470,14 @@ async fn fetch_body(
             bytes
         }
     };
-    // The agriculture site serves its instructions of 2011 as Word's HTML.
-    if let Some(text) = std::str::from_utf8(&bytes)
-        .ok()
-        .filter(|s| s.trim_start().starts_with('<'))
-        .and_then(|s| body_from_text_layer(&lj_sources::html_strip::strip_html(s)))
+    // Agriculture 2011 and justice 1999-2005 serve HTML, in UTF-8 or in Windows-1252.
+    if let Some(text) = Some(&bytes)
+        .filter(|b| b.trim_ascii_start().starts_with(b"<"))
+        .and_then(|b| {
+            body_from_text_layer(&lj_sources::html_strip::strip_html(
+                &lj_sources::registries::decode_field(b),
+            ))
+        })
     {
         return Ok(Body::Text { text, ocr: false });
     }

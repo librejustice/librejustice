@@ -113,7 +113,7 @@ pub async fn sync_service_public() -> Result<()> {
 
     let kept: Vec<String> = edges.into_iter().map(|(o, _)| o.text_uid).collect();
     let retired = repo
-        .retire_legal_texts_except(NATURE, &kept)
+        .retire_legal_texts_except(NATURE, "sp_", &kept)
         .await
         .map_err(|e| anyhow!("retire_legal_texts_except: {e}"))?;
     if retired > 0 {
@@ -158,7 +158,7 @@ fn sheet_row(sheet: &ServicePublicSheet) -> Result<LegalTextRow> {
 
 /// The edges of one reference, none when its URL names no Légifrance id. A
 /// section becomes the articles its title names; one naming none stays whole.
-fn reference_edges(
+pub(super) fn reference_edges(
     reference: &SheetReference,
     articles: &HashMap<String, (String, String, String)>,
     sections: &HashMap<String, SectionArticles>,

@@ -21,7 +21,7 @@ use crate::pages::juridictions_page::{set_cache_control, HubError, HubSkeleton};
 use crate::pages::law_page::data::{sendable, PageError};
 use crate::pages::NotFound;
 
-use model::{Axis, Colour, Filters, Layout, Slot, LEVELS, REGIMES, SLOTS};
+use model::{Dim, Filters, Layout, Slot, LEVELS, REGIMES, SLOTS};
 use stats::{Group, Summary};
 
 pub const PAGE_PATH: &str = "/fr/quantum";
@@ -92,12 +92,12 @@ fn QuantumLoaded(head: QuantumHeadResponse) -> impl IntoView {
     let lang = use_reader_lang();
     let poste = head.poste.clone();
     let copy = (ui.head)(&poste);
-    let (axes, colours) = model::choices(&poste);
+    let (dims, first_axis, first_colour) = model::choices(&poste);
     let url = crate::site::web_url(&head_path(&poste));
     let title = format!("{} · {}", copy.label, ui.title);
 
-    let axis = RwSignal::new(axes[0]);
-    let colour = RwSignal::new(colours[0]);
+    let axis = RwSignal::new(first_axis);
+    let colour = RwSignal::new(first_colour);
     let filters = RwSignal::new(Filters::all(&head));
     let width = RwSignal::new(1100.0_f64);
     let hovered = RwSignal::new(None::<Hover>);
@@ -183,8 +183,7 @@ fn QuantumLoaded(head: QuantumHeadResponse) -> impl IntoView {
             </nav>
 
             <Controls
-                axes=axes
-                colours=colours
+                dims=dims
                 axis=axis
                 colour=colour
                 filters=filters
@@ -194,12 +193,12 @@ fn QuantumLoaded(head: QuantumHeadResponse) -> impl IntoView {
             />
 
             <div node_ref=figure class="relative mt-5 w-full min-w-0">
-                <Legend layout=layout colour=colour />
+                <Legend layout=layout colour=colour last_year=last_year />
                 <Chart layout=layout head=head hovered=hovered axis_title=copy.axis axis=axis />
                 <Tip head=head hovered=hovered />
                 <p class="mt-2 text-sm text-[var(--color-ink-muted)]">
                     {move || {
-                        let named = axis_copy(ui, axis.get()).named;
+                        let named = dim_named(ui, axis.get());
                         (ui.coverage)(shown.read().len() as u32, layout.read().placed, named)
                     }}
                 </p>
@@ -236,40 +235,83 @@ fn Figure(value: String, label: &'static str) -> impl IntoView {
     }
 }
 
-fn axis_copy(ui: &'static QuantumUi, axis: Axis) -> &'static AxisCopy {
-    match axis {
-        Axis::Age => &ui.age,
-        Axis::Rate => &ui.rate,
-        Axis::Cotation => &ui.cotation,
-        Axis::Year => &ui.year,
+fn number_copy(ui: &'static QuantumUi, dim: Dim) -> Option<&'static AxisCopy> {
+    match dim {
+        Dim::Age => Some(&ui.age),
+        Dim::Rate => Some(&ui.rate),
+        Dim::Cotation => Some(&ui.cotation),
+        Dim::Year => Some(&ui.year),
+        _ => None,
     }
 }
 
-fn colour_label(ui: &QuantumUi, colour: Colour) -> &'static str {
-    match colour {
-        Colour::RateBand => ui.rate_band_colour,
-        Colour::Order => ui.order_colour,
-        Colour::Level => ui.level_colour,
-        Colour::Sex => ui.sex_colour,
-        Colour::Regime => ui.regime_colour,
-        Colour::Reading => ui.reading_colour,
+fn dim_label(ui: &'static QuantumUi, dim: Dim) -> &'static str {
+    match dim {
+        Dim::Sex => ui.sex_label,
+        Dim::Regime => ui.regime_label,
+        Dim::Level => ui.level_label,
+        Dim::Order => ui.order_label,
+        d => {
+            number_copy(ui, d)
+                .expect("every other variable is a number")
+                .label
+        }
     }
 }
 
-/// A category's name in the legend, `None` past the categories the colour uses.
-fn category_label(ui: &QuantumUi, colour: Colour, slot: Slot) -> Option<String> {
-    Some(match (colour, slot) {
+/// The variable in a sentence; a court and its order are always written.
+fn dim_named(ui: &'static QuantumUi, dim: Dim) -> &'static str {
+    match dim {
+        Dim::Sex => ui.sex_named,
+        Dim::Regime => ui.regime_named,
+        d => number_copy(ui, d).map_or("", |c| c.named),
+    }
+}
+
+fn dim_missing(ui: &'static QuantumUi, dim: Dim) -> &'static str {
+    match dim {
+        Dim::Sex => ui.sex_missing,
+        Dim::Regime => ui.regime_missing,
+        d => number_copy(ui, d).map_or(ui.unwritten, |c| c.missing),
+    }
+}
+
+/// A group's name from its key: a band or a value of a number, a category, `short`
+/// for a column of the chart.
+fn group_label(ui: &'static QuantumUi, dim: Dim, key: i32, short: bool) -> String {
+    let k = key as usize;
+    match dim {
+        Dim::Sex if key == 0 => ui.women.to_string(),
+        Dim::Sex => ui.men.to_string(),
+        Dim::Regime => match REGIMES.get(k) {
+            None => ui.others.to_string(),
+            Some(_) if short => ui.regime_short[k].to_string(),
+            Some(r) => (ui.regime_name)(r).to_string(),
+        },
+        Dim::Level => {
+            let (name, abbreviation) = (ui.level)(LEVELS[k]);
+            if short { abbreviation } else { name }.to_string()
+        }
+        Dim::Order => ui.orders[k].to_string(),
+        d => (number_copy(ui, d)
+            .expect("every other variable is a number")
+            .group)(key),
+    }
+}
+
+/// A slot's name in the legend: a band of a number, a category, the rest, not written.
+fn slot_label(ui: &'static QuantumUi, dim: Dim, slot: Slot, last_year: i16) -> String {
+    match (dim, slot) {
         (_, Slot::Other) => ui.others.to_string(),
-        (Colour::RateBand, Slot::Unwritten) => ui.rate.missing.to_string(),
+        (d, Slot::Unwritten) if d.numeric() => dim_missing(ui, d).to_string(),
         (_, Slot::Unwritten) => ui.unwritten.to_string(),
-        (Colour::RateBand, Slot::Category(i)) => ui.rate_bands.get(i)?.to_string(),
-        (Colour::Order, Slot::Category(i)) => ui.orders.get(i)?.to_string(),
-        (Colour::Level, Slot::Category(i)) => (ui.level)(LEVELS.get(i)?).0.to_string(),
-        (Colour::Sex, Slot::Category(0)) => ui.women.to_string(),
-        (Colour::Sex, Slot::Category(_)) => ui.men.to_string(),
-        (Colour::Regime, Slot::Category(i)) => (ui.regime_name)(REGIMES.get(i)?).to_string(),
-        (Colour::Reading, Slot::Category(i)) => (ui.reading)(*[500, 1000, 1].get(i)?).to_string(),
-    })
+        (Dim::Rate, Slot::Category(i)) => ui.rate_bands[i].to_string(),
+        (Dim::Age, Slot::Category(i)) => ui.age_bands[i].to_string(),
+        (Dim::Cotation, Slot::Category(i)) => ui.cotation_bands[i].to_string(),
+        (Dim::Year, Slot::Category(0)) => (ui.up_to_year)(last_year - 3),
+        (Dim::Year, Slot::Category(i)) => (last_year - 3 + i as i16).to_string(),
+        (d, Slot::Category(i)) => group_label(ui, d, i as i32, false),
+    }
 }
 
 const SLOT_COLOURS: [&str; 5] = [
@@ -293,13 +335,11 @@ const REGIME_CHOICES: [&str; 10] = [
     "gav",
 ];
 
-#[allow(clippy::too_many_arguments)]
 #[component]
 fn Controls(
-    axes: &'static [Axis],
-    colours: &'static [Colour],
-    axis: RwSignal<Axis>,
-    colour: RwSignal<Colour>,
+    dims: &'static [Dim],
+    axis: RwSignal<Dim>,
+    colour: RwSignal<Dim>,
     filters: RwSignal<Filters>,
     levels: Vec<&'static str>,
     first_year: i16,
@@ -310,14 +350,11 @@ fn Controls(
         value: value.to_string(),
         label: label.to_string(),
     };
-    let axis_options: Vec<SelectOption> = axes
+    let dim_options: Vec<SelectOption> = dims
         .iter()
-        .map(|a| option(a.code(), axis_copy(ui, *a).label))
+        .map(|d| option(d.code(), dim_label(ui, *d)))
         .collect();
-    let colour_options: Vec<SelectOption> = colours
-        .iter()
-        .map(|c| option(c.code(), colour_label(ui, *c)))
-        .collect();
+    let colour_options = dim_options.clone();
     let years: Vec<SelectOption> = (first_year..=last_year)
         .map(|y| option(&y.to_string(), &y.to_string()))
         .collect();
@@ -338,13 +375,17 @@ fn Controls(
     ];
 
     let set_axis = Callback::new(move |code: String| {
-        if let Some(a) = axes.iter().find(|a| a.code() == code) {
-            axis.set(*a);
+        if let Some(&picked) = dims.iter().find(|d| d.code() == code) {
+            let kept = model::partner(dims, picked, colour.get_untracked(), axis.get_untracked());
+            colour.set(kept);
+            axis.set(picked);
         }
     });
     let set_colour = Callback::new(move |code: String| {
-        if let Some(c) = colours.iter().find(|c| c.code() == code) {
-            colour.set(*c);
+        if let Some(&picked) = dims.iter().find(|d| d.code() == code) {
+            let kept = model::partner(dims, picked, axis.get_untracked(), colour.get_untracked());
+            axis.set(kept);
+            colour.set(picked);
         }
     });
     let set_from = Callback::new(move |y: String| {
@@ -366,7 +407,7 @@ fn Controls(
                 <DropdownSelect
                     value=Signal::derive(move || axis.get().code().to_string())
                     on_change=set_axis
-                    options=Signal::stored(axis_options)
+                    options=Signal::stored(dim_options)
                     aria_label=ui.x_axis
                 />
             </Control>
@@ -458,7 +499,7 @@ fn LevelChip(level: &'static str, filters: RwSignal<Filters>) -> impl IntoView {
 }
 
 #[component]
-fn Legend(layout: Memo<Layout>, colour: RwSignal<Colour>) -> impl IntoView {
+fn Legend(layout: Memo<Layout>, colour: RwSignal<Dim>, last_year: i16) -> impl IntoView {
     let ui = &use_ui().quantum;
     view! {
         <div class="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-[var(--color-ink-muted)]">
@@ -467,15 +508,15 @@ fn Legend(layout: Memo<Layout>, colour: RwSignal<Colour>) -> impl IntoView {
                 let colour = colour.get();
                 (0..SLOTS)
                     .filter(|i| counts[*i] > 0)
-                    .filter_map(|i| {
+                    .map(|i| {
                         let slot = match i {
                             4 => Slot::Other,
                             5 => Slot::Unwritten,
                             c => Slot::Category(c),
                         };
-                        category_label(ui, colour, slot).map(|label| (slot, label, counts[i]))
+                        let label = slot_label(ui, colour, slot, last_year);
+                        view! { <LegendKey series=slot label=label count=counts[i] /> }
                     })
-                    .map(|(slot, label, count)| view! { <LegendKey series=slot label=label count=count /> })
                     .collect_view()
             }}
             <span class="flex flex-wrap gap-x-4 gap-y-1 text-[var(--color-ink-subtle)] sm:ml-auto">
@@ -532,7 +573,7 @@ fn Chart(
     head: StoredValue<QuantumHeadResponse>,
     hovered: RwSignal<Option<Hover>>,
     axis_title: &'static str,
-    axis: RwSignal<Axis>,
+    axis: RwSignal<Dim>,
 ) -> impl IntoView {
     let ui = &use_ui().quantum;
     let svg = NodeRef::<leptos::svg::Svg>::new();
@@ -611,9 +652,12 @@ fn Chart(
 }
 
 #[component]
-fn Plot(layout: Layout, axis_title: &'static str, axis: Axis) -> impl IntoView {
+fn Plot(layout: Layout, axis_title: &'static str, axis: Dim) -> impl IntoView {
     let ui = &use_ui().quantum;
-    let tick = axis_copy(ui, axis).tick;
+    let tick = |v: f64| match number_copy(ui, axis) {
+        Some(copy) => (copy.tick)(v),
+        None => group_label(ui, axis, v as i32, true),
+    };
     let l = &layout;
     let grid_right = l.strip.map_or(l.right, |(x0, w)| x0 + w);
     let grid = l
@@ -627,7 +671,16 @@ fn Plot(layout: Layout, axis_title: &'static str, axis: Axis) -> impl IntoView {
     let x_ticks = l
         .x_ticks
         .iter()
-        .map(|t| view! { <XTick x=t.at y=l.bottom + 18.0 label=tick(t.value) /> })
+        .enumerate()
+        .map(|(i, t)| {
+            let y = l.bottom
+                + if l.staggered && i % 2 == 1 {
+                    30.0
+                } else {
+                    18.0
+                };
+            view! { <XTick x=t.at y=y label=tick(t.value) /> }
+        })
         .collect_view();
     let strip = l.strip.map(|(x0, w)| {
         view! {
@@ -651,7 +704,7 @@ fn Plot(layout: Layout, axis_title: &'static str, axis: Axis) -> impl IntoView {
             {x_ticks}
             <text x="0" y="11" font-size="11" fill="var(--color-ink-muted)">{axis_title}</text>
             <text x=(l.left + l.right) / 2.0 y=l.height - 6.0 text-anchor="middle" font-size="11" fill="var(--color-ink-muted)">
-                {axis_copy(ui, axis).label}
+                {dim_label(ui, axis)}
             </text>
             {dots}
             {boxes}
@@ -727,7 +780,12 @@ fn QuantileBox(mark: model::BoxMark) -> impl IntoView {
 fn decision_href(head: &QuantumHeadResponse, p: &lj_dtos::QuantumPoint) -> Option<String> {
     let d = &head.decisions[p.decision as usize];
     let kind = lj_dtos::JurisdictionType::from_code(&d.level.to_ascii_uppercase())?;
-    Some(lj_dtos::decision_path(kind, None, &d.id))
+    let written = std::iter::once(p.value).chain(p.amount).chain(p.monthly);
+    Some(format!(
+        "{}{}",
+        lj_dtos::decision_path(kind, None, &d.id),
+        crate::components::decision::amount_marks::fragment(written)
+    ))
 }
 
 #[component]
@@ -826,24 +884,29 @@ const CELL: &str = "px-2 py-1.5 text-right whitespace-nowrap";
 fn Distribution(
     head: StoredValue<QuantumHeadResponse>,
     shown: Memo<Vec<usize>>,
-    axis: RwSignal<Axis>,
+    axis: RwSignal<Dim>,
 ) -> impl IntoView {
     let ui = &use_ui().quantum;
     let header = |i: usize| view! { <th class=format!("{CELL} font-normal")>{ui.columns[i]}</th> };
     view! {
         <section class="mt-10">
             <h2 class="text-xl tracking-[-0.015em] text-[var(--color-ink)]">
-                {move || (ui.table_title)(axis_copy(ui, axis.get()).label)}
+                {move || (ui.table_title)(dim_label(ui, axis.get()))}
             </h2>
             <p class="mt-1 mb-4 max-w-3xl text-sm text-[var(--color-ink-muted)]">{ui.table_intro}</p>
             {move || {
                 let axis = axis.get();
-                let copy = axis_copy(ui, axis);
                 head.with_value(|h| {
                     let shown = shown.read();
                     let groups = model::groups(h, &shown, axis)
                         .into_iter()
-                        .map(|g| (g.key.map_or_else(|| copy.missing.to_string(), copy.group), g))
+                        .map(|g| {
+                            let label = g.key.map_or_else(
+                                || dim_missing(ui, axis).to_string(),
+                                |k| group_label(ui, axis, k, false),
+                            );
+                            (label, g)
+                        })
                         .collect::<Vec<_>>();
                     let total = model::overall(h, &shown);
                     let rows = groups
@@ -864,7 +927,7 @@ fn Distribution(
                             <table class="w-full border-collapse text-sm tabular-nums">
                                 <thead class="text-xs text-[var(--color-ink-subtle)]">
                                     <tr class="border-b border-[var(--color-rule)]">
-                                        <th class="px-2 py-1.5 text-left font-normal">{copy.label}</th>
+                                        <th class="px-2 py-1.5 text-left font-normal">{dim_label(ui, axis)}</th>
                                         {header(0)}
                                         {header(1)}
                                         {header(2)}

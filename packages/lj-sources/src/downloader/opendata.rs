@@ -8,6 +8,7 @@ use crate::error::{Result, SourceError};
 use chrono::{Datelike, Utc};
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use tracing::instrument;
 
 // ----------------------------------------------------------------------------
@@ -18,6 +19,8 @@ const OPENDATA_BASE_URL: &str = "https://opendata.justice-administrative.fr";
 use crate::state_paths::OPENDATA_DIR;
 const OPENDATA_USER_AGENT: &str = "librejustice-downloader/0.1 (+https://github.com/)";
 const DEFAULT_EARLIEST: &str = "2021-01";
+/// What one request may take, connection and body.
+const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// `(sub_path, file_prefix, reverses_csv)` par juridiction opendata.
 fn jurisdiction_meta(jur: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -43,13 +46,18 @@ fn build_opendata_url(jur: &str, yyyymm: &str) -> String {
 // ----------------------------------------------------------------------------
 
 /// Syncs the monthly archives of `{TA, CAA, CE}` from [`DEFAULT_EARLIEST`] to the current month
-/// through the egress `proxy`, asking every month on every run.
+/// through `proxy`, asking every month on every run. No request starts at or past
+/// `give_up_by`, and none outlives it: the months left wait for the next run.
 #[instrument(skip(data_dir, proxy))]
-pub fn sync_opendata(data_dir: &Path, proxy: &str, force: bool) -> Result<Manifest> {
+pub fn sync_opendata(
+    data_dir: &Path,
+    proxy: &str,
+    force: bool,
+    give_up_by: Option<Instant>,
+) -> Result<Manifest> {
     if proxy.is_empty() {
         return Err(SourceError::Invalid(
-            "opendata.justice-administrative.fr is read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                .into(),
+            "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
         ));
     }
     let source_dir = data_dir.join(OPENDATA_DIR);
@@ -63,13 +71,28 @@ pub fn sync_opendata(data_dir: &Path, proxy: &str, force: bool) -> Result<Manife
     let client = reqwest::blocking::Client::builder()
         .user_agent(OPENDATA_USER_AGENT)
         .proxy(reqwest::Proxy::all(proxy)?)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(TIMEOUT)
         .build()?;
 
-    for jur in OPENDATA_JURISDICTIONS {
-        download_reverses_csv(&client, jur, &source_dir)?;
+    'jurisdictions: for jur in OPENDATA_JURISDICTIONS {
+        if past(give_up_by) {
+            tracing::warn!(
+                jur,
+                "opendata: deadline reached, the months left wait for the next run"
+            );
+            break;
+        }
+        download_reverses_csv(&client, jur, &source_dir, give_up_by)?;
         for yyyymm in &months {
+            if past(give_up_by) {
+                tracing::warn!(
+                    jur,
+                    yyyymm,
+                    "opendata: deadline reached, the months left wait for the next run"
+                );
+                break 'jurisdictions;
+            }
             let key = format!("{jur}/{yyyymm}");
             let url = build_opendata_url(jur, yyyymm);
             let rel = format!("zips/{jur}/{jur}_{yyyymm}.zip");
@@ -87,7 +110,7 @@ pub fn sync_opendata(data_dir: &Path, proxy: &str, force: bool) -> Result<Manife
             });
 
             let abs_path = source_dir.join(&rel);
-            if let Err(e) = download_one(&client, &mut entry, &abs_path, force) {
+            if let Err(e) = download_one(&client, &mut entry, &abs_path, force, give_up_by) {
                 tracing::warn!(url = %entry.url, error = %e, "ZIP download failed, moving on");
                 entry.status = "error_download".to_string();
             }
@@ -99,6 +122,17 @@ pub fn sync_opendata(data_dir: &Path, proxy: &str, force: bool) -> Result<Manife
     Ok(manifest)
 }
 
+fn past(give_up_by: Option<Instant>) -> bool {
+    give_up_by.is_some_and(|by| Instant::now() >= by)
+}
+
+/// [`TIMEOUT`], cut at `give_up_by`, for a request starting now.
+fn request_timeout(give_up_by: Option<Instant>) -> Duration {
+    give_up_by.map_or(TIMEOUT, |by| {
+        by.saturating_duration_since(Instant::now()).min(TIMEOUT)
+    })
+}
+
 /// Fetches an archive unless the version held, read whole or still on disk, is the one the source
 /// serves: its `Last-Modified` goes as `If-Modified-Since`, and the source answers 304.
 fn download_one(
@@ -106,6 +140,7 @@ fn download_one(
     entry: &mut Entry,
     abs_path: &Path,
     force: bool,
+    give_up_by: Option<Instant>,
 ) -> Result<()> {
     if let Some(parent) = abs_path.parent() {
         fs::create_dir_all(parent)?;
@@ -120,9 +155,10 @@ fn download_one(
     // Streamé sur disque, RAM ~constante : un ZIP mensuel peut peser des centaines
     // de Mo. Sur 200, le corps est écrit dans `.part` ; 304/404/autre n'écrivent rien.
     let part_path = path_with_added_extension(abs_path, "part");
-    let (status, last_mod, _n) = get_to_file_retrying(&entry.url, &part_path, || {
+    let (status, last_mod, _n) = get_to_file_retrying(&entry.url, &part_path, give_up_by, || {
         req.try_clone()
             .expect("requête GET sans corps stream : clonable")
+            .timeout(request_timeout(give_up_by))
             .send()
     })?;
     if status == 304 {
@@ -163,6 +199,7 @@ fn download_reverses_csv(
     client: &reqwest::blocking::Client,
     jur: &str,
     data_dir: &Path,
+    give_up_by: Option<Instant>,
 ) -> Result<()> {
     let (sub, _, csv_name) = jurisdiction_meta(jur).expect("juridiction opendata connue");
     let url = format!("{OPENDATA_BASE_URL}/{sub}/{csv_name}");
@@ -170,7 +207,9 @@ fn download_reverses_csv(
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
     }
-    let (status, _, body) = get_with_body_retrying(&url, || client.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, give_up_by, || {
+        client.get(&url).timeout(request_timeout(give_up_by)).send()
+    })?;
     match status {
         200 => {
             let bytes = body.expect("statut 200 → corps lu par get_with_body_retrying");
@@ -255,18 +294,18 @@ mod tests {
             fully_ingested: false,
         };
 
-        download_one(&client, &mut entry, &path, false).unwrap();
+        download_one(&client, &mut entry, &path, false, None).unwrap();
         assert_eq!(bodies.load(Ordering::SeqCst), 1);
         entry.fully_ingested = true;
         fs::remove_file(&path).unwrap();
 
-        download_one(&client, &mut entry, &path, false).unwrap();
+        download_one(&client, &mut entry, &path, false, None).unwrap();
         assert_eq!(bodies.load(Ordering::SeqCst), 1);
         assert_eq!(entry.status, "ok");
         assert!(entry.fully_ingested && !path.exists());
 
         *served.lock().unwrap() = "Thu, 08 Oct 2026 22:14:09 GMT";
-        download_one(&client, &mut entry, &path, false).unwrap();
+        download_one(&client, &mut entry, &path, false, None).unwrap();
         assert_eq!(bodies.load(Ordering::SeqCst), 2);
         assert!(!entry.fully_ingested && path.exists());
         assert_eq!(

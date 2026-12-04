@@ -1,7 +1,4 @@
-//! Live quota of a ChatGPT account: the usage windows, and the credits that reset
-//! one before its term. Undocumented surface, read off the codex source
-//! (`backend-client/src/client.rs`, `client/rate_limit_resets.rs`): a
-//! base on `chatgpt.com` takes the `/wham` paths, and a header names the account.
+//! An account's usage windows and reset credits, read under its own tokens.
 
 use anyhow::{bail, Result};
 use serde::de::DeserializeOwned;
@@ -9,7 +6,7 @@ use serde::Deserialize;
 
 const BASE: &str = "https://chatgpt.com/backend-api/wham";
 
-/// Length of the window a ChatGPT plan shows as weekly.
+/// Length of the weekly window.
 pub const WEEKLY_WINDOW_SECS: i64 = 7 * 24 * 3600;
 
 /// One quota window: how much of it is spent, and when it comes back.
@@ -68,7 +65,7 @@ impl Usage {
     }
 }
 
-/// A credit that resets a window. It expires, so one left unspent is lost.
+/// A credit that resets the account's windows.
 #[derive(Debug, Deserialize)]
 pub struct ResetCredit {
     pub id: String,
@@ -103,9 +100,8 @@ pub async fn reset_credits(
     .await
 }
 
-/// Burns the credit `credit_id`, which the backend otherwise picks for itself.
-/// `redeem_request_id` is the idempotency key: the same value twice is one
-/// redemption, so a retry carries the one its attempt was given.
+/// Redeems the credit `credit_id`. `redeem_request_id` is the idempotency key: the
+/// same value twice is one redemption.
 pub async fn consume_reset_credit(
     http: &reqwest::Client,
     access_token: &str,

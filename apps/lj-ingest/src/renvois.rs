@@ -63,7 +63,8 @@ pub async fn run() -> Result<()> {
     let poses = repo.put_case_names(&elected).await?;
     let kept: Vec<i64> = elected.iter().map(|e| e.decision_id).collect();
     let effaces = repo.clear_case_names_except(&["renvoi"], &kept).await?;
-    let titles = recomposed_titles(&repo.case_name_title_inputs().await?);
+    let (manual, ..) = crate::pipeline::manual_names::repose_names(&repo).await?;
+    let titles = recomposed_titles(&repo.case_name_title_inputs(None).await?);
     let retitled = repo.set_search_titles(&titles).await?;
     println!(
         "renvois : {sources} décisions commentées, {lus} renvois lus, {ecrits} cibles écrites, \
@@ -73,6 +74,7 @@ pub async fn run() -> Result<()> {
         elected.len(),
         effaces.len()
     );
+    println!("renvois: {manual} decisions named by hand posed again");
     Ok(())
 }
 
@@ -125,7 +127,7 @@ async fn case_names(
 /// Recompose le titre des décisions nommées, par la fonction qui l'a composé à
 /// l'extraction. Rejouer ne change rien, et une ré-extraction, qui recompose
 /// sans connaître le nom, est rattrapée à la passe suivante.
-fn recomposed_titles(inputs: &[TitleInputs]) -> Vec<(i64, String)> {
+pub(crate) fn recomposed_titles(inputs: &[TitleInputs]) -> Vec<(i64, String)> {
     use lj_core::titles as t;
     let mut titles = Vec::new();
     for i in inputs {

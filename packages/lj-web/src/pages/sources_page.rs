@@ -66,6 +66,7 @@ pub fn SourcesPage() -> impl IntoView {
 
             <Source id="dila" href="https://echanges.dila.gouv.fr/OPENDATA/" copy=&ui.dila />
             <Source id="service-public" href="https://www.service-public.gouv.fr/" copy=&ui.service_public />
+            <Source id="ctn" href="https://code.travail.gouv.fr/" copy=&ui.ctn />
             <Source id="eur-lex" href="https://eur-lex.europa.eu/" copy=&ui.eur_lex />
             <Source id="fedlex" href="https://www.fedlex.admin.ch/" copy=&ui.fedlex />
             <Source id="swiss-cantons" copy=&ui.swiss_cantons />

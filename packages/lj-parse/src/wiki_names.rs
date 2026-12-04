@@ -53,6 +53,67 @@ static REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<ref(\s[^>]*?)?(?:/>|>(.*?)</ref>)").unwrap());
 static REF_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"name\s*=\s*"?([^"\s/>]+)"?"#).unwrap());
+static EXTERNAL_LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[(https?://[^\s\]]+)(?:\s+([^\]]*))?\]").unwrap());
+static ANY_DATE_TEMPLATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\{\{(?i:date)-?\|([^{}]*)\}\}").unwrap());
+static ITALIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"''+([^']+(?:'[^']+)*)''").unwrap());
+
+/// Words a link text or a reporter writes and a case name never does.
+const NOT_A_NAME: [&str; 21] = [
+    "legifrance",
+    "ligne",
+    "lire",
+    "consulter",
+    "pdf",
+    "conclusions",
+    "commentaire",
+    "recueil",
+    "bulletin",
+    "bull",
+    "rec",
+    "lebon",
+    "jcp",
+    "ajda",
+    "rfda",
+    "rtd",
+    "dalloz",
+    "sommaire",
+    "texte",
+    "lien",
+    "voir",
+];
+/// The words of a designation, a court or a formation, which name no case alone.
+const DESIGNATION: [&str; 26] = [
+    "arret",
+    "ordonnance",
+    "ssr",
+    "arrets",
+    "decision",
+    "jugement",
+    "avis",
+    "assemblee",
+    "section",
+    "sect",
+    "ass",
+    "pleniere",
+    "plen",
+    "chambre",
+    "chambres",
+    "reunies",
+    "mixte",
+    "conseil",
+    "etat",
+    "cour",
+    "cassation",
+    "revision",
+    "tribunal",
+    "conflits",
+    "d",
+    "de",
+];
+/// A citation template's fields that may set the decision's name in italics.
+const TITLE_FIELDS: [&str; 6] = ["texte", "titre", "title", "description", "ref", "libellé"];
 
 const MONTHS: [&str; 12] = [
     "janvier",
@@ -84,7 +145,7 @@ pub fn wiki_usage_name(text: &str) -> String {
 /// The decision a page names, read from its infobox; `None` without one.
 pub fn wiki_page_entry(title: &str, wikitext: &str) -> Option<WikiEntry> {
     let infobox = infobox(wikitext)?;
-    let fields = infobox_fields(infobox);
+    let fields = template_fields(infobox);
     let field = |name: &str| fields.get(name).map(String::as_str).unwrap_or("");
     Some(WikiEntry {
         name: wiki_usage_name(title),
@@ -155,6 +216,120 @@ pub fn wiki_list_entries(wikitext: &str) -> Vec<WikiEntry> {
     entries
 }
 
+/// The decisions an article cites by a Légifrance link, each named by that link alone:
+/// the text of a bracketed link, or the italics of the template holding it.
+pub fn wiki_article_entries(wikitext: &str) -> Vec<WikiEntry> {
+    let text = COMMENT.replace_all(wikitext, "").into_owned();
+    let mut entries = Vec::new();
+    let mut rest = text.clone();
+    for link in EXTERNAL_LINK.captures_iter(&text) {
+        let whole = link.get(0).expect("group 0");
+        let [id] = &legifrance_ids(&link[1])[..] else {
+            continue;
+        };
+        rest.replace_range(whole.range(), &" ".repeat(whole.len()));
+        let label = link.get(2).map_or("", |t| t.as_str());
+        let set_apart = label.trim_start().starts_with("''")
+            || text[..whole.start()].ends_with("''")
+            || text[..whole.start()].trim_end().ends_with("arrêt")
+            || PREFIX.is_match(plain_text(label).trim());
+        entries.push(WikiEntry {
+            name: match set_apart {
+                true => cited_name(label),
+                false => String::new(),
+            },
+            legifrance: vec![id.clone()],
+            ..Default::default()
+        });
+    }
+    for (start, end) in template_spans(&rest) {
+        let template = &rest[start..end];
+        let mut own = template[2..template.len() - 2].to_string();
+        while TEMPLATE.is_match(&own) {
+            own = TEMPLATE.replace_all(&own, "").into_owned();
+        }
+        let mut ids = legifrance_ids(&own);
+        ids.sort_unstable();
+        ids.dedup();
+        let [id] = &ids[..] else {
+            continue;
+        };
+        let kind = template[2..]
+            .split(['|', '}'])
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let fields = template_fields(template);
+        let texts: Vec<&String> = TITLE_FIELDS.iter().filter_map(|f| fields.get(*f)).collect();
+        let italic = || {
+            texts
+                .iter()
+                .filter_map(|t| ITALIC.captures(t).map(|c| cited_name(&c[1])))
+                .find(|n| !n.is_empty())
+        };
+        let designated = || {
+            texts
+                .iter()
+                .filter(|t| PREFIX.is_match(plain_text(t).trim()))
+                .map(|t| cited_name(t))
+                .find(|n| !n.is_empty())
+        };
+        let name = match kind.as_str() {
+            "jugement" => fields.get("titre").map(|t| cited_name(t)),
+            _ => italic().or_else(designated),
+        };
+        entries.push(WikiEntry {
+            name: name.unwrap_or_default(),
+            legifrance: vec![id.clone()],
+            ..Default::default()
+        });
+    }
+    entries.retain(|e| !e.name.is_empty());
+    entries
+}
+
+/// A case name a link or a citation template writes, empty for a reference or a
+/// link text (« Lire en ligne », « sur Légifrance »).
+fn cited_name(raw: &str) -> String {
+    let dated = ANY_DATE_TEMPLATE.replace_all(raw, |c: &regex::Captures| c[1].replace('|', " "));
+    let name = wiki_usage_name(&dated);
+    let key = lj_core::case_names::case_name_key(&name);
+    let words: Vec<&str> = key.split_whitespace().collect();
+    let generic = NOT_A_NAME.iter().any(|w| words.contains(w))
+        || words.iter().all(|w| DESIGNATION.contains(w))
+        || lj_core::citation::strip_court(&words).is_some();
+    let shape = words.len() > 10
+        || name.chars().any(|c| c.is_ascii_digit())
+        || !name.chars().any(char::is_uppercase);
+    match generic || shape {
+        true => String::new(),
+        false => name,
+    }
+}
+
+/// The byte spans of every template, nested ones included, braces included.
+fn template_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let (mut open, mut spans, mut i) = (Vec::new(), Vec::new(), 0usize);
+    while i + 1 < bytes.len() {
+        match &bytes[i..i + 2] {
+            b"{{" => {
+                open.push(i);
+                i += 2;
+            }
+            b"}}" => {
+                if let Some(start) = open.pop() {
+                    spans.push((start, i + 2));
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    spans
+}
+
 /// The italic span of a segment when it has one: the list sets its names in italics.
 fn segment_name(raw: &str) -> String {
     let unlinked = LINK.replace_all(raw, "$1");
@@ -200,8 +375,8 @@ fn infobox(wikitext: &str) -> Option<&str> {
 }
 
 /// The `name = value` fields, split on the bars outside nested templates and links.
-fn infobox_fields(infobox: &str) -> HashMap<String, String> {
-    let body = COMMENT.replace_all(infobox, "");
+fn template_fields(template: &str) -> HashMap<String, String> {
+    let body = COMMENT.replace_all(template, "");
     let body = &body[2..body.len() - 2];
     let bytes = body.as_bytes();
     let (mut depth, mut i, mut start) = (0usize, 0usize, 0usize);
@@ -407,5 +582,62 @@ mod tests {
             (entry.court, entry.date.as_deref(), entry.dockets),
             (Some("tc"), Some("1873-02-08"), vec!["00012".to_string()])
         );
+    }
+
+    fn article(text: &str) -> Vec<(String, String)> {
+        wiki_article_entries(text)
+            .into_iter()
+            .map(|e| (e.name, e.legifrance.concat()))
+            .collect()
+    }
+
+    #[test]
+    fn an_article_names_a_decision_by_its_own_link_text_or_template() {
+        let text = "comme dans l'arrêt [http://www.legifrance.gouv.fr/affichJuriAdmin.do?idTexte=CETATEXT000007637155&dateTexte= Dames Dol et Laurent], rendu le {{date-|28 février 1919}}.\n\
+            Le {{date|12 mai 1997}}, l'{{Légifrance|base=JADE|numéro=JCXAX1997X05X0000003056|url=http://www.legifrance.gouv.fr/affichJuriAdmin.do?idTexte=CETATEXT000007607110&dateTexte=|texte=arrêt ''Société Baum et Co'' c/ Ministre de l'intérieur}}.\n\
+            * {{Légifrance | texte=Conseil d'État, Assemblée, {{date-|20/10/1989}}, ''Nicolo'', {{numéro|108243}} | url=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007742504 | id=Nicolo}}.\n\
+            {{Jugement|tribunal=Conseil d’État|titre=Ville d’Aix-en-Provence|jour=26|mois=juillet|année=1985|lire en ligne=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007700171/}}\n\
+            {{Lien web |titre=Arrêt Labonne du {{date|8 août 1919}} |url=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007635800/ |site=[[Légifrance]]}}";
+        assert_eq!(
+            article(text),
+            vec![
+                ("Dames Dol et Laurent".into(), "CETATEXT000007637155".into()),
+                ("Société Baum et Co".into(), "CETATEXT000007607110".into()),
+                ("Nicolo".into(), "CETATEXT000007742504".into()),
+                (
+                    "Ville d’Aix-en-Provence".into(),
+                    "CETATEXT000007700171".into()
+                ),
+                ("Labonne".into(), "CETATEXT000007635800".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_beside_a_link_is_not_its_name() {
+        let text = "* {{date|20 avril 1956}} : ''Époux Bertin''<ref>Arrêt {{Légifrance|url=https://x/?idTexte=CETATEXT000007636583}}.</ref> et ''Ministre de l'agriculture c/ consorts Grimouard''<ref>{{Légifrance|url=https://x/?idTexte=CETATEXT000007637338}}.</ref>\n\
+            l'arrêt ''Levert'' [https://www.legifrance.gouv.fr/affichJuriJudi.do?idTexte=JURITEXT000007045606](Cass. Civ. 2e {{date|10 mai 2001}})\n\
+            <ref>{{Lien web |titre=Cour de Cassation, Chambres réunies, du 15 juillet 1941, 00-26.836, Inédit |url=https://www.legifrance.gouv.fr/juri/id/JURITEXT000007070366 |site=Légifrance}}</ref>";
+        assert_eq!(article(text), Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn a_link_text_is_no_name() {
+        for text in [
+            "[https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887 Lire l'arrêt en ligne]",
+            "[https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887 sur Légifrance]",
+            "[https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887 (lire en ligne)]",
+            "[https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887 arrêt]",
+            "{{Légifrance|url=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887|texte=''Recueil Lebon''}}",
+            "{{Légifrance|url=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007835887|texte=Conseil d'État, ''Assemblée'', 1975}}",
+            "{{Lien web|titre=Cass. {{1re}} civ., 1{{er}} décembre 1998, ''Bull. civ.'' I, n° 338|url=https://www.legifrance.gouv.fr/juri/id/JURITEXT000007041111}}",
+            "<ref>[https://www.legifrance.gouv.fr/affichJuriAdmin.do?idTexte=CETATEXT000007711043 La société Hypermarché Continent peut ouvrir un centre commercial]</ref>",
+            "<ref>[https://www.legifrance.gouv.fr/affichJuriAdmin.do?idTexte=CETATEXT000008255455 Décision du CE]</ref>",
+            "''[http://www.legifrance.gouv.fr/affichJuriJudi.do?idTexte=JURITEXT000007059376 Pourvoi en cassation de Roger Bontems]''",
+            "{{jugement|tribunal=Conseil d’État|titre=2/6 SSR|jour=9|mois=juillet|année=1982|lire en ligne=https://www.legifrance.gouv.fr/ceta/id/CETATEXT000007672131}}",
+            "* [https://www.legifrance.gouv.fr/juri/id/JURITEXT000007070659/ Arrêt de la Cour de révision du 20 novembre 2002]",
+        ] {
+            assert_eq!(article(text), Vec::<(String, String)>::new(), "{text}");
+        }
     }
 }

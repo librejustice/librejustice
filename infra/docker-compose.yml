@@ -207,7 +207,6 @@ services:
       LIBREJUSTICE_CONTAINER_NAME: librejustice-cron
     volumes:
       - ${LIBREJUSTICE_STATE_DIR}/ingest:/var/lib/librejustice/ingest
-    # An exit that is down fails the harvest rather than falling back.
     networks:
       - default
       - egress

@@ -18,6 +18,7 @@ use std::time::Duration;
 use tracing::Instrument;
 
 use crate::error::ApiError;
+use crate::instrument_filters::Refusal;
 use crate::mcp_presenters::{
     present_decision_detail, present_deed_hit, present_deed_notice, present_entity,
     present_entity_decisions, present_entity_later_page, present_entity_search,
@@ -327,6 +328,21 @@ impl RpcError {
         self.hint = Some(hint.into());
         self
     }
+    /// An argument of `body` that names nothing is a 422 too.
+    fn into_rest(self, body: &str) -> ApiError {
+        match self.category {
+            ErrorCategory::Validation | ErrorCategory::NotFound => {
+                let mut detail =
+                    crate::error::validation::value_error(&["body"], body, &self.message);
+                if let Some(hint) = self.hint {
+                    detail["ctx"]["hint"] = Value::String(hint);
+                }
+                ApiError::Unprocessable(detail)
+            }
+            ErrorCategory::RateLimited => ApiError::TooManyRequests,
+            ErrorCategory::Internal => ApiError::Internal(self.message),
+        }
+    }
 }
 
 async fn handle_rpc(
@@ -574,7 +590,7 @@ fn tool_error_content(err: &RpcError) -> Value {
     })
 }
 
-/// One `Read` token on the OAuth account; with no bearer the caller is not limited.
+/// One `Read` token on the OAuth account.
 async fn lecture(state: &AppState, user: Option<&str>) -> Result<(), RpcError> {
     let key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
     match state
@@ -605,6 +621,56 @@ async fn tool_search_decisions(
     user: Option<&str>,
     prov: Provenance<'_>,
 ) -> Result<(String, Value), RpcError> {
+    let req = search_request(state, args).await?;
+    // Budget per MCP account, keyed on its revocable OAuth token.
+    let budget_key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
+    // The count is resolved before answering: an agent calls once, and the total
+    // is what tells it whether its window covers the matched set.
+    let response = crate::search::search_with_count(
+        state,
+        &req,
+        mcp_caller(user, prov, state.pseudonymiser.as_ref()),
+        budget_key.as_ref(),
+    )
+    .await
+    .map_err(|e| match e {
+        ApiError::TooManyRequests => {
+            let mut refus = RpcError::rate_limited(format!(
+                "{} searches",
+                state.settings.search_budget_per_min
+            ));
+            if crate::search::budget_cost(&req) == crate::ratelimit::Cost::Reference {
+                refus
+                    .message
+                    .push_str(", a reference lookup counting as half");
+                refus = refus.with_hint("Several docket numbers or ECLIs fit in one query.");
+            }
+            refus
+        }
+        other => RpcError::tool_error(other.to_string()),
+    })?;
+    let out = present_search_response(
+        &response,
+        &state.settings.web_base_url,
+        req.seat.as_deref().unwrap_or_default(),
+    );
+    tool_ok(&out)
+}
+
+/// The POST of `/api/search`: the tool's arguments read as the tool reads them,
+/// refused in the 422 shape of the REST doors.
+pub(crate) async fn rest_search_request(
+    state: &AppState,
+    args: Value,
+) -> Result<lj_dtos::SearchRequest, ApiError> {
+    let body = args.to_string();
+    search_request(state, args)
+        .await
+        .map_err(|e| e.into_rest(&body))
+}
+
+/// The arguments of `search_decisions`, checked against the referential.
+async fn search_request(state: &AppState, args: Value) -> Result<lj_dtos::SearchRequest, RpcError> {
     let refs = crate::referential::referential(state)
         .await
         .map_err(|e| RpcError::tool_error(e.to_string()))?;
@@ -681,41 +747,10 @@ async fn tool_search_decisions(
         .with_hint(list_hint("publication", &tokens)));
     }
     // The columns carry catalogue uids, not names.
-    resolve_instrument_filters(state, &mut req).await?;
-    // Budget per MCP account: the OAuth token is the key, and it is revocable.
-    // With no bearer the caller is not identifiable, so not limited.
-    let budget_key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
-    // The count is resolved before answering: an agent calls once, and the total
-    // is what tells it whether its window covers the matched set.
-    let response = crate::search::search_with_count(
-        state,
-        &req,
-        mcp_caller(user, prov, state.pseudonymiser.as_ref()),
-        budget_key.as_ref(),
-    )
-    .await
-    .map_err(|e| match e {
-        ApiError::TooManyRequests => {
-            let mut refus = RpcError::rate_limited(format!(
-                "{} searches",
-                state.settings.search_budget_per_min
-            ));
-            if crate::search::budget_cost(&req) == crate::ratelimit::Cost::Reference {
-                refus
-                    .message
-                    .push_str(", a reference lookup counting as half");
-                refus = refus.with_hint("Several docket numbers or ECLIs fit in one query.");
-            }
-            refus
-        }
-        other => RpcError::tool_error(other.to_string()),
-    })?;
-    let out = present_search_response(
-        &response,
-        &state.settings.web_base_url,
-        req.seat.as_deref().unwrap_or_default(),
-    );
-    tool_ok(&out)
+    crate::instrument_filters::resolve(state, &mut req)
+        .await
+        .map_err(refusal)?;
+    Ok(req)
 }
 
 async fn tool_get_decision(
@@ -824,7 +859,8 @@ async fn read_legal_text(state: &AppState, args: Value) -> Result<(String, Value
     let (juris, code, num) = match law_target(&args)? {
         LawTarget::Article { juris, code, num } => (juris, code, num),
         LawTarget::Root { juris, code } => {
-            return tool_get_legal_root(state, &code, juris.as_deref()).await;
+            return tool_get_legal_root(state, &code, juris.as_deref(), passage_anchor(&args))
+                .await;
         }
         LawTarget::Section { juris, code, path } => {
             return tool_get_legal_section(state, &code, juris.as_deref(), &path, date.as_deref())
@@ -836,13 +872,13 @@ async fn read_legal_text(state: &AppState, args: Value) -> Result<(String, Value
         LawTarget::SourceUid(uid) => {
             let (code, num) = resolve_source_uid(state, &uid).await?;
             if num.is_empty() {
-                return tool_get_legal_root(state, &code, None).await;
+                return tool_get_legal_root(state, &code, None, None).await;
             }
             (None, code, num)
         }
         LawTarget::TextUid(uid) => {
             let (code, juris) = resolve_text_uid(state, &uid).await?;
-            return tool_get_legal_root(state, &code, Some(&juris)).await;
+            return tool_get_legal_root(state, &code, Some(&juris), None).await;
         }
         LawTarget::SectionCid(cid) => {
             let (code, juris) = resolve_section_cid(state, &cid).await?;
@@ -920,6 +956,46 @@ async fn tool_search_norms(
     user: Option<&str>,
     prov: Provenance<'_>,
 ) -> Result<(String, Value), RpcError> {
+    let search = norm_search(state, &args).await?;
+    let caller = mcp_caller(user, prov, state.pseudonymiser.as_ref());
+    let budget_key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
+    let response = norm_search_response(state, &search, 0, caller, budget_key.as_ref())
+        .await
+        .map_err(|e| match e {
+            ApiError::TooManyRequests => {
+                RpcError::rate_limited(format!("{} searches", state.settings.search_budget_per_min))
+            }
+            other => map_legi_error(other),
+        })?;
+    tool_ok(&present_law_search(
+        &search.query,
+        &response,
+        &state.settings.web_base_url,
+    ))
+}
+
+/// The arguments of `search_norms`, the text named resolved.
+pub(crate) struct NormSearch {
+    pub(crate) query: String,
+    code: Option<String>,
+    jurisdictions: Vec<String>,
+    scope: Option<String>,
+    valid_from: Option<chrono::NaiveDate>,
+    at: Option<chrono::NaiveDate>,
+    limit: i64,
+}
+
+/// The POST of `/api/search-textes`, on the terms of [`rest_search_request`].
+pub(crate) async fn rest_norm_search(
+    state: &AppState,
+    args: &Value,
+) -> Result<NormSearch, ApiError> {
+    norm_search(state, args)
+        .await
+        .map_err(|e| e.into_rest(&args.to_string()))
+}
+
+async fn norm_search(state: &AppState, args: &Value) -> Result<NormSearch, RpcError> {
     let query = args
         .get("query")
         .and_then(Value::as_str)
@@ -934,9 +1010,9 @@ async fn tool_search_norms(
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
     };
-    let limit = clamp_search_limit(&args)?;
+    let limit = clamp_search_limit(args)?;
 
-    let at = as_of(&args)?
+    let at = as_of(args)?
         .map(|d| parse_mcp_date("as_of", &d))
         .transpose()?;
     if let Some(moved) = ["date_from", "date_to"]
@@ -950,7 +1026,7 @@ async fn tool_search_norms(
             ),
         );
     }
-    let valid_from = deser_field::<String>(&args, "valid_from")?
+    let valid_from = deser_field::<String>(args, "valid_from")?
         .map(|d| parse_mcp_date("valid_from", &d))
         .transpose()?;
     if valid_from.is_some_and(|from| from > at.unwrap_or_else(|| chrono::Utc::now().date_naive())) {
@@ -971,23 +1047,39 @@ async fn tool_search_norms(
         }
         None => None,
     };
-    let scope = opt("scope");
-    let caller = mcp_caller(user, prov, state.pseudonymiser.as_ref());
-    let budget_key = crate::ratelimit::caller_key(user, &axum::http::HeaderMap::new());
+    Ok(NormSearch {
+        query,
+        code,
+        jurisdictions,
+        scope: opt("scope").map(str::to_string),
+        valid_from,
+        at,
+        limit,
+    })
+}
 
-    let response = match query.as_str() {
+/// What `search_norms` and the POST of `/api/search-textes` answer, before their
+/// shape.
+pub(crate) async fn norm_search_response(
+    state: &AppState,
+    search: &NormSearch,
+    offset: i64,
+    caller: crate::usage::Caller,
+    budget_key: Option<&crate::ratelimit::CallerKey>,
+) -> crate::error::Result<lj_dtos::ArticleSearchResponse> {
+    match search.query.as_str() {
         "" => {
             crate::legi::list_textes(
                 state,
-                code.as_deref(),
-                &jurisdictions,
-                scope,
-                valid_from,
-                at,
-                limit,
-                0,
+                search.code.as_deref(),
+                &search.jurisdictions,
+                search.scope.as_deref(),
+                search.valid_from,
+                search.at,
+                search.limit,
+                offset,
                 caller,
-                budget_key.as_ref(),
+                budget_key,
             )
             .await
         }
@@ -995,38 +1087,26 @@ async fn tool_search_norms(
             crate::legi::search_textes_counted(
                 state,
                 query,
-                code.as_deref(),
+                search.code.as_deref(),
                 // The connector names no place, so it reads from the default one,
                 // as `get_norm` does.
                 &[],
-                &jurisdictions,
+                &search.jurisdictions,
                 None,
-                scope,
-                at,
-                valid_from,
-                limit,
-                0,
+                search.scope.as_deref(),
+                search.at,
+                search.valid_from,
+                search.limit,
+                offset,
                 // A citation with no code named has no other door: `get_norm`
                 // wants the code alongside the article.
                 lj_dtos::SearchMode::Auto,
                 caller,
-                budget_key.as_ref(),
+                budget_key,
             )
             .await
         }
     }
-    .map_err(|e| match e {
-        ApiError::TooManyRequests => {
-            RpcError::rate_limited(format!("{} searches", state.settings.search_budget_per_min))
-        }
-        other => map_legi_error(other),
-    })?;
-
-    tool_ok(&present_law_search(
-        &query,
-        &response,
-        &state.settings.web_base_url,
-    ))
 }
 
 /// Facets only: this pot has neither BM25 nor embeddings, and `query` is a word
@@ -1283,6 +1363,7 @@ fn notice_funds(
                             **f,
                             lj_vocab::JOURNAL_FOND_JO
                                 | lj_vocab::JOURNAL_FOND_RAA
+                                | lj_vocab::JOURNAL_FOND_ACTES
                                 | lj_mcp_tools::DEED_FUND
                         )
                 })
@@ -1700,161 +1781,25 @@ fn unknown_jurisdiction_code(code: &str, refs: &crate::referential::Referential)
     .with_hint(list_hint("jurisdiction_code", &examples))
 }
 
-/// Resolves an instrument value (slug, free name or acronym) to its catalogue
-/// `(slug, text_uid)`.
-async fn resolve_instrument(
-    repo: &lj_store::repository::DecisionRepository<'_>,
-    field: &str,
-    value: &str,
-    juris: Option<&str>,
-) -> Result<(String, String), RpcError> {
-    use lj_store::repository::InstrumentResolution as R;
-    match repo
-        .resolve_instrument(value, juris)
-        .await
-        .map_err(|e| RpcError::tool_error(e.to_string()))?
-    {
-        R::Direct { slug, text_uid, .. } => Ok((slug, text_uid)),
-        R::Rattrape {
-            slug,
-            text_uid,
-            regle: rule,
-            ..
-        } => {
-            tracing::warn!(
-                librejustice.mcp.relaxed_field = field,
-                librejustice.mcp.relaxed_value = value,
-                librejustice.mcp.relaxed_slug = slug.as_str(),
-                librejustice.mcp.relaxed_rule = ?rule,
-                "mcp: text name recovered from its catalogue slug"
-            );
-            Ok((slug, text_uid))
+/// The MCP wording of a filter value the catalogue does not hold.
+fn refusal(r: Refusal) -> RpcError {
+    match r {
+        Refusal::UnknownText {
+            field,
+            value,
+            candidates,
+        } => unknown_instrument(field, &value, candidates),
+        Refusal::ArticleShape(value) => {
+            RpcError::invalid_params(Refusal::article_shape_msg(&value))
         }
-        R::Inconnu { candidates } => Err(unknown_instrument(field, value, candidates)),
-    }
-}
-
-/// Resolves `legal_instrument` / `legal_article` to the alphabet of the columns:
-/// catalogue `text_uid`, article number in composite form.
-async fn resolve_instrument_filters(
-    state: &AppState,
-    req: &mut lj_dtos::SearchRequest,
-) -> Result<(), RpcError> {
-    if req.legal_instrument.is_none() && req.legal_article.is_none() {
-        return Ok(());
-    }
-    let conn = state
-        .pool
-        .get()
-        .await
-        .map_err(|e| RpcError::tool_error(format!("checkout connexion: {e}")))?;
-    let repo = lj_store::repository::DecisionRepository::new(&conn);
-    let order = seat_order(req.seat.as_deref()).map(str::to_string);
-    if let Some(values) = req.legal_instrument.as_mut() {
-        for v in values.iter_mut() {
-            *v = resolve_filter_instrument(&repo, "legal_instrument", v, order.as_deref())
-                .await?
-                .1;
+        Refusal::UnknownArticle { num, slug, .. } => {
+            RpcError::not_found(Refusal::unknown_article_msg(&num, &slug)).with_hint(format!(
+                "Article numbers are not composable: read the index with get_norm \
+                 on {slug}, or take the number from a citation link of a decision."
+            ))
         }
+        Refusal::Failed(e) => RpcError::tool_error(e.to_string()),
     }
-    if let Some(values) = req.legal_article.as_mut() {
-        for v in values.iter_mut() {
-            let Some((instrument, num)) = v.split_once('|') else {
-                return Err(RpcError::invalid_params(format!(
-                    "legal_article '{v}' must be \"<instrument>|<article>\" \
-                     (e.g. \"code-civil|1240\", \"code-de-justice-administrative|L761-1\")"
-                )));
-            };
-            let (slug, uid) = resolve_filter_instrument(
-                &repo,
-                "legal_article",
-                instrument.trim(),
-                order.as_deref(),
-            )
-            .await?;
-            *v = format!(
-                "{uid}|{}",
-                served_article_key(&repo, &uid, &slug, num).await?
-            );
-        }
-    }
-    Ok(())
-}
-
-/// A slug several legal orders carry (`code-civil`) names the filtered seats' text.
-async fn resolve_filter_instrument(
-    repo: &lj_store::repository::DecisionRepository<'_>,
-    field: &str,
-    value: &str,
-    order: Option<&str>,
-) -> Result<(String, String), RpcError> {
-    if let Some(order) = order {
-        if let Some((text_uid, slug, _, _)) = repo
-            .referential_ref(&lj_fold::slug(value, '-'), Some(order))
-            .await
-            .map_err(|e| RpcError::tool_error(e.to_string()))?
-        {
-            return Ok((slug, text_uid));
-        }
-    }
-    resolve_instrument(repo, field, value, None).await
-}
-
-/// The legal order every seat path starts at, when they all start at the same.
-fn seat_order(seats: Option<&[String]>) -> Option<&str> {
-    let mut orders = seats?.iter().map(|s| s.split('.').next().unwrap_or(s));
-    let first = orders.next()?;
-    orders.all(|o| o == first).then_some(first)
-}
-
-/// The key the referential holds, `legi::served_version` recovering the same
-/// spellings. An unresolved number filters on nothing, which reads as case law
-/// being silent on the article rather than as a number naming none.
-async fn served_article_key(
-    repo: &lj_store::repository::DecisionRepository<'_>,
-    uid: &str,
-    slug: &str,
-    num: &str,
-) -> Result<String, RpcError> {
-    let key = lj_norm::article_key::article_key(num);
-    let mut tries = vec![key.clone()];
-    tries.extend(lj_norm::article_key::letter_suffix_separated(&key));
-    tries.extend(lj_norm::article_key::without_spoken_word(&key).map(str::to_string));
-    tries.extend(lj_norm::article_key::sole_article_alias(&key).map(str::to_string));
-    for essai in tries {
-        let known = !repo
-            .law_article_versions(uid, &essai)
-            .await
-            .map_err(|e| RpcError::tool_error(e.to_string()))?
-            .is_empty();
-        if known {
-            return Ok(essai);
-        }
-    }
-    Err(
-        RpcError::not_found(format!("no article {num} in {slug}")).with_hint(format!(
-            "Article numbers are not composable: read the index with get_norm \
-             on {slug}, or take the number from a citation link of a decision."
-        )),
-    )
-}
-
-fn unknown_instrument_msg(
-    field: &str,
-    value: &str,
-    candidates: &[lj_store::repository::InstrumentCandidate],
-) -> String {
-    let shown: Vec<String> = candidates
-        .iter()
-        .take(5)
-        .map(|c| format!("\"{}\" ({})", c.slug, c.title))
-        .collect();
-    let did_you_mean = if shown.is_empty() {
-        String::new()
-    } else {
-        format!("; did you mean: {}", shown.join(", "))
-    };
-    format!("unknown {field} '{value}'{did_you_mean}")
 }
 
 /// Search-filter side: two list fields, hence the call shape on top of the
@@ -1864,7 +1809,7 @@ fn unknown_instrument(
     value: &str,
     candidates: Vec<lj_store::repository::InstrumentCandidate>,
 ) -> RpcError {
-    let msg = unknown_instrument_msg(field, value, &candidates);
+    let msg = crate::instrument_filters::unknown_instrument_msg(field, value, &candidates);
     let slugs: Vec<String> = candidates.into_iter().take(5).map(|c| c.slug).collect();
     RpcError::invalid_params(msg).with_hint(format!(
         "Pass slugs (from the legal_instrument facet of a previous search) or \
@@ -1885,10 +1830,10 @@ async fn resolve_law_code(
         .await
         .map_err(|e| RpcError::tool_error(format!("checkout connexion: {e}")))?;
     let repo = lj_store::repository::DecisionRepository::new(&conn);
-    resolve_instrument(&repo, "code", raw, juris)
+    crate::instrument_filters::resolve_instrument(&repo, "code", raw, juris)
         .await
         .map(|(slug, _)| slug)
-        .map_err(code_not_resolved)
+        .map_err(|r| code_not_resolved(refusal(r)))
 }
 
 /// A slug several legal orders carry (`code-de-la-famille`) names the text of `order`.
@@ -1903,10 +1848,10 @@ async fn resolve_search_code(
         .await
         .map_err(|e| RpcError::tool_error(format!("checkout connexion: {e}")))?;
     let repo = lj_store::repository::DecisionRepository::new(&conn);
-    resolve_filter_instrument(&repo, "code", raw, order)
+    crate::instrument_filters::resolve_in_order(&repo, "code", raw, order)
         .await
         .map(|(slug, _)| slug)
-        .map_err(code_not_resolved)
+        .map_err(|r| code_not_resolved(refusal(r)))
 }
 
 fn code_not_resolved(e: RpcError) -> RpcError {
@@ -1922,9 +1867,32 @@ async fn tool_get_legal_root(
     state: &AppState,
     code: &str,
     juris: Option<&str>,
+    passage: Option<i32>,
 ) -> Result<(String, Value), RpcError> {
-    let slug = resolve_law_code(state, code, juris).await?;
     let web = &state.settings.web_base_url;
+    let slug = match resolve_law_code(state, code, juris).await {
+        Ok(slug) => slug,
+        Err(e) if juris.is_none_or(|j| j == "FR") => {
+            return match crate::parliament::page(state, code).await {
+                Ok(lj_dtos::ParliamentPage::Document(doc)) => {
+                    match crate::mcp_presenters::present_parliament_document(&doc, passage, web) {
+                        Some(out) => tool_ok(&out),
+                        None => Err(RpcError::not_found(format!(
+                            "no passage p{} in \"{}\"",
+                            passage.unwrap_or_default(),
+                            doc.title
+                        ))),
+                    }
+                }
+                Ok(lj_dtos::ParliamentPage::Dossier(dossier)) => tool_ok(
+                    &crate::mcp_presenters::present_parliament_dossier(&dossier, web),
+                ),
+                Err(ApiError::NotFound) => Err(e),
+                Err(other) => Err(map_legi_error(other)),
+            };
+        }
+        Err(e) => return Err(e),
+    };
     match crate::legi::law_root(state, &slug, juris)
         .await
         .map_err(map_legi_error)?
@@ -2055,7 +2023,7 @@ async fn tool_get_piece(state: &AppState, piece: &str) -> Result<(String, Value)
         }
     };
     if base {
-        return tool_get_legal_root(state, &code, Some(&juris)).await;
+        return tool_get_legal_root(state, &code, Some(&juris), None).await;
     }
     let (summary, toc) = crate::legi::law_piece(state, &code, Some(&juris), piece)
         .await
@@ -2094,6 +2062,12 @@ fn split_article_url(url: &str) -> Option<(Option<&'static str>, &str, Option<&s
     let mut segs = reste?.splitn(2, '/');
     let code = segs.next().filter(|s| !s.is_empty())?;
     Some((Some(juris), code, segs.next().filter(|s| !s.is_empty())))
+}
+
+/// The passage a parliamentary document's url names by its anchor, `#p12`.
+fn passage_anchor(args: &Value) -> Option<i32> {
+    let (_, url) = arg_str(args, &["url"])?;
+    url.rsplit_once("#p")?.1.parse().ok()
 }
 
 fn is_iso_date(s: &str) -> bool {
@@ -2334,7 +2308,12 @@ async fn unknown_code(state: &AppState, code: &str) -> RpcError {
     };
     let repo = lj_store::repository::DecisionRepository::new(&conn);
     let candidates = repo.suggest_instruments(code, 5).await.unwrap_or_default();
-    RpcError::not_found(unknown_instrument_msg("code", code, &candidates)).with_hint(
+    RpcError::not_found(crate::instrument_filters::unknown_instrument_msg(
+        "code",
+        code,
+        &candidates,
+    ))
+    .with_hint(
         "The code half of the call is what failed, not the article. Take a slug from \
          search_norms, or compose the url as /texte/{code-slug}/{article-key}.",
     )
@@ -2683,7 +2662,7 @@ mod tests {
         );
         assert_eq!(
             funds(None, true, false).unwrap(),
-            ["marche", "bodacc", "joafe", "jo", "raa", "rne"]
+            ["marche", "bodacc", "joafe", "jo", "raa", "actes", "rne"]
         );
         assert_eq!(funds(None, true, true).unwrap(), ["marche"]);
         assert_eq!(funds(Some(json!(["JO"])), false, false).unwrap(), ["jo"]);

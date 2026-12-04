@@ -38,7 +38,7 @@ pub const SOURCE_TWIN_CONTAINMENT: f64 = 0.8;
 /// The Djibouti Council's two publishers, which date and number one ruling each their own way.
 const COUNCIL_PUBLISHERS: [&str; 2] = ["journalofficiel-dj", "cc-dj"];
 const COUNCIL_TWIN_DAYS: i32 = 7;
-/// Measured on the Council's rulings on 21/11/2026: 0.76 to 0.95 for one ruling both publish,
+/// Measured on the Council's rulings: 0.76 to 0.95 for one ruling both publish,
 /// 0.39 at most between two rulings.
 const COUNCIL_TWIN_CONTAINMENT: f64 = 0.7;
 
@@ -1128,6 +1128,19 @@ impl DecisionRepository<'_> {
             .query(
                 "SELECT source_uid FROM decision_sources WHERE source_uid = ANY($1) AND deleted_at IS NULL",
                 &[&uids],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
+
+    /// The active `source_uid`s of one source.
+    #[tracing::instrument(name = "db.active_source_uids_of", skip(self), fields(db.system = "postgresql"))]
+    pub async fn active_source_uids_of(&self, source: &str) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT source_uid FROM decision_sources WHERE source = $1 AND deleted_at IS NULL",
+                &[&source],
             )
             .await?;
         Ok(rows.into_iter().map(|r| r.get(0)).collect())

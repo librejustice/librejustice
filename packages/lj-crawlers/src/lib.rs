@@ -4,11 +4,10 @@
 //! l'opère : Anthropic, Google, Meta et OpenAI ont chacun des UAs des deux
 //! côtés de la ligne.
 //!
-//! Deux artefacts sont rendus depuis cette table, et rien d'autre ne les
-//! écrit : le `robots.txt` servi par `lj-api`, et les expressions des règles
-//! WAF Cloudflare poussées par `mise run waf-policy`. Le fichier porte
-//! l'intention opposable (art. 4 directive UE 2019/790), le WAF porte la
-//! contrainte — un `Disallow` ne s'auto-exécute pas.
+//! Two artefacts are rendered from this table, and nothing else writes them: the
+//! `robots.txt` served by `lj-api`, and the expressions of the Cloudflare WAF rules.
+//! The file carries the enforceable intent (art. 4 of directive (EU) 2019/790), the
+//! WAF the constraint: a `Disallow` does not enforce itself.
 
 /// Ce que l'agent fait de la donnée. L'ordre des variantes est celui des
 /// groupes rendus dans `robots.txt`.
@@ -615,7 +614,7 @@ mod tests {
         Admission::Undeclared(name.to_string())
     }
 
-    /// Strings seen at the edge in November 2026.
+    /// User-Agent strings as crawlers send them.
     #[test]
     fn a_crawler_is_named_by_its_token_else_by_the_name_it_declares() {
         let admissions = [

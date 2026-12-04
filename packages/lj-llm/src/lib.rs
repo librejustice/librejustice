@@ -6,9 +6,8 @@
 //! registre de quota (`ratelimit`), partagé entre l'ingest (résumés, OCR CNDA),
 //! l'API (rerank listwise) et les bancs.
 //!
-//! Gemini (`gemini`) writes the summaries. It shares neither the ledger nor the
-//! rotation: its quota is a daily count held per project, announced only in the
-//! body of a 429, so a refused key is parked rather than metered.
+//! Gemini (`gemini`) writes the summaries, on a ledger of its own: a refused key is
+//! parked rather than metered.
 
 pub mod anthropic;
 pub mod backend;

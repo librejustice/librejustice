@@ -18,6 +18,8 @@ pub struct ParliamentDossierRow {
     pub closed: Option<NaiveDate>,
     pub law_text_uid: Option<String>,
     pub source: String,
+    /// `[{stage, stage_label, code, label, date, organ, rapporteurs, texts, outcome}]`.
+    pub procedure: serde_json::Value,
     pub content_checksum: u64,
 }
 
@@ -44,6 +46,46 @@ pub struct ParliamentSlugSource {
     pub dossier_title: Option<String>,
 }
 
+/// A dossier as its page reads it, with the law it gave.
+pub struct ParliamentDossierView {
+    pub uid: String,
+    pub slug: String,
+    pub title: String,
+    pub kind: String,
+    pub state: String,
+    pub source: String,
+    pub opened: Option<NaiveDate>,
+    pub closed: Option<NaiveDate>,
+    pub procedure: serde_json::Value,
+    /// Its jurisdiction, slug and title.
+    pub law: Option<(String, String, String)>,
+}
+
+/// A dossier's amendments on one text of one chamber.
+pub struct ParliamentDossierAmendments {
+    pub chamber: String,
+    /// The number of the text they amend, as their title gives it.
+    pub text_number: Option<String>,
+    pub count: i64,
+    pub adopted: i64,
+    pub first: Option<NaiveDate>,
+    pub last: Option<NaiveDate>,
+}
+
+/// A document a dossier's page names, by any of its ids.
+pub struct ParliamentDossierDocument {
+    pub uid: String,
+    pub aliases: Vec<String>,
+    pub slug: Option<String>,
+    pub chamber: String,
+    pub kind: String,
+    pub number: Option<String>,
+    pub session: Option<String>,
+    pub legislature: Option<i16>,
+    pub title: Option<String>,
+    pub dated: Option<NaiveDate>,
+}
+
 /// A document as its page reads it, with its dossier's title and the law the dossier gave.
 pub struct ParliamentDocumentView {
     pub uid: String,
@@ -60,6 +102,7 @@ pub struct ParliamentDocumentView {
     pub url: Option<String>,
     pub fate: Option<String>,
     pub dossier_title: Option<String>,
+    pub dossier_slug: Option<String>,
     /// `(jurisdiction, slug, title)`.
     pub law: Option<(String, String, String)>,
 }
@@ -81,6 +124,7 @@ pub struct ParliamentPassageHit {
     pub session: Option<String>,
     pub legislature: Option<i16>,
     pub title: Option<String>,
+    pub dossier_title: Option<String>,
     pub rank: i32,
     pub label: Option<String>,
     pub heading: Option<String>,
@@ -207,13 +251,14 @@ impl DecisionRepository<'_> {
         self.conn
             .execute(
                 "INSERT INTO parliament_dossier (uid, aliases, title, kind, state, opened, closed,
-                     law_text_uid, source, content_checksum)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                     law_text_uid, source, content_checksum, procedure)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                  ON CONFLICT (uid) DO UPDATE SET
                      aliases = EXCLUDED.aliases, title = EXCLUDED.title, kind = EXCLUDED.kind,
                      state = EXCLUDED.state, opened = EXCLUDED.opened, closed = EXCLUDED.closed,
                      law_text_uid = EXCLUDED.law_text_uid, source = EXCLUDED.source,
-                     content_checksum = EXCLUDED.content_checksum, updated_at = now()
+                     content_checksum = EXCLUDED.content_checksum,
+                     procedure = EXCLUDED.procedure, updated_at = now()
                  WHERE parliament_dossier.content_checksum <> EXCLUDED.content_checksum",
                 &[
                     &row.uid,
@@ -226,6 +271,7 @@ impl DecisionRepository<'_> {
                     &row.law_text_uid,
                     &row.source,
                     &checksum,
+                    &row.procedure,
                 ],
             )
             .await?;
@@ -233,11 +279,13 @@ impl DecisionRepository<'_> {
     }
 
     /// A chamber's documents whose page `url_pattern` matches and no visit has read, newest first,
-    /// and those whose page was missing, asked again daily while under 120 days old.
+    /// and those whose page was missing, asked again daily while under 120 days old; with
+    /// `recut_before`, those whose page a visit read before it.
     pub async fn parliament_texts_to_read(
         &self,
         chamber: &str,
         url_pattern: &str,
+        recut_before: Option<chrono::DateTime<chrono::Utc>>,
         limit: i64,
     ) -> Result<Vec<(String, String)>> {
         let rows = self
@@ -245,14 +293,45 @@ impl DecisionRepository<'_> {
             .query(
                 "SELECT uid, url FROM parliament_document
                  WHERE chamber = $1 AND url ~ $2
-                   AND (text_visited_at IS NULL
-                        OR (text_checksum IS NULL AND dated > current_date - 120
-                            AND text_visited_at < now() - interval '20 hours'))
-                 ORDER BY dated DESC NULLS LAST, uid LIMIT $3",
-                &[&chamber, &url_pattern, &limit],
+                   AND CASE WHEN $3::timestamptz IS NULL
+                            THEN text_visited_at IS NULL
+                                 OR (text_checksum IS NULL AND dated > current_date - 120
+                                     AND text_visited_at < now() - interval '20 hours')
+                            ELSE text_checksum IS NOT NULL AND text_visited_at < $3 END
+                 ORDER BY dated DESC NULLS LAST, uid LIMIT $4",
+                &[&chamber, &url_pattern, &recut_before, &limit],
             )
             .await?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// A document's passages as heading and text checksum, in order.
+    pub async fn parliament_passage_shape(&self, uid: &str) -> Result<Vec<(Option<String>, i64)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT heading, content_checksum FROM parliament_passage
+                 WHERE document_uid = $1 ORDER BY rank",
+                &[&uid],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// A document's text visit stamped with the page's checksum, `None` when the site has no page.
+    pub async fn stamp_parliament_text_visit(
+        &self,
+        uid: &str,
+        checksum: Option<i64>,
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE parliament_document SET text_checksum = $2, text_visited_at = now()
+                 WHERE uid = $1",
+                &[&uid, &checksum],
+            )
+            .await?;
+        Ok(())
     }
 
     /// A document's passages replaced, each with its document's chamber, kind, date and dossier
@@ -308,14 +387,7 @@ impl DecisionRepository<'_> {
                 ],
             )
             .await?;
-        self.conn
-            .execute(
-                "UPDATE parliament_document SET text_checksum = $2, text_visited_at = now()
-                 WHERE uid = $1",
-                &[&uid, &checksum],
-            )
-            .await?;
-        Ok(())
+        self.stamp_parliament_text_visit(uid, checksum).await
     }
 
     /// The dossier of each numbered document of a chamber's legislature, its adopted texts and
@@ -385,6 +457,240 @@ impl DecisionRepository<'_> {
             .await?)
     }
 
+    /// Writes the register's names, `(uid, name)`; the rows added or renamed.
+    pub async fn upsert_parliament_register(&self, entries: &[(String, String)]) -> Result<u64> {
+        let uids: Vec<&str> = entries.iter().map(|(u, _)| u.as_str()).collect();
+        let names: Vec<&str> = entries.iter().map(|(_, n)| n.as_str()).collect();
+        Ok(self
+            .conn
+            .execute(
+                "INSERT INTO parliament_register (uid, name)
+                 SELECT * FROM unnest($1::text[], $2::text[])
+                 ON CONFLICT (uid) DO UPDATE SET name = EXCLUDED.name
+                 WHERE parliament_register.name <> EXCLUDED.name",
+                &[&uids, &names],
+            )
+            .await?)
+    }
+
+    /// The register's names of `uids`, those it knows.
+    pub async fn parliament_register_names(
+        &self,
+        uids: &[&str],
+    ) -> Result<HashMap<String, String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT uid, name FROM parliament_register WHERE uid = ANY($1)",
+                &[&uids],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The dossiers with no address, their uid and title, those that gave a law first, then the
+    /// newest: the first takes a title's bare slug.
+    pub async fn parliament_dossiers_without_slug(&self) -> Result<Vec<(String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT uid, title FROM parliament_dossier WHERE slug IS NULL
+                 ORDER BY law_text_uid IS NULL, opened DESC NULLS LAST, uid",
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    pub async fn set_parliament_dossier_slugs(&self, slugs: &[(String, String)]) -> Result<u64> {
+        let uids: Vec<&str> = slugs.iter().map(|(u, _)| u.as_str()).collect();
+        let vals: Vec<&str> = slugs.iter().map(|(_, s)| s.as_str()).collect();
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE parliament_dossier d SET slug = v.slug
+                 FROM unnest($1::text[], $2::text[]) AS v(uid, slug)
+                 WHERE d.uid = v.uid AND d.slug IS NULL",
+                &[&uids, &vals],
+            )
+            .await?)
+    }
+
+    /// Deletes the documents `uids`, each now an alias of another; those deleted.
+    pub async fn delete_parliament_documents(&self, uids: &[String]) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "DELETE FROM parliament_document WHERE uid = ANY($1)",
+                &[&uids],
+            )
+            .await?)
+    }
+
+    pub async fn parliament_dossier_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<ParliamentDossierView>> {
+        let row = self
+            .conn
+            .query_opt(
+                "SELECT x.uid, x.slug, x.title, x.kind, x.state, x.opened, x.procedure,
+                        t.jurisdiction, t.slug, t.title, x.source, x.closed
+                 FROM parliament_dossier x
+                 LEFT JOIN legal_text t ON t.text_uid = x.law_text_uid AND t.slug IS NOT NULL
+                 WHERE x.slug = $1",
+                &[&slug],
+            )
+            .await?;
+        Ok(row.map(|r| ParliamentDossierView {
+            uid: r.get(0),
+            slug: r.get(1),
+            title: r.get(2),
+            kind: r.get(3),
+            state: r.get(4),
+            source: r.get(10),
+            opened: r.get(5),
+            closed: r.get(11),
+            procedure: r.get(6),
+            law: match (r.get(7), r.get(8), r.get(9)) {
+                (Some(j), Some(s), Some(t)) => Some((j, s, t)),
+                _ => None,
+            },
+        }))
+    }
+
+    /// The documents of dossier `uid` but its amendments, and those `ids` name by any of their ids.
+    pub async fn parliament_dossier_documents(
+        &self,
+        uid: &str,
+        ids: &[&str],
+    ) -> Result<Vec<ParliamentDossierDocument>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT d.uid, d.aliases, d.slug, d.chamber, d.kind, d.number, d.session,
+                        d.legislature, d.title, d.dated
+                 FROM parliament_document d
+                 WHERE (d.dossier_uid = $1 AND d.kind <> 'AMEN')
+                    OR d.uid = ANY($2) OR d.aliases && $2
+                 ORDER BY d.dated NULLS LAST, d.uid",
+                &[&uid, &ids],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| ParliamentDossierDocument {
+                uid: r.get(0),
+                aliases: r.get(1),
+                slug: r.get(2),
+                chamber: r.get(3),
+                kind: r.get(4),
+                number: r.get(5),
+                session: r.get(6),
+                legislature: r.get(7),
+                title: r.get(8),
+                dated: r.get(9),
+            })
+            .collect())
+    }
+
+    /// The dossiers that gave law `text_uid` and have a page, their slug and title.
+    pub async fn parliament_dossiers_of_law(
+        &self,
+        text_uid: &str,
+    ) -> Result<Vec<(String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT slug, title FROM parliament_dossier
+                 WHERE law_text_uid = $1 AND slug IS NOT NULL ORDER BY opened NULLS LAST, uid",
+                &[&text_uid],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// Moves each absorbed dossier's passages to the dossier that absorbs it, then deletes the
+    /// absorbed one; `pairs` is (absorbed, absorbing). The dossiers deleted.
+    pub async fn fold_parliament_dossiers(&self, pairs: &[(String, String)]) -> Result<u64> {
+        let (from, into): (Vec<&str>, Vec<&str>) =
+            pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).unzip();
+        self.conn
+            .execute(
+                "UPDATE parliament_passage p SET dossier_uid = f.into_uid
+                 FROM unnest($1::text[], $2::text[]) AS f(from_uid, into_uid)
+                 WHERE p.dossier_uid = f.from_uid",
+                &[&from, &into],
+            )
+            .await?;
+        Ok(self
+            .conn
+            .execute(
+                "DELETE FROM parliament_dossier WHERE uid = ANY($1)",
+                &[&from],
+            )
+            .await?)
+    }
+
+    /// The slug of the first dossier with a page of each law of `text_uids`, by law.
+    pub async fn parliament_dossier_of_laws(
+        &self,
+        text_uids: &[String],
+    ) -> Result<Vec<(String, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT ON (law_text_uid) law_text_uid, slug FROM parliament_dossier
+                 WHERE law_text_uid = ANY($1) AND slug IS NOT NULL
+                 ORDER BY law_text_uid, opened NULLS LAST, uid",
+                &[&text_uids],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The sittings that discuss dossier `uid`, each with the rank of its first passage on it.
+    pub async fn parliament_dossier_sittings(&self, uid: &str) -> Result<Vec<(String, i32)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT ON (document_uid) document_uid, rank FROM parliament_passage
+                 WHERE dossier_uid = $1 AND kind = 'CRSA' ORDER BY document_uid, rank",
+                &[&uid],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The amendments of dossier `uid` by chamber and the number of the text they amend: how many,
+    /// how many adopted, their first and last day.
+    pub async fn parliament_dossier_amendments(
+        &self,
+        uid: &str,
+    ) -> Result<Vec<ParliamentDossierAmendments>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT chamber, substring(title FROM 'au texte n° (\\S+)'), count(*),
+                        count(*) FILTER (WHERE fate ILIKE 'adopt%'), min(dated), max(dated)
+                 FROM parliament_document WHERE dossier_uid = $1 AND kind = 'AMEN'
+                 GROUP BY 1, 2",
+                &[&uid],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| ParliamentDossierAmendments {
+                chamber: r.get(0),
+                text_number: r.get(1),
+                count: r.get(2),
+                adopted: r.get(3),
+                first: r.get(4),
+                last: r.get(5),
+            })
+            .collect())
+    }
+
     pub async fn parliament_document_by_slug(
         &self,
         slug: &str,
@@ -394,7 +700,7 @@ impl DecisionRepository<'_> {
             .query_opt(
                 "SELECT d.uid, d.slug, d.chamber, d.kind, d.legislature, d.session, d.number,
                         d.title, d.analysis, d.authors, d.dated, d.url, d.fate,
-                        f.title, t.jurisdiction, t.slug, t.title
+                        f.title, t.jurisdiction, t.slug, t.title, f.slug
                  FROM parliament_document d
                  LEFT JOIN parliament_dossier f ON f.uid = d.dossier_uid
                  LEFT JOIN legal_text t ON t.text_uid = f.law_text_uid AND t.slug IS NOT NULL
@@ -417,6 +723,7 @@ impl DecisionRepository<'_> {
             url: r.get(11),
             fate: r.get(12),
             dossier_title: r.get(13),
+            dossier_slug: r.get(17),
             law: match (r.get(14), r.get(15), r.get(16)) {
                 (Some(j), Some(s), Some(t)) => Some((j, s, t)),
                 _ => None,
@@ -424,7 +731,8 @@ impl DecisionRepository<'_> {
         }))
     }
 
-    /// The passages `query` finds in their text or heading, best first, `limit` of them.
+    /// The passages `query` finds in their text or heading, best first, `limit` of them at most, a
+    /// heading with no text of its own left out.
     pub async fn search_parliament_passages(
         &self,
         query: &str,
@@ -441,11 +749,13 @@ impl DecisionRepository<'_> {
                      LIMIT $2)
                  SELECT d.slug, d.chamber, d.kind, d.number, d.session, d.legislature, d.title,
                         p.rank, p.label, p.heading, p.text, p.dated,
-                        (1.0 / ({ARTICLE_RRF_K} + row_number() OVER (ORDER BY top.score DESC, p.id)))::float4
+                        (1.0 / ({ARTICLE_RRF_K} + row_number() OVER (ORDER BY top.score DESC, p.id)))::float4,
+                        x.title
                  FROM top
                  JOIN parliament_passage p ON p.id = top.id
                  JOIN parliament_document d ON d.uid = p.document_uid
-                 WHERE d.slug IS NOT NULL
+                 LEFT JOIN parliament_dossier x ON x.uid = d.dossier_uid
+                 WHERE d.slug IS NOT NULL AND p.text <> ''
                  ORDER BY top.score DESC, p.id"
         );
         let rows = self.conn.query(&sql, &[&query, &limit]).await?;
@@ -459,6 +769,7 @@ impl DecisionRepository<'_> {
                 session: r.get(4),
                 legislature: r.get(5),
                 title: r.get(6),
+                dossier_title: r.get(13),
                 rank: r.get(7),
                 label: r.get(8),
                 heading: r.get(9),

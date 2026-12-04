@@ -39,14 +39,14 @@ pub(super) async fn list(client: &BulletinClient, since_year: i32) -> Result<Vec
 /// The cards follow the heading of the bulletin that published them.
 pub fn parse_listing(html: &str) -> Vec<BulletinNotice> {
     static RE: OnceLock<[Regex; 6]> = OnceLock::new();
-    let [token, title, tag, nor, pdf, page] = RE.get_or_init(|| {
+    let [token, title, tag, nor, document, page] = RE.get_or_init(|| {
         [
             Regex::new(r#"(?s)<h2\s+class="fr-title"\s*>(.*?)</h2>|<article class="fr-card\s*">(.*?)</article>"#)
                 .expect("valid regex"),
             Regex::new(r#"(?s)class="fr-card__title[^"]*"\s*>(.*?)</h2>"#).expect("valid regex"),
             Regex::new(r#"(?s)<p class="fr-tag">(.*?)</p>"#).expect("valid regex"),
             Regex::new(r"NOR\s*:\s*([A-Za-z0-9]+)").expect("valid regex"),
-            Regex::new(r#"href="([^"]+\.pdf)""#).expect("valid regex"),
+            Regex::new(r#"href="([^"]+\.(?:pdf|htm))""#).expect("valid regex"),
             Regex::new(r#"href="(/[^"]+)"[^>]*class="mj-content-link"#).expect("valid regex"),
         ]
     });
@@ -74,7 +74,7 @@ pub fn parse_listing(html: &str) -> Vec<BulletinNotice> {
             signed: signed_in_title(&title),
             published,
             notice_url: format!("{BASE_URL}{path}"),
-            body_url: pdf.captures(card).map(|c| absolute(&c[1])),
+            body_url: document.captures(card).map(|c| absolute(&c[1])),
             body: None,
             legifrance_uid: None,
             abrogated: false,
@@ -135,9 +135,17 @@ mod tests {
               <p class="fr-tag">Note </p>
               <p class="fr-card__detail  "> NOR : H </p>
               <a href="/documentation/bulletin-officiel/note-frais" class="mj-content-link fr-link">Lire la suite</a>
+            </article>
+            <h2 class="fr-title" >Bulletin officiel du 30 septembre 2003</h2>
+            <article class="fr-card ">
+              <h2 class="fr-card__title fr-title" >Instructions relatives au fonctionnement des juridictions de proximit&eacute;.</h2>
+              <p class="fr-tag">Circulaire </p>
+              <p class="fr-card__detail  "> NOR : JUSB0310510C </p>
+              <a href="https://www.justice.gouv.fr/sites/default/files/migrations/portail/bulletin-officiel/dsj91c.htm" class="fr-link">T&eacute;l&eacute;charger</a>
+              <a href="/documentation/bulletin-officiel/instructions-juridictions-proximite" class="mj-content-link fr-link">Lire la suite</a>
             </article>"#;
         let notices = parse_listing(html);
-        assert_eq!(notices.len(), 2);
+        assert_eq!(notices.len(), 3);
         let n = &notices[0];
         assert_eq!(n.text_uid(), "bo_justice_circulaire-politique-penale");
         assert_eq!(n.nor.as_deref(), Some("JUSD2628463C"));
@@ -153,5 +161,9 @@ mod tests {
         assert_eq!(n.signed, None);
         assert_eq!(n.published, NaiveDate::from_ymd_opt(2026, 9, 3));
         assert_eq!(n.body_url, None);
+        assert_eq!(
+            notices[2].body_url.as_deref(),
+            Some("https://www.justice.gouv.fr/sites/default/files/migrations/portail/bulletin-officiel/dsj91c.htm")
+        );
     }
 }

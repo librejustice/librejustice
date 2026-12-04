@@ -214,6 +214,13 @@ HTTP 200
 jsonpath "$.hits" isCollection
 
 
+# ── 21b. The "see all citing decisions" link of an article page: slug|num_key ─
+GET {{base}}/internal/search/decompte?legal_article=code-civil%7C2224&home=fr
+HTTP 200
+[Asserts]
+jsonpath "$.total" > 0
+
+
 # ── 22. Single filter: publication codes ─────────────────────────────────────
 # Valeur canonique de facette (`facet_value.uid` sans le préfixe `publication:`),
 # pas le code court de source (« B ») : un token inconnu est rejeté en 422

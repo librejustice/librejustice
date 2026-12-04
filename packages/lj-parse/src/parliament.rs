@@ -21,6 +21,28 @@ pub struct Dossier {
     pub opened: Option<Date>,
     pub closed: Option<Date>,
     pub law: Option<Law>,
+    /// The Assemblée's acts in their order, a step per act with no act under it; none from the Sénat.
+    pub procedure: Vec<Step>,
+}
+
+/// An act of a dossier's procedure, under its stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The stage's code and label as the Assemblée prints them: `SN1`, `1ère lecture`.
+    pub stage: String,
+    pub stage_label: String,
+    /// `AN1-COM-FOND-RAPPORT`, `Dépôt de rapport`.
+    pub code: String,
+    pub label: String,
+    pub dated: Option<Date>,
+    /// The organ acting, when it is not the stage's own: a committee within a reading.
+    pub organ: Option<String>,
+    /// Actor ids.
+    pub rapporteurs: Vec<String>,
+    /// The documents it names, by their ids.
+    pub texts: Vec<String>,
+    /// `adopté`, `Accord`.
+    pub outcome: Option<String>,
 }
 
 /// The law a dossier gave, as its chamber names it.
@@ -107,6 +129,55 @@ fn acts(node: Option<&Value>, out: &mut Vec<Value>) {
     }
 }
 
+fn label_of(act: &Value) -> Option<String> {
+    let label = str_at(act, &["libelleActe", "libelleCourt"])
+        .or_else(|| str_at(act, &["libelleActe", "nomCanonique"]))?;
+    Some(label.trim_end_matches('.').to_string())
+}
+
+fn steps(stage: &Value, node: Option<&Value>, out: &mut Vec<Step>) {
+    for act in one_or_many(node.and_then(|n| n.get("acteLegislatif"))) {
+        let children = act.get("actesLegislatifs").filter(|c| !c.is_null());
+        if children.is_some() {
+            steps(stage, children, out);
+            continue;
+        }
+        let texts = [
+            str_at(act, &["texteAssocie"]),
+            str_at(act, &["texteAdopte"]),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            one_or_many(
+                act.get("textesAssocies")
+                    .and_then(|t| t.get("texteAssocie")),
+            )
+            .into_iter()
+            .filter_map(|t| str_at(t, &["refTexteAssocie"])),
+        )
+        .map(str::to_string)
+        .collect();
+        out.push(Step {
+            stage: str_at(stage, &["codeActe"]).unwrap_or_default().to_string(),
+            stage_label: label_of(stage).unwrap_or_default(),
+            code: str_at(act, &["codeActe"]).unwrap_or_default().to_string(),
+            label: label_of(act).unwrap_or_default(),
+            dated: str_at(act, &["dateActe"]).and_then(day),
+            organ: str_at(act, &["organeRef"])
+                .filter(|o| Some(*o) != str_at(stage, &["organeRef"]))
+                .map(str::to_string),
+            rapporteurs: one_or_many(act.get("rapporteurs").and_then(|r| r.get("rapporteur")))
+                .into_iter()
+                .filter_map(|r| str_at(r, &["acteurRef"]))
+                .map(str::to_string)
+                .collect(),
+            texts,
+            outcome: str_at(act, &["statutConclusion", "libelle"]).map(str::to_string),
+        });
+    }
+}
+
 fn an_kind(procedure: &str, first: Option<&str>) -> &'static str {
     match procedure {
         "1" | "3" | "4" | "21" | "33" => "pjl",
@@ -134,7 +205,7 @@ pub fn an_dossier(record: &Value) -> Result<Dossier, String> {
         .iter()
         .find_map(|a| str_at(a, &["texteAssocie"]))
         .map(str::to_string);
-    let procedure = str_at(record, &["procedureParlementaire", "code"]).unwrap_or("");
+    let procedure_code = str_at(record, &["procedureParlementaire", "code"]).unwrap_or("");
     let dates: Vec<Date> = all
         .iter()
         .filter_map(|a| str_at(a, &["dateActe"]).and_then(day))
@@ -169,14 +240,23 @@ pub fn an_dossier(record: &Value) -> Result<Dossier, String> {
     {
         ids.push(signet);
     }
+    let mut procedure = Vec::new();
+    for stage in one_or_many(
+        record
+            .get("actesLegislatifs")
+            .and_then(|a| a.get("acteLegislatif")),
+    ) {
+        steps(stage, stage.get("actesLegislatifs"), &mut procedure);
+    }
     Ok(Dossier {
         ids,
         title: title.to_string(),
-        kind: an_kind(procedure, first.as_deref()).to_string(),
+        kind: an_kind(procedure_code, first.as_deref()).to_string(),
         state: state.to_string(),
         opened: dates.iter().min().copied(),
         closed: law.as_ref().and_then(|l| l.signed),
         law,
+        procedure,
     })
 }
 
@@ -231,7 +311,15 @@ pub fn an_document(record: &Value) -> Result<Document, String> {
     let senat = uid.get(4..6) == Some("SN");
     let kind = str_at(record, &["classification", "type", "code"])
         .ok_or_else(|| format!("{uid}: no type"))?;
-    let dated = str_at(record, &["cycleDeVie", "chrono", "dateDepot"]).and_then(day);
+    let kind = edition_kind(uid, kind);
+    // A text adopted in sitting has no filing date; it is created the day of its sitting.
+    let dated = str_at(record, &["cycleDeVie", "chrono", "dateDepot"])
+        .or_else(|| {
+            (kind == "TA")
+                .then(|| str_at(record, &["cycleDeVie", "chrono", "dateCreation"]))
+                .flatten()
+        })
+        .and_then(day);
     let authors = one_or_many(record.get("auteurs").and_then(|a| a.get("auteur")))
         .into_iter()
         .map(|a| DocAuthor {
@@ -248,7 +336,7 @@ pub fn an_document(record: &Value) -> Result<Document, String> {
         } else {
             Chamber::Assemblee
         },
-        kind: edition_kind(uid, kind).to_string(),
+        kind: kind.to_string(),
         legislature: str_at(record, &["legislature"]).and_then(|l| l.parse().ok()),
         session: senat
             .then(|| dated.map(|d| session_label(senat_session(d))))
@@ -262,6 +350,26 @@ pub fn an_document(record: &Value) -> Result<Document, String> {
         dossier: str_at(record, &["dossierRef"]).map(str::to_string),
         fate: str_at(record, &["classification", "statutAdoption"]).map(str::to_string),
     })
+}
+
+/// An actor or an organ of the Assemblée's register, the record under `acteur` or `organe`: its
+/// uid and its name, `M. Erwan Balanant`, `Commission des lois …`.
+pub fn an_register_entry(record: &Value) -> Option<(String, String)> {
+    if let Some(actor) = record.get("acteur") {
+        let ident = actor.get("etatCivil")?.get("ident")?;
+        let name = ["civ", "prenom", "nom"]
+            .iter()
+            .filter_map(|k| str_at(ident, &[k]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let uid = str_at(actor, &["uid", "#text"])?;
+        return (!name.is_empty()).then(|| (uid.to_string(), name));
+    }
+    let organ = record.get("organe")?;
+    Some((
+        str_at(organ, &["uid"])?.to_string(),
+        str_at(organ, &["libelle"])?.to_string(),
+    ))
 }
 
 type Row = HashMap<String, String>;
@@ -376,10 +484,9 @@ impl Dosleg {
                     .map(|m| m.as_str().to_string()),
                 signed,
             });
-            let mut ids = vec![signet.to_string()];
-            ids.extend(get(l, "signetalt").map(str::to_string));
+            // `signetalt` is free text, « pjl » or « Inde » on several bills: no id to join on.
             dossiers.push(Dossier {
-                ids,
+                ids: vec![signet.to_string()],
                 title: if title.is_empty() {
                     signet.to_string()
                 } else {
@@ -390,6 +497,7 @@ impl Dosleg {
                 opened: None,
                 closed: signed,
                 law,
+                procedure: Vec::new(),
             });
         }
 
@@ -741,5 +849,125 @@ mod tests {
         assert_eq!(ta.len(), 1);
         assert_eq!(ta[0].number.as_deref(), Some("214"));
         assert_eq!(ta[0].legislature, Some(17));
+    }
+
+    #[test]
+    fn an_dossier_s_procedure_is_its_leaf_acts_under_their_stage() {
+        let record = serde_json::json!({
+            "uid": "DLR5L17N51330",
+            "titreDossier": {"titre": "Renforcer l'effectivité des droits voisins de la presse"},
+            "procedureParlementaire": {"code": "2"},
+            "actesLegislatifs": {"acteLegislatif": [
+                {"codeActe": "AN1", "organeRef": "PO838901",
+                 "libelleActe": {"nomCanonique": "1ère lecture", "libelleCourt": "1ère lecture"},
+                 "actesLegislatifs": {"acteLegislatif": [
+                    {"codeActe": "AN1-DEPOT", "organeRef": "PO838901",
+                     "libelleActe": {"nomCanonique": "Dépôt d'une initiative",
+                                     "libelleCourt": "1er dépôt d'une initiative."},
+                     "dateActe": "2025-01-21T00:00:00.000+01:00", "texteAssocie": "PIONANR5L17B0844"},
+                    {"codeActe": "AN1-COM", "organeRef": "PO838901",
+                     "actesLegislatifs": {"acteLegislatif": {
+                        "codeActe": "AN1-COM-FOND", "organeRef": "PO419604",
+                        "actesLegislatifs": {"acteLegislatif": {
+                            "codeActe": "AN1-COM-FOND-NOMIN", "organeRef": "PO419604",
+                            "libelleActe": {"nomCanonique": "Nomination de rapporteur"},
+                            "dateActe": "2025-02-12T00:00:00.000+01:00",
+                            "rapporteurs": {"rapporteur": {"acteurRef": "PA719558",
+                                                           "typeRapporteur": "rapporteur"}}}}}}},
+                    {"codeActe": "AN1-DEBATS-DEC", "organeRef": "PO838901",
+                     "libelleActe": {"nomCanonique": "Décision", "libelleCourt": "Décision"},
+                     "dateActe": "2026-03-26T00:00:00.000+01:00",
+                     "statutConclusion": {"fam_code": "TSORTF01", "libelle": "adoptée"},
+                     "textesAssocies": {"texteAssocie": [
+                        {"typeTexte": "BTA", "refTexteAssocie": "PIONANR5L17BTA0250"},
+                        {"typeTexte": "TAP", "refTexteAssocie": "PIONANR5L17TAP0250"}]}}]}},
+                {"codeActe": "PROM", "organeRef": "PO717136",
+                 "libelleActe": {"nomCanonique": "Promulgation de la loi"},
+                 "actesLegislatifs": {"acteLegislatif": {
+                    "codeActe": "PROM-PUB", "organeRef": "PO717136",
+                    "libelleActe": {"nomCanonique": "Promulgation d'une loi"},
+                    "dateActe": "2026-11-26T00:00:00.000+01:00"}}}]}
+        });
+        let d = an_dossier(&record).unwrap();
+        let steps: Vec<_> = d
+            .procedure
+            .iter()
+            .map(|s| {
+                (
+                    s.stage_label.as_str(),
+                    s.label.as_str(),
+                    s.organ.as_deref(),
+                    s.rapporteurs.clone(),
+                    s.texts.clone(),
+                    s.outcome.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                (
+                    "1ère lecture",
+                    "1er dépôt d'une initiative",
+                    None,
+                    vec![],
+                    vec!["PIONANR5L17B0844".to_string()],
+                    None
+                ),
+                (
+                    "1ère lecture",
+                    "Nomination de rapporteur",
+                    Some("PO419604"),
+                    vec!["PA719558".to_string()],
+                    vec![],
+                    None
+                ),
+                (
+                    "1ère lecture",
+                    "Décision",
+                    None,
+                    vec![],
+                    vec![
+                        "PIONANR5L17BTA0250".to_string(),
+                        "PIONANR5L17TAP0250".to_string()
+                    ],
+                    Some("adoptée")
+                ),
+                (
+                    "Promulgation de la loi",
+                    "Promulgation d'une loi",
+                    None,
+                    vec![],
+                    vec![],
+                    None
+                ),
+            ]
+        );
+        assert_eq!(d.procedure[2].code, "AN1-DEBATS-DEC");
+        assert_eq!(d.procedure[2].dated, Some(jiff::civil::date(2026, 3, 26)));
+    }
+
+    #[test]
+    fn an_register_names_an_actor_by_civility_first_and_last_name_an_organ_by_its_label() {
+        let actor = serde_json::json!({"acteur": {
+            "uid": {"@xsi:type": "IdActeur_type", "#text": "PA605036"},
+            "etatCivil": {"ident": {"civ": "M.", "prenom": "Erwan", "nom": "Balanant", "alpha": "Balanant"}}
+        }});
+        let organ = serde_json::json!({"organe": {
+            "uid": "PO419604", "codeType": "COMPER",
+            "libelle": "Commission des affaires culturelles et de l'éducation", "libelleAbrege": "Affaires culturelles"
+        }});
+        assert_eq!(
+            an_register_entry(&actor),
+            Some(("PA605036".to_string(), "M. Erwan Balanant".to_string()))
+        );
+        assert_eq!(
+            an_register_entry(&organ),
+            Some((
+                "PO419604".to_string(),
+                "Commission des affaires culturelles et de l'éducation".to_string()
+            ))
+        );
+        assert_eq!(an_register_entry(&serde_json::json!({"deport": {}})), None);
     }
 }

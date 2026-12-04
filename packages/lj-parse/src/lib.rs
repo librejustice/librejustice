@@ -13,6 +13,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 mod a2aj;
+mod acco;
 mod adala;
 mod adala_ar;
 mod adlc;
@@ -41,6 +42,7 @@ mod court_sites;
 mod court_summary;
 mod court_summary_ocr;
 mod cssf;
+mod ctn;
 mod ddd;
 mod decisia;
 mod dglex;
@@ -84,6 +86,7 @@ mod manitoba;
 mod memorial;
 mod newfoundland;
 mod opencaselaw;
+mod opendata_api;
 pub mod parliament;
 pub mod parliament_amendment;
 pub mod parliament_debate;
@@ -109,6 +112,7 @@ pub use a2aj::{
     a2aj_court, a2aj_names, a2aj_source_uid, parse_a2aj, A2ajCourt, A2ajDecision, A2ajLanguage,
     A2ajRefused, A2AJ_COURTS,
 };
+pub use acco::{parse_acco_meta, AccoMeta};
 pub use adala::{
     adala_code, adala_consolidated, adala_convention_nature, adala_dated, adala_folder,
     adala_french_text, adala_identity, adala_named_day, adala_own_line, adala_promulgation,
@@ -184,6 +188,7 @@ pub use cssf::{
     cssf_circular, cssf_own_pages, cssf_sitemap, cssf_slug, cssf_text_uid, CssfCircular,
     CssfEffect, CssfFile,
 };
+pub use ctn::{ctn_code_article, ctn_sitemap, parse_ctn_page, CtnPage, CTN_KINDS, CTN_SITE};
 pub use ddd::{
     ddd_concerns_minor, ddd_jurisprudence_court, ddd_jurisprudence_source_uid, ddd_source_fields,
 };
@@ -301,6 +306,9 @@ pub use newfoundland::{newfoundland_links, newfoundland_text, NlLink, NlText};
 pub use opencaselaw::{
     obwalden_names, parse_opencaselaw, OpenCaseLawParsed, OpenCaseLawRefused, OBWALDEN_COURTS,
 };
+pub use opendata_api::{
+    opendata_decision, opendata_hits, OpendataHit, OpendataParsed, OpendataRefused,
+};
 pub use peachjam::{peachjam_page, peachjam_sitemap, PeachjamListed, PeachjamPage};
 pub use raadvst::{
     parse_raadvst, parse_raadvst_listing, raadvst_court, raadvst_dotted, raadvst_ecli,
@@ -333,7 +341,9 @@ pub use undl::{
 pub use untc::{untc_clean_share, untc_french_authentic, untc_text};
 pub use vd::vd_articles;
 pub use wallex::{wallex_page, WallexPage, WallexVersion};
-pub use wiki_names::{wiki_list_entries, wiki_page_entry, wiki_usage_name, WikiEntry};
+pub use wiki_names::{
+    wiki_article_entries, wiki_list_entries, wiki_page_entry, wiki_usage_name, WikiEntry,
+};
 pub use yukon::{yukon_listing, yukon_text, YkListed, YkText};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1862,7 +1872,7 @@ impl FromSourceFields for Decision {
     /// `build_source_fields*`, and the one path the ingest, the re-extraction
     /// and the display read a decision through. A French text in capitals is read
     /// recased, which is the text the ingest stores. Dispatches on the `source_uid`
-    /// prefix for the scraped fonds (`cedh/`, `cjue/`, `hudoc-esc/`, `undl/`, `icj/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `cada/`, `ccomptes/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `legilux/`, `juradm-site/`, `rgd/`, `gallica/`, a Decisia site's source such as `scc-csc/`, `cce/`, `raadvst-consetat/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
+    /// prefix for the fonds read from a site (`cedh/`, `cjue/`, `hudoc-esc/`, `undl/`, `icj/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `cada/`, `ccomptes/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `legilux/`, `juradm-site/`, `rgd/`, `gallica/`, a Decisia site's source such as `scc-csc/`, `cce/`, `raadvst-consetat/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
     /// the shape of `source_fields`: `Dossier`/`Audience` for the opendata XML,
     /// `META_COMMUN` and `META_JURI` for the DILA bulk, the Judilibre JSON otherwise.
     fn from_source_fields(full_text: &str, source_fields: &Value, source_uid: &str) -> Decision {

@@ -17,6 +17,7 @@ use crate::publisher::{PacedClient, Refusal, USER_AGENT};
 const DATAGOUV_DATASETS: &str = "https://www.data.gouv.fr/api/1/datasets/";
 const ODS_CATALOG: &str = "https://data.opendatasoft.com/api/explore/v2.1/catalog/datasets";
 const GEO_COMMUNES: &str = "https://geo.api.gouv.fr/communes";
+const RECHERCHE_ENTREPRISES: &str = "https://recherche-entreprises.api.gouv.fr/search";
 const PAGE_SIZE: usize = 100;
 /// The catalogue serves no dataset past this rank.
 const ODS_WINDOW: usize = 10_000;
@@ -171,6 +172,25 @@ pub fn ods_dataset(url: &str) -> Option<(String, String)> {
 pub struct Commune {
     pub code: String,
     pub siren: Option<String>,
+}
+
+/// A legal unit as the Recherche d'entreprises API serves it.
+#[derive(Debug, Deserialize)]
+pub struct Unit {
+    pub siren: String,
+    /// The INSEE legal category, `7230` for a région.
+    pub nature_juridique: Option<String>,
+    pub siege: Seat,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Seat {
+    pub departement: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Units {
+    results: Vec<Unit>,
 }
 
 pub enum Fetched {
@@ -343,6 +363,23 @@ impl ActesClient {
             .map_err(|e| SourceError::Invalid(format!("geo.api.gouv.fr communes: {e}")))
     }
 
+    /// The legal unit `siren` names, `None` when the API knows none.
+    pub async fn unit(&self, siren: &str) -> Result<Option<Unit>> {
+        let bytes = self
+            .api
+            .send(|| {
+                self.api.http.get(RECHERCHE_ENTREPRISES).query(&[
+                    ("q", siren),
+                    ("page", "1"),
+                    ("per_page", "1"),
+                ])
+            })
+            .await?;
+        let units: Units = serde_json::from_slice(&bytes)
+            .map_err(|e| SourceError::Invalid(format!("recherche-entreprises {siren}: {e}")))?;
+        Ok(units.results.into_iter().find(|u| u.siren == siren))
+    }
+
     /// The header of the CSV at `url`, the rest left unread.
     pub async fn header(&self, url: &str) -> Result<Vec<String>> {
         Ok(self.open(url).await?.header)
@@ -458,6 +495,15 @@ impl ActesClient {
     }
 
     /// The file at `url`, read whole unless it is no PDF or passes [`PDF_CAP`].
+    /// Asks for `url`, its body left unread: the status it answers.
+    pub async fn status(&self, url: &str) -> Result<u16> {
+        Ok(self
+            .send(url, |http| http.get(url).timeout(PDF_TIMEOUT))
+            .await?
+            .status()
+            .as_u16())
+    }
+
     pub async fn pdf(&self, url: &str) -> Result<Fetched> {
         let mut response = match self
             .send(url, |http| http.get(url).timeout(PDF_TIMEOUT))

@@ -45,3 +45,49 @@ pub(crate) async fn relink_with(repo: &DecisionRepository<'_>, full: bool) -> Re
     println!("annuaire: {annuaire} entities with litigation.");
     Ok(())
 }
+
+/// Re-judges the legal-person links by the guards of new links, `chunk` decision ids
+/// per transaction from `from`, and stops before a chunk once `minutes` have run; the
+/// log names the id to resume from. The directory recount follows the last chunk.
+pub async fn rejudge_parties(from: i64, chunk: i64, minutes: u64) -> Result<()> {
+    let settings = Settings::from_env()?;
+    let pool =
+        lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
+    let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    lj_store::migrator::apply_migrations(&conn, lj_store::migrator::MigrationIntent::Verify)
+        .await
+        .map_err(|e| anyhow!("migrations: {e}"))?;
+    let repo = DecisionRepository::new(&conn);
+    let last = repo.decision_actors_max_id().await?;
+    let started = std::time::Instant::now();
+    let budget = std::time::Duration::from_secs(minutes * 60);
+    let (mut lo, mut changed) = (from, 0u64);
+    while lo <= last {
+        if started.elapsed() >= budget {
+            tracing::warn!(
+                resume_from = lo,
+                last,
+                changed,
+                "parties rejudge: out of time"
+            );
+            println!("parties rejudge: {changed} links changed, resume with --from {lo}.");
+            return Ok(());
+        }
+        let t = std::time::Instant::now();
+        let n = repo.rejudge_party_links(lo, lo + chunk).await?;
+        changed += n;
+        tracing::info!(
+            from = lo,
+            to = lo + chunk,
+            last,
+            changed = n,
+            secs = t.elapsed().as_secs(),
+            "parties rejudge: chunk"
+        );
+        lo += chunk;
+    }
+    tracing::warn!(changed, "parties rejudge: done");
+    let annuaire = repo.refresh_annuaire().await?;
+    println!("parties rejudge: {changed} links changed, {annuaire} entities with litigation.");
+    Ok(())
+}

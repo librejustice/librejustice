@@ -10,8 +10,7 @@ use crate::publisher::PacedClient;
 /// The site negotiates TLS 1.2 CBC suites only, which rustls lacks, and serves the same pages
 /// over plain HTTP.
 const SITE: &str = "http://www.sgg.gov.ma";
-/// About 70 requests two seconds apart brought a 503 then dropped connections; one every four
-/// seconds held for 230.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

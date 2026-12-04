@@ -1,4 +1,4 @@
-//! ConsiliaWeb, the Conseil d'État's opinions: the census newest first, a file, through the egress proxy.
+//! ConsiliaWeb, the Conseil d'État's opinions: the census newest first, a file.
 
 use std::time::{Duration, Instant};
 
@@ -48,7 +48,7 @@ impl ConsiliaClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "ConsiliaWeb is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

@@ -1,6 +1,6 @@
-//! `load-lebon`: the Recueil des arrêts du Conseil d'État of 1848 to 1954, cut from Gallica's OCR.
+//! `load-lebon`: the Recueil des arrêts du Conseil d'État of 1821 to 1954, cut from Gallica's OCR.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -14,6 +14,8 @@ use lj_parse::{
     lebon_decisions, lebon_description, lebon_is_tables, lebon_pagination, lebon_source_fields,
     lebon_source_uid, lebon_views, FromSourceFields, LebonCourt,
 };
+
+use lj_store::repository::DecisionRepository;
 
 use super::batch::drain_batch;
 use super::europe::europe_pool;
@@ -65,6 +67,23 @@ fn rescanned(dir: &Path, volumes: &[Volume]) -> Result<HashSet<String>> {
         .collect())
 }
 
+/// The view a record's uid names, `gallica/<ark>/f<view>/…`.
+fn uid_view(uid: &str) -> Option<usize> {
+    uid.split('/').nth(2)?.strip_prefix('f')?.parse().ok()
+}
+
+/// The view and day of a record cut without a number, `gallica/<ark>/f<view>/<mm-dd>-<rank>`.
+fn unnumbered_key(uid: &str) -> Option<(usize, String)> {
+    let last = uid.rsplit('/').next()?;
+    let b = last.as_bytes();
+    let day = b.len() > 6
+        && b[2] == b'-'
+        && b[5] == b'-'
+        && [0, 1, 3, 4].iter().all(|&i| b[i].is_ascii_digit());
+    day.then(|| Some((uid_view(uid)?, last[..5].to_string())))
+        .flatten()
+}
+
 /// Cuts the listed volumes, or `arks` alone, and writes their decisions; a dry run writes `cut/<ark>.jsonl`.
 pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()> {
     let listing = dir.join("listing/volumes.json");
@@ -91,6 +110,19 @@ pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()
         Some(p) => Some(p.get().await.map_err(|e| anyhow!("pool.get: {e}"))?),
         None => None,
     };
+    // A record the cut of its view no longer gives, read again from that view, is retired.
+    let mut held: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(conn) = &conn {
+        for uid in DecisionRepository::new(conn)
+            .active_source_uids_of("gallica")
+            .await?
+        {
+            if let Some(ark) = uid.split('/').nth(1) {
+                held.entry(ark.to_string()).or_default().push(uid);
+            }
+        }
+    }
+    let mut retired = 0usize;
     let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
     let mut counts = IngestCounts::default();
     let mut total = 0usize;
@@ -181,6 +213,41 @@ pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()
             continue;
         }
         let conn = conn.as_ref().expect("a connection outside a dry run");
+        let repo = DecisionRepository::new(conn);
+        let read: HashSet<usize> = views
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| !v.text.trim().is_empty())
+            .map(|(k, _)| k)
+            .collect();
+        let on_read: Vec<String> = held
+            .remove(&volume.ark)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|uid| uid_view(uid).is_some_and(|v| read.contains(&v)))
+            .collect();
+        // A view-day whose count of heads without a number changed ranks them anew, so its
+        // rank-based uids may now name another head: they are retired before the write.
+        let count = |us: &mut dyn Iterator<Item = &String>| {
+            let mut c: HashMap<(usize, String), usize> = HashMap::new();
+            for k in us.filter_map(|u| unnumbered_key(u)) {
+                *c.entry(k).or_default() += 1;
+            }
+            c
+        };
+        let (was, now) = (count(&mut on_read.iter()), count(&mut uids.iter()));
+        let mut kept = Vec::with_capacity(on_read.len());
+        for uid in on_read {
+            let shifted = unnumbered_key(&uid)
+                .is_some_and(|k| now.get(&k).is_some_and(|n| Some(n) != was.get(&k)));
+            if shifted {
+                repo.delete(&uid).await?;
+                retired += 1;
+                tracing::warn!(uid, "lebon: record retired, its view-day ranked anew");
+            } else {
+                kept.push(uid);
+            }
+        }
         let mut batch = Vec::with_capacity(BATCH_SIZE);
         for (uid, source_fields, d) in candidates {
             let checksum = content_checksum(&serde_json::to_vec(
@@ -194,7 +261,7 @@ pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()
                 prebuilt_source_fields: Some(source_fields),
                 prebuilt_extracted: None,
                 raw_payload: Vec::new(),
-                payload_format: "text".to_string(),
+                payload_format: "html".to_string(),
                 write_mode: WriteMode::Full,
                 passages: true,
                 distinct: false,
@@ -210,6 +277,11 @@ pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()
             }
         }
         drain_batch(conn, batch, IngestMode::MissingHash, &mut counts).await?;
+        for uid in kept.into_iter().filter(|uid| !uids.contains(uid)) {
+            repo.delete(&uid).await?;
+            retired += 1;
+            tracing::warn!(uid, "lebon: record retired, its view no longer cuts it");
+        }
     }
     tracing::warn!(
         volumes = volumes.len(),
@@ -221,7 +293,27 @@ pub async fn load_lebon(dir: &Path, arks: &[String], dry_run: bool) -> Result<()
         held = counts.held,
         copies = counts.copies,
         errors = counts.errors,
+        retired,
         "lebon: done"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_without_a_number_is_keyed_by_its_view_and_day() {
+        assert_eq!(
+            unnumbered_key("gallica/bpt6k57465508/f602/06-17-1"),
+            Some((602, "06-17".to_string()))
+        );
+        assert_eq!(
+            unnumbered_key("gallica/bpt6k57465508/f602/06-17-1-2"),
+            Some((602, "06-17".to_string()))
+        );
+        assert_eq!(unnumbered_key("gallica/bpt6k57465508/f602/12045"), None);
+        assert_eq!(uid_view("gallica/bpt6k57465508/f602/12045"), Some(602));
+    }
 }

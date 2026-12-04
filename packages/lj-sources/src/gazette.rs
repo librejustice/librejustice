@@ -110,7 +110,7 @@ pub struct SyncReport {
 fn list(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<Entry>> {
     let (status, _, body) =
         with_stall_watchdog(&format!("GET {url}"), Duration::from_secs(300), || {
-            get_with_body_retrying(url, || client.get(url).send())
+            get_with_body_retrying(url, None, || client.get(url).send())
         })?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
@@ -124,7 +124,7 @@ fn list(client: &reqwest::blocking::Client, url: &str) -> Result<Vec<Entry>> {
 
 /// A listed file is fetched when absent or dated a day past the local copy, the listing's clock not being UTC.
 pub fn sync(source: Source, dir: &Path, scope: Scope) -> Result<SyncReport> {
-    let client = http_client()?;
+    let client = http_client(None)?;
     let base = format!("{DILA_BASE_URL}/{}/", remote_root(source));
     let root = list(&client, &base)?;
     let mut todo: Vec<String> = current_dirs(source, &root);
@@ -167,9 +167,9 @@ pub fn sync(source: Source, dir: &Path, scope: Scope) -> Result<SyncReport> {
             let url = format!("{base}{rel}");
             let (status, _, n) =
                 with_stall_watchdog(&format!("GET {url}"), Duration::from_secs(900), || {
-                    get_to_file_retrying(&url, &tmp, || client.get(&url).send())
+                    get_to_file_retrying(&url, &tmp, None, || client.get(&url).send())
                 })?;
-            // The JOAFE FluxHistorique lists 20070505.xml and 20120324.xml, which answer 403.
+            // A listed file answering 403 is skipped.
             if status == 403 {
                 let _ = fs::remove_file(&tmp);
                 report.forbidden += 1;
@@ -379,7 +379,8 @@ fn unitary_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^affaire_\d{8}_\d+\.xml$").expect("unitary regex"))
 }
 
-/// Re-delivered 12/10/2026 as JSON that does not parse, numbering 18 foundations as the parution's first 18 associations.
+/// Delivered as JSON that does not parse, numbering 18 foundations as the parution's first 18
+/// associations.
 const SKIPPED: &[&str] = &["ASS_2024/ASS20240033.taz"];
 
 /// In path order; the one-notice files of a zip directory make one container.

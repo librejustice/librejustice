@@ -1,5 +1,5 @@
 //! Canadian courts' Decisia sites: a collection's listing of a year in one language, newest first,
-//! and an item's page. Every request leaves through the egress proxy, 30 seconds after the previous one.
+//! and an item's page.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ pub const PACE: Duration = Duration::from_secs(30);
 const ATTEMPTS: u32 = 5;
 /// The items a listing page holds.
 pub const PER_PAGE: usize = 25;
-/// What the sites serve a client they take for a robot instead of the page asked.
+/// The marker of the page a site serves when it refuses a request.
 const REFUSAL: &str = "robocop/";
 
 /// A site's answer: the page asked, its absence or its refusal.
@@ -57,8 +57,7 @@ impl DecisiaClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the Decisia sites are read through LIBREJUSTICE_EGRESS_PROXY, which is empty"
-                    .into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

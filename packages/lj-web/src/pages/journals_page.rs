@@ -1011,13 +1011,34 @@ fn somme(valeur: f64, devise: Option<&str>) -> String {
 
 /// Une paire terme/valeur de la fiche.
 #[component]
-pub(crate) fn Fait(terme: &'static str, valeur: String) -> impl IntoView {
+pub(crate) fn Fait(
+    terme: &'static str,
+    valeur: String,
+    #[prop(optional)] lien: Option<String>,
+    #[prop(optional)] mono: bool,
+) -> impl IntoView {
+    let dd_class = if mono {
+        "font-mono text-sm text-[var(--color-ink)]"
+    } else {
+        "text-sm text-[var(--color-ink)]"
+    };
+    let valeur = match lien {
+        Some(href) => Either::Left(view! {
+            <A
+                href=href
+                attr:class="underline underline-offset-4 hover:text-[var(--color-accent)]"
+            >
+                {valeur}
+            </A>
+        }),
+        None => Either::Right(valeur),
+    };
     view! {
         <div class="flex flex-col gap-0.5">
             <dt class="text-xs uppercase tracking-[0.14em] text-[var(--color-ink-subtle)]">
                 {terme}
             </dt>
-            <dd class="text-sm text-[var(--color-ink)]">{valeur}</dd>
+            <dd class=dd_class>{valeur}</dd>
         </div>
     }
 }

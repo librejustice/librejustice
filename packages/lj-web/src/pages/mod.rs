@@ -24,6 +24,8 @@ pub mod normes_page;
 pub mod not_found;
 pub mod notice_page;
 pub mod open_source;
+pub mod parliament_document;
+pub mod parliament_dossier;
 pub mod profile_page;
 pub mod quantum;
 pub mod redact;

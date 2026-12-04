@@ -170,9 +170,8 @@ pub async fn annonces(centrale_jours: i32, relancer_muets: bool) -> Result<()> {
         "annonces: profiles surveyed"
     );
 
-    // Les canaux en parallèle — le mur horaire est Klekoon, en série à 1 req/s.
-    // Un canal en erreur franche vaut un run vide de ce canal, pas l'échec de la
-    // moisson.
+    // The channels run in parallel; one failing yields an empty run of that channel, and the
+    // harvest goes on.
     let (
         boamp,
         ted,
@@ -247,9 +246,8 @@ pub async fn annonces(centrale_jours: i32, relancer_muets: bool) -> Result<()> {
     })
     .collect();
 
-    // La presse n'a pas de porte HTTP : sa session navigateur laisse un dump,
-    // que la moisson consomme s'il est là. Pas de dump = pas de canal, sans
-    // erreur — le portail n'est pas une dépendance du run.
+    // The press channel is a file dropped under `presse/`, read when present; no file means no
+    // channel, without an error.
     match dernier_dump(&settings.paths().presse()) {
         Some(f) => match annonces::presse::enumerate(&f).await {
             Ok(run) => {
@@ -397,8 +395,8 @@ pub async fn annonces(centrale_jours: i32, relancer_muets: bool) -> Result<()> {
         "annonces"
     );
     if !degrades.is_empty() {
-        // Clé d'alerte Grafana : `annonces_moteurs_degrades`. Non fatal — le
-        // reste de la moisson est écrit, mais l'écart doit se voir.
+        // Alert key: `annonces_moteurs_degrades`. Not fatal: the rest of the harvest is written,
+        // and the gap shows.
         tracing::error!(
             annonces_moteurs_degrades = degrades.len(),
             moteurs = degrades.join(","),
@@ -414,9 +412,8 @@ pub async fn annonces(centrale_jours: i32, relancer_muets: bool) -> Result<()> {
     Ok(())
 }
 
-/// Le dump de presse le plus récent, quand une session en a laissé un. Le nom
-/// porte la date de la session (`2026-08-15.ndjson`) : l'ordre lexicographique
-/// suffit à désigner le dernier.
+/// The latest press file: its name carries its day (`2026-08-15.ndjson`), so the lexical order
+/// names the last.
 fn dernier_dump(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut fichiers: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .ok()?

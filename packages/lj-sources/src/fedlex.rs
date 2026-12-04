@@ -1,6 +1,5 @@
 //! Fedlex, the Swiss Confederation's publication platform: the acts of its systematic collection
-//! and the consolidated states of each from its SPARQL endpoint, and each state's Akoma Ntoso file,
-//! through the egress proxy.
+//! and the consolidated states of each from its SPARQL endpoint, and each state's Akoma Ntoso file.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -366,8 +365,7 @@ SELECT DISTINCT ?act ?kind ?published ?adopted ?title ?in_force WHERE {{
         Ok(acts)
     }
 
-    /// A state's file, from the portal's host: the data host's `robots.txt` disallows its
-    /// `/filestore/`, which the portal serves byte for byte.
+    /// A state's file, from the portal's host.
     pub async fn xml(&self, url: &str) -> Result<String> {
         let url = url.replace(
             "https://fedlex.data.admin.ch/filestore/",

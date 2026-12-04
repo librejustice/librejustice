@@ -1,4 +1,4 @@
-//! The Recueil des arrêts du Conseil d'État of 1848 to 1954 as Gallica serves it: a volume's OCR
+//! The Recueil des arrêts du Conseil d'État of 1821 to 1954 as Gallica serves it: a volume's OCR
 //! and pagination, cut into the Conseil d'État's and the Tribunal des conflits' decisions.
 
 use std::collections::BTreeMap;
@@ -213,7 +213,7 @@ const SEP: &str = r"\s*(?:\.\s*)?(?:[-\x{2014}\x{2013}\x{25A0}\x{2022}]*[\x{2014
 const TRIM: &str = ".,;:'\"«»*\u{2014}\u{2013}\u{2022}\u{25A0}-";
 
 static HEAD: LazyLock<Regex> = LazyLock::new(|| {
-    let nums = format!(r"{NUM}(?:\s*(?:,|et|à|-)\s*{NUM})*");
+    let nums = format!(r"{NUM}(?:\s*\.?\s*(?:,|et|à|-|\x{{2014}}|\x{{2013}})\s*{NUM})*");
     Regex::new(&format!(
         r"(?i)\(\s*(?:(?P<serial>\d{{1,4}})[il]?\s*(?P<dot>\.)?{SEP})?(?:(?P<nums>{nums})\s*[.,]?{SEP})?(?P<d>[1lI]\s?er|\d{{1,2}}|[Il][\dIl]|\d[Il])\s*[,.]?\s*(?P<m>{MONTH})(?:\s*(?P<y>1[89]\d\d))?"
     ))
@@ -294,7 +294,11 @@ pub fn lebon_decisions(views: &[LebonView], year: i16) -> Vec<LebonDecision> {
         current = part(&v.running_head, current);
         starts.push(flat.len());
         if current != Part::Comptes {
-            flat.push_str(&v.text);
+            if year < 1848 {
+                flat.push_str(&old_era_text(&v.text));
+            } else {
+                flat.push_str(&v.text);
+            }
         }
         flat.push('\n');
         if let Some(y) = YEAR
@@ -374,7 +378,13 @@ pub fn lebon_decisions(views: &[LebonView], year: i16) -> Vec<LebonDecision> {
                 page: views[view_of(opens[i])].page.clone(),
                 date: format!("{y:04}-{m:02}-{d:02}"),
                 numbers: match (&h.serial, court) {
-                    (Some(s), LebonCourt::Tc) if h.tail.numbers.is_empty() => vec![court.docket(s)],
+                    // Before 1848 the Conseil d'État's dockets run on four figures, read as a serial.
+                    (Some(s), _)
+                        if h.tail.numbers.is_empty()
+                            && (court == LebonCourt::Tc || year < 1848) =>
+                    {
+                        vec![court.docket(s)]
+                    }
                     _ => h.tail.numbers.iter().map(|n| court.docket(n)).collect(),
                 },
                 formation: h.tail.formation.clone().filter(|_| court == LebonCourt::Ce),
@@ -441,8 +451,19 @@ fn head(
     } else {
         c["d"].replace(['I', 'l', 'i', 'L'], "1").parse().ok()?
     };
+    // Old-style figures: the OCR reads a 3 as a 5, `5o mai` for the 30th.
+    let day = if (50..=51).contains(&day) {
+        day - 20
+    } else {
+        day
+    };
     let month = month(&c["m"])?;
     let year = match c.name("y") {
+        // Old-style figures again: `1825` printed for 1823.
+        Some(y) if volume_year < 1848 => [y.as_str().to_string(), y.as_str().replace('5', "3")]
+            .iter()
+            .filter_map(|y| y.parse().ok())
+            .find(|y| (volume_year - 1..=volume_year + 1).contains(y))?,
         Some(y) => y.as_str().parse().ok()?,
         None => page_year(whole.start()),
     };
@@ -582,7 +603,8 @@ fn tail(rest: &str) -> Option<Tail> {
     Some(t)
 }
 
-/// The parties' name, less the damaged numbers or year before it and a trailing note call.
+/// The parties' name on one line, less the damaged numbers or year before it and a trailing note
+/// call.
 fn name(raw: &str) -> Option<String> {
     static YEAR: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^1[89][\dSsiIlO]{1,2}\.?").expect("regex"));
@@ -604,6 +626,7 @@ fn name(raw: &str) -> Option<String> {
         }
         None => n,
     };
+    let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
     (n.chars().filter(|c| c.is_alphabetic()).count() >= 2).then(|| n.chars().take(300).collect())
 }
 
@@ -618,14 +641,14 @@ fn bench(s: &str) -> Option<(Bench, usize)> {
     static CHAMBER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^[\d\W]{0,4}\s*ch(?:\.|ambre|\b)").expect("regex"));
     static ASSEMBLY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:assembl\S*(?:\s+pl[ée]ni[èe]re)?|ass\.(?:\s*pl[ée]n\S*)?)")
+        Regex::new(r"(?i)^(?:assembl\S*(?:\s+(?:pl[ée]ni[èe]re|publ\S*))?|ass\.(?:\s*(?:pl[ée]n|publ)\S*)?)")
             .expect("regex")
     });
     static SECTION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(?:sec[tl][il1]o\S(?:\s+du\s+contentieux)?|sect\b\.?)").expect("regex")
     });
     static PENSIONS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:c\.?\s*s\.?\s*c\.?\s*p\.?|comm(?:\.|ission)?\s+sp[ée]c\S*(?:\s+(?:de\s+)?cass\S*)?(?:\s+(?:des\s+)?pens\S*)?)").expect("regex")
+        Regex::new(r"(?i)^(?:c\.?\s*s\.?\s*c\.?\s*p\.?|comm(?:\.|ission)?\s+sp[ée]c\S*(?:\s+(?:de\s+)?cass\S*)?(?:\s+(?:des\s+)?pens\S*)?)(?:\s*\(?pl[ée]n\S*?\)?(?:\s|$))?").expect("regex")
     });
     static JOINT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -654,7 +677,7 @@ fn bench(s: &str) -> Option<(Bench, usize)> {
     };
     // The temporary section of the 1900s and the special sub-sections of the 1920s.
     static TEMPORARY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:\d{1,2}\s*\S{0,3}\s*)?(?:s(?:ous)?\.?\s*-?\s*)?s[eéo][ce][tl]\S*\s+(?:temp\S*(?:\s+(?:du\s+)?cont\S*)?|sp[ée][ce]\S*(?:,?\s+si[ée]geant\s+en\s+s[ée]ance\s+publique)?)")
+        Regex::new(r"(?i)^(?:\d{1,2}\s*\S{0,3}\s*)?(?:s(?:ous)?\.?\s*-?\s*)?s[eéo][ce][tl]\S*\s+(?:temp\S*(?:\s+(?:du\s+)?cont\S*)?|sp[ée][ce]\S*(?:\s+pl[ée]n\S*)?(?:,?\s+si[ée]geant\s+en\s+s[ée]ance\s+publique)?)")
             .expect("regex")
     });
     let formation = |m: regex::Match<'_>, f: Option<String>| Some((Bench::Formation(f), m.end()));
@@ -689,6 +712,44 @@ fn bench(s: &str) -> Option<(Bench, usize)> {
         return formation(c.get(0).expect("match"), Some(f));
     }
     UNREAD.find(s).and_then(|m| formation(m, None))
+}
+
+/// Before 1848 the Recueil sets old-style figures, which the OCR reads as letters: `48g4`, `3o`,
+/// `i5`, `1S21`, `Io,544`. A word holding a digit and only such letters is read back as figures,
+/// and the marks the OCR strews around a head's dashes, `-^-`, `\u{2014}:`, `- \u{2014}`, are dropped.
+fn old_era_text(text: &str) -> String {
+    static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"\b[\doOilIgyî]*\d[\doOilIgyî]*\b|\b1S\d\d\b|\b(?P<day>[oilIgy]{{1,2}})(?P<month>\s*{MONTH})|\((?P<thousands>[oOilIî]{{1,2}})(?P<rest>[,.]\s?\d)"
+        ))
+        .expect("regex")
+    });
+    static DASH_NOISE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:-[\^r]-|\s\^\s|[\x{2014}\x{2013}]\s*(?:[:,;^■]+|r\b)|['*:,;^■]+\s*[\x{2014}\x{2013}]|-\s*[\x{2014}\x{2013}])")
+            .expect("regex")
+    });
+    static DOUBLE_OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\s+\(").expect("regex"));
+    let figures = |s: &str| {
+        s.chars()
+            .map(|ch| match ch {
+                'o' | 'O' => '0',
+                'i' | 'l' | 'I' | 'î' => '1',
+                'g' => '9',
+                'y' => '7',
+                'S' => '8',
+                ch => ch,
+            })
+            .collect::<String>()
+    };
+    let read = FIGURES.replace_all(text, |c: &regex::Captures<'_>| {
+        match (c.name("day"), c.name("month"), c.name("thousands")) {
+            (Some(d), Some(m), _) => figures(d.as_str()) + m.as_str(),
+            (_, _, Some(k)) => format!("({}{}", figures(k.as_str()), &c["rest"]),
+            _ => figures(&c[0]),
+        }
+    });
+    let read = DOUBLE_OPEN.replace_all(&read, "(");
+    DASH_NOISE.replace_all(&read, "\u{2014}").into_owned()
 }
 
 fn split_numbers(raw: &str) -> Vec<String> {
@@ -1116,6 +1177,153 @@ mod tests {
                     s("Chovin, c. MM. de Montluc, préfet")
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn the_old_style_figures_of_the_1820s_are_read_back_from_the_letters_the_ocr_gives() {
+        let views = vec![view(
+            "41",
+            "",
+            "COMMUNES. \u{2014} AUTORISATION DE PLAIDER.\n\
+             (48g4. \u{2014} i5 juin 1821. \u{2014} La ville de Metz. )\n\
+             LOUIS, etc. \u{2014} Vu la requ\u{ea}te du 28 d\u{e9}cemb. 182o ; Art. i.er L'arr\u{ea}t\u{e9} est annul\u{e9}.\n\
+             M. Villemain, m. des req., rap. \u{2014} M.e Marie, avocat.\n\
+             COMPTABLE. \u{2014} R\u{c9}CLAMATIONS.\n\
+             (5oo5. \u{2014} 3o mai 1821. \u{2014} Alix c. le Ministre de la guerre. ) Vu ;... (Rejet).\n\
+             (4727.\u{2014}: 5o mai 1S21.\u{2014} Le baron de Gschray.) Vu ;... (Rejet).\n\
+             (5757. \u{2014} 22 janvier 1825. \u{2014} Peytavin c. Peytavin.) Vu ;... (Rejet).\n\
+             (6564. \u{2014} ig janvier 1823. -r- De Corneille.) Vu ;... (Rejet).",
+        )];
+        let ds = lebon_decisions(&views, 1822);
+        let got: Vec<_> = ds
+            .iter()
+            .map(|d| (d.date.as_str(), d.numbers.join(","), d.name.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1821-06-15", "4894".to_string(), Some("La ville de Metz")),
+                (
+                    "1821-05-30",
+                    "5005".to_string(),
+                    Some("Alix c. le Ministre de la guerre")
+                ),
+                (
+                    "1821-05-30",
+                    "4727".to_string(),
+                    Some("Le baron de Gschray")
+                ),
+                (
+                    "1823-01-22",
+                    "5757".to_string(),
+                    Some("Peytavin c. Peytavin")
+                ),
+                ("1823-01-19", "6564".to_string(), Some("De Corneille")),
+            ]
+        );
+        assert!(ds[0].text.contains("1820"));
+        assert_eq!(
+            ds[1].abstract_text,
+            "COMPTABLE. \u{2014} R\u{c9}CLAMATIONS."
+        );
+    }
+
+    #[test]
+    fn a_head_of_the_1830s_reads_through_lettered_thousands_a_doubled_paren_a_hyphen_and_a_line_break(
+    ) {
+        let views = vec![view(
+            "88",
+            "",
+            "PENSIONS. \u{2014} D\u{c9}LAI. \u{2014} R\u{e9}s. n\u{e9}g. (2)\n\
+             (10,474- \u{2014} 24 janvier 1834. \u{2014} Frantz.) Vu ;... (Rejet).\n\
+             FORETS. \u{2014} Rés. aff. (Io,544. - 9 mai 1834. \u{2014} Lafond.) Vu ;... (Rejet).\n\
+             M\u{c9}DECINS. \u{2014} Rés. aff. (1) ( (10,948.\u{2014}3 janvier 1834.-Fouquet.) Vu ;... (Rejet).\n\
+             GARDE NATIONALE. (IO,838.\u{2014} 25 juillet 1834. - de Vaulchier c. le\nministre.) Vu ;... (Rejet).",
+        )];
+        let got: Vec<_> = lebon_decisions(&views, 1834)
+            .into_iter()
+            .map(|d| (d.date, d.numbers.join(","), d.name))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1834-01-24", "10474", "Frantz"),
+                ("1834-05-09", "10544", "Lafond"),
+                ("1834-01-03", "10948", "Fouquet"),
+                ("1834-07-25", "10838", "de Vaulchier c. le ministre"),
+            ]
+            .map(|(d, n, name)| (d.to_string(), n.to_string(), Some(name.to_string())))
+        );
+    }
+
+    #[test]
+    fn a_day_read_with_a_5_for_its_3_and_dockets_joined_by_a_dash_still_open_a_head() {
+        let views = vec![view(
+            "209",
+            "CONTRIBUTIONS DIRECTES. \u{2014} 31 MARS 1849.",
+            "Rés. nég.\n(191. \u{2014} 51 mars 1849. \u{2014} Roland.)\nAU NOM DU PEUPLE FRANÇAIS, Vu ;... (Rejet).\n\
+             Rés. aff.\n(20,427\u{2014}20,487. \u{2014} 21 juillet 1849. \u{2014} Thibaut.)\nAU NOM DU PEUPLE FRANÇAIS, Vu ;... (Rejet).\n\
+             Rés. aff.\n(20,255. \u{2014} 20,454. \u{2014} 5 février 1849. \u{2014} De la Barthe et consorts.)\nAU NOM DU PEUPLE FRANÇAIS, Vu ;... (Rejet).",
+        )];
+        let got: Vec<_> = lebon_decisions(&views, 1849)
+            .into_iter()
+            .map(|d| (d.date, d.numbers.join(","), d.name))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1849-03-31", "", "Roland"),
+                ("1849-07-21", "20427,20487", "Thibaut"),
+                ("1849-02-05", "20255,20454", "De la Barthe et consorts"),
+            ]
+            .map(|(d, n, name)| (d.to_string(), n.to_string(), Some(name.to_string())))
+        );
+    }
+
+    #[test]
+    fn a_public_or_plenary_sitting_is_read_as_the_formation_not_as_the_parties() {
+        let views = vec![view(
+            "595",
+            "COMMUNES. \u{2014} 17 JUIN 1932.",
+            "POLICE RURALE. (17juin. \u{2014} Ass. publ. \u{2014} 12.045. Ville de Castelnaudary. MM. Laroque, rapp.) Vu ;... (Annulation).\n\
+             ÉLECTIONS. (13 févr. \u{2014} Assemblée publique. \u{2014} 10.714. Sieur Lancre. . MM. Sauvel, rapp.) Vu ;... (Rejet).\n\
+             PENSIONS. (22 mars. \u{2014} C. S. C. P. (plénière). \u{2014}3.340. Sieur Griveaud. MM. Elise, rapp.) Vu ;... (Rejet).\n\
+             IMPÔTS. (7 juill. \u{2014} Sect. spéc. plén. \u{2014} 89.261. Ministre des Finances c. Dame Bergerot. \u{2014} MM. Le Gouix, rapp.) Vu ;... (Rejet).",
+        )];
+        let got: Vec<_> = lebon_decisions(&views, 1932)
+            .into_iter()
+            .map(|d| (d.date, d.numbers.join(","), d.formation, d.name))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    "1932-06-17",
+                    "12045",
+                    Some("Assemblée"),
+                    "Ville de Castelnaudary"
+                ),
+                ("1932-02-13", "10714", Some("Assemblée"), "Sieur Lancre"),
+                (
+                    "1932-03-22",
+                    "3340",
+                    Some("Commission spéciale de cassation des pensions"),
+                    "Sieur Griveaud"
+                ),
+                (
+                    "1932-07-07",
+                    "89261",
+                    None,
+                    "Ministre des Finances c. Dame Bergerot"
+                ),
+            ]
+            .map(|(d, n, f, name)| (
+                d.to_string(),
+                n.to_string(),
+                f.map(str::to_string),
+                Some(name.to_string())
+            ))
         );
     }
 

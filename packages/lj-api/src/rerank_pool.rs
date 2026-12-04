@@ -1,5 +1,5 @@
-//! The rerank's keys, grouped by the account whose rate limit they share, one lane
-//! each: a search is admitted whole on a lane with room, or goes without the rerank.
+//! The rerank's keys, one lane per account: a search is admitted whole on a lane with
+//! room, or goes without the rerank.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};

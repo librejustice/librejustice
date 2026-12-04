@@ -20,8 +20,9 @@ use leptos_meta::{Meta, Script, Title};
 use leptos_router::components::A;
 use lj_dtos::{
     Applicability, ApplicabilityStatus, ArticleModification, ArticleNeighbor, CoCitedArticle,
-    LawArticleResponse, LawArticleVersion, LinkedTextRef, ModificationItem, PlaceGroup, PlaceNode,
-    PlaceRef, ReadablePlace, StateElsewhere, UndeterminedReason, DEFAULT_READER_PLACE,
+    LawArticleResponse, LawArticleVersion, LegislativeRef, LinkedTextRef, ModificationItem,
+    PlaceGroup, PlaceNode, PlaceRef, ReadablePlace, StateElsewhere, UndeterminedReason,
+    DEFAULT_READER_PLACE,
 };
 
 use actions::ArticleActions;
@@ -1230,11 +1231,9 @@ fn modification_item(item: ModificationItem) -> AnyView {
     }
 }
 
-/// Accordéon « Travaux parlementaires » : une ligne par loi modificatrice de
-/// l'article, lien externe composé vers la page Légifrance de la loi au JO
-/// (bloc « Travaux préparatoires » + dossiers législatifs). Rien si aucune loi
-/// modificatrice.
-fn travaux_section(refs: Vec<LinkedTextRef>) -> Option<AnyView> {
+/// The « Travaux parlementaires » accordion: each law that changed the article, linked to
+/// its dossier's page here, else to its page in the JO on Légifrance. Nothing with no law.
+fn travaux_section(refs: Vec<LegislativeRef>) -> Option<AnyView> {
     if refs.is_empty() {
         return None;
     }
@@ -1243,10 +1242,18 @@ fn travaux_section(refs: Vec<LinkedTextRef>) -> Option<AnyView> {
     let items = refs
         .into_iter()
         .map(|r| {
-            view! {
-                <li class="text-sm leading-relaxed">
+            let href = r.href;
+            let link = match href.starts_with('/') {
+                true => view! {
+                    <A href=href attr:class="text-[var(--color-accent)] no-underline hover:underline">
+                        {r.label}
+                    </A>
+                    <span class="text-[var(--color-ink-subtle)]">{ui.law_dossier}</span>
+                }
+                .into_any(),
+                false => view! {
                     <a
-                        href=r.href.unwrap_or_default()
+                        href=href
                         rel="external noopener"
                         target="_blank"
                         class="text-[var(--color-accent)] no-underline hover:underline"
@@ -1254,8 +1261,10 @@ fn travaux_section(refs: Vec<LinkedTextRef>) -> Option<AnyView> {
                         {r.label}
                     </a>
                     <span class="text-[var(--color-ink-subtle)]">{ui.preparatory_work}</span>
-                </li>
-            }
+                }
+                .into_any(),
+            };
+            view! { <li class="text-sm leading-relaxed">{link}</li> }
         })
         .collect_view();
     Some(

@@ -29,8 +29,7 @@ const EDITION: Edition = Edition {
 };
 /// A scan's page carries 1 to 3 characters of text layer; a typeset page, 1,400 to 3,900.
 const LAYER_PAGE_CHARS: usize = 200;
-/// Issues read at once: their files come one at a time through the site's pace, and the OCR
-/// shares their pages among the pool's accounts.
+/// Issues read at once, their files one at a time through the site's pace.
 const IN_FLIGHT: usize = 12;
 
 /// The countries whose Secrétariat général du gouvernement serves its journal on this CMS.
@@ -582,11 +581,11 @@ pub async fn sync_jo_sgg(a: JoSggArgs) -> Result<()> {
                 continue;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::spent) => {
-                tracing::warn!(issue = issue.key(), error = %e, "jo-sgg: every Vibe key refused, stopping");
+                tracing::warn!(issue = issue.key(), error = %e, "jo-sgg: every OCR key refused, stopping");
                 break;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::refused) => {
-                tracing::warn!(issue = issue.key(), error = %e, "jo-sgg: a Vibe key refused, the issue left for a later run");
+                tracing::warn!(issue = issue.key(), error = %e, "jo-sgg: an OCR key refused, the issue left for a later run");
                 unread += 1;
                 continue;
             }

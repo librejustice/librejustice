@@ -67,7 +67,7 @@ impl CceClient {
     pub fn new(proxy: &str, pace: Duration) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "rvv-cce.be is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

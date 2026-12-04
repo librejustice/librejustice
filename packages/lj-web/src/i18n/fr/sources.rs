@@ -287,6 +287,18 @@ pub const SOURCES: SourcesUi = SourcesUi {
             Text(", avec la source et la date de dernière mise à jour."),
         ],
     },
+    ctn: SourceCopy {
+        title: "Code du travail numérique, réponses et fiches",
+        body: &[
+            &[
+                Text("LibreJustice reprend les réponses et les fiches du Code du travail numérique, le site du ministère du Travail."),
+            ],
+        ],
+        reuse: &[
+            Link(LICENCE_OUVERTE, "Licence Ouverte 2.0"),
+            Text(", avec la source et la date de dernière mise à jour."),
+        ],
+    },
     fedlex: SourceCopy {
         title: "Fedlex, droit fédéral suisse",
         body: &[
@@ -783,7 +795,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Gallica, Recueil des arrêts du Conseil d'État",
         body: &[
             &[
-                Text("Gallica, la bibliothèque numérique de la Bibliothèque nationale de France, diffuse les volumes du Recueil des arrêts du Conseil d'État, dit Recueil Lebon, de 1848 à 1954. LibreJustice découpe le texte que Gallica a reconnu sur leurs pages en décisions du Conseil d'État et du Tribunal des conflits, avec leur numéro, leur date, leur formation et la page du Recueil."),
+                Text("Gallica, la bibliothèque numérique de la Bibliothèque nationale de France, diffuse les volumes du Recueil des arrêts du Conseil d'État, dit Recueil Lebon, de 1821 à 1954. LibreJustice découpe le texte reconnu sur leurs pages en décisions du Conseil d'État et du Tribunal des conflits, avec leur numéro, leur date, leur formation et la page du Recueil."),
             ],
         ],
         reuse: &[
@@ -796,7 +808,7 @@ pub const SOURCES: SourcesUi = SourcesUi {
         title: "Revue générale du droit",
         body: &[
             &[
-                Text("La Revue générale du droit publie en ligne des décisions du Conseil d'État et du Tribunal des conflits, du XIXe siècle à nos jours, sous le nom par lequel on les cite. LibreJustice en reprend le texte et ce nom."),
+                Text("La Revue générale du droit publie en ligne des décisions du Conseil d'État et du Tribunal des conflits, du XIXe siècle à nos jours."),
             ],
         ],
         reuse: &[],

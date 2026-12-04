@@ -26,7 +26,7 @@ use super::batch::drain_batch;
 use super::europe::europe_pool;
 use super::{content_checksum, generate_public_id, Candidate, IngestCounts, IngestMode, WriteMode};
 
-/// The daily run sends no request past this, about 120 at the site's pace.
+/// The daily run sends no request past this.
 const BUDGET: Duration = Duration::from_secs(1_200);
 const BATCH: usize = 50;
 

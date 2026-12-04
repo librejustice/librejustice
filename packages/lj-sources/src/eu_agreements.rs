@@ -1,4 +1,4 @@
-//! The Union's international agreements from CELLAR, through the egress proxy: the `2yyyyA…`
+//! The Union's international agreements from CELLAR: the `2yyyyA…`
 //! CELEX works with their signature day and French title, and the French text of each.
 
 use serde::Deserialize;

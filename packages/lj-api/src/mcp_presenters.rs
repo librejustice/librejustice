@@ -287,7 +287,19 @@ pub struct McpLawArticle {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub modified_by: Vec<lj_dtos::LinkedTextRef>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub legislative_history: Vec<lj_dtos::LinkedTextRef>,
+    pub legislative_history: Vec<McpLegislativeRef>,
+}
+
+/// A law and its dossier: `source_url` is the law on Légifrance when `href` leads to the dossier.
+#[derive(Debug, Clone, Serialize)]
+pub struct McpLegislativeRef {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -765,7 +777,16 @@ pub fn present_law_article(article: &LawArticleResponse, web_base_url: &str) -> 
         omitted: None,
         commentaries: article.commentaires.clone(),
         modified_by: article.modified_by.clone(),
-        legislative_history: article.travaux_parlementaires.clone(),
+        legislative_history: article
+            .travaux_parlementaires
+            .iter()
+            .map(|r| McpLegislativeRef {
+                label: r.label.clone(),
+                href: Some(absolute(web_base_url, &r.href)),
+                date: r.date.clone(),
+                source_url: r.source_url.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -795,8 +816,182 @@ pub fn present_law_text(summary: &lj_dtos::LawCodeSummary, web_base_url: &str) -
         omitted: None,
         commentaries: summary.commentaires.clone(),
         modified_by: Vec::new(),
-        legislative_history: Vec::new(),
+        legislative_history: absolute_refs(&summary.dossiers, web_base_url),
     }
+}
+
+fn absolute_refs(refs: &[lj_dtos::LinkedTextRef], web_base_url: &str) -> Vec<McpLegislativeRef> {
+    refs.iter()
+        .map(|r| McpLegislativeRef {
+            label: r.label.clone(),
+            href: r.href.as_deref().map(|h| absolute(web_base_url, h)),
+            date: r.date.clone(),
+            source_url: None,
+        })
+        .collect()
+}
+
+/// A legislative dossier: its procedure as text, a line per act with its documents' `url`, the
+/// law it gave in `legislative_history`.
+pub fn present_parliament_dossier(
+    dossier: &lj_dtos::ParliamentDossier,
+    web_base_url: &str,
+) -> McpLawArticle {
+    let link = |r: &lj_dtos::LinkedTextRef| match &r.href {
+        Some(href) => format!("[{}]({})", r.label, absolute(web_base_url, href)),
+        None => r.label.clone(),
+    };
+    let line = |date: Option<&String>, until: Option<&String>, body: String| match (date, until) {
+        (Some(d), Some(u)) => format!("\n- {d}/{u} · {body}"),
+        (Some(d), None) => format!("\n- {d} · {body}"),
+        _ => format!("\n- {body}"),
+    };
+    let mut text = [Some(&dossier.kind_label), dossier.period.as_ref()]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    for stage in &dossier.stages {
+        text.push_str(&format!("\n\n## {}\n", stage.label));
+        if let Some(people) = &stage.people {
+            text.push_str(&format!("\n{people}\n"));
+        }
+        for step in &stage.steps {
+            let documents: Vec<String> = step.documents.iter().map(link).collect();
+            let body = match (documents.is_empty(), &step.note) {
+                (true, note) => note.clone().unwrap_or_default(),
+                (false, Some(note)) => format!("{} ({note})", documents.join(", ")),
+                (false, None) => documents.join(", "),
+            };
+            text.push_str(&line(step.date.as_ref(), step.until.as_ref(), body));
+        }
+    }
+    if !dossier.documents.is_empty() {
+        text.push_str("\n\n## Documents\n");
+        for d in &dossier.documents {
+            text.push_str(&line(d.date.as_ref(), None, link(d)));
+        }
+    }
+    McpLawArticle {
+        title: dossier.title.clone(),
+        url: format!("{web_base_url}{}", lj_vocab::norm_path("FR", &dossier.slug)),
+        code: dossier.slug.clone(),
+        number: None,
+        date: dossier.opened.clone(),
+        status: Some(dossier.state_label.clone()),
+        valid_from: None,
+        valid_to: None,
+        text: Some(text),
+        source_url: None,
+        note: None,
+        section: None,
+        versions: Vec::new(),
+        article_count: None,
+        articles: Vec::new(),
+        omitted: None,
+        commentaries: Vec::new(),
+        modified_by: Vec::new(),
+        legislative_history: absolute_refs(dossier.law.as_slice(), web_base_url),
+    }
+}
+
+/// A parliamentary document: whole under the reading bounds, else its passages' index, each read
+/// alone from its `url`; `passage` names the one asked by its anchor.
+pub fn present_parliament_document(
+    doc: &lj_dtos::ParliamentDocument,
+    passage: Option<i32>,
+    web_base_url: &str,
+) -> Option<McpLawArticle> {
+    let url = format!("{web_base_url}{}", lj_vocab::norm_path("FR", &doc.slug));
+    let read = |p: &lj_dtos::ParliamentPassage| {
+        let mut out = String::new();
+        if let Some(label) = &p.label {
+            out.push_str(label);
+            out.push('\n');
+        }
+        out.push_str(&p.text);
+        out
+    };
+    let bytes: usize = doc.passages.iter().map(|p| p.text.len()).sum();
+    let whole = doc.passages.len() <= lj_dtos::INLINE_READING_MAX
+        && bytes <= lj_dtos::INLINE_READING_MAX_BYTES;
+    let (url, text, articles) = match passage {
+        Some(rank) => {
+            let p = doc.passages.iter().find(|p| p.rank == rank)?;
+            let text = match &p.heading {
+                Some(heading) => format!("## {heading}\n\n{}", read(p)),
+                None => read(p),
+            };
+            (format!("{url}#p{rank}"), Some(text), Vec::new())
+        }
+        None if whole => {
+            let mut text = String::new();
+            let mut heading = None;
+            for p in &doc.passages {
+                if p.heading.is_some() && p.heading != heading {
+                    heading = p.heading.clone();
+                    text.push_str(&format!(
+                        "\n## {}\n\n",
+                        heading.as_deref().unwrap_or_default()
+                    ));
+                }
+                let body = read(p);
+                if !body.is_empty() {
+                    text.push_str(&body);
+                    text.push_str("\n\n");
+                }
+            }
+            (url, Some(text.trim().to_string()), Vec::new())
+        }
+        None => {
+            let articles = doc
+                .passages
+                .iter()
+                .map(|p| McpLawTocEntry {
+                    kind: "section",
+                    number: p
+                        .label
+                        .clone()
+                        .or_else(|| p.heading.clone())
+                        .unwrap_or_else(|| format!("p{}", p.rank)),
+                    url: format!("{url}#p{}", p.rank),
+                    section: p.heading.clone(),
+                    text: None,
+                })
+                .collect();
+            (url, None, articles)
+        }
+    };
+    Some(McpLawArticle {
+        title: doc.title.clone(),
+        url,
+        code: doc.slug.clone(),
+        number: None,
+        date: doc.dated.clone(),
+        status: doc.fate.clone(),
+        valid_from: None,
+        valid_to: None,
+        text,
+        source_url: doc.source_url.clone(),
+        note: None,
+        section: None,
+        versions: Vec::new(),
+        article_count: Some(doc.passages.len() as i64),
+        articles,
+        omitted: None,
+        commentaries: Vec::new(),
+        modified_by: Vec::new(),
+        legislative_history: absolute_refs(
+            &doc.dossier
+                .iter()
+                .filter(|d| d.href.is_some())
+                .chain(&doc.law)
+                .cloned()
+                .collect::<Vec<_>>(),
+            web_base_url,
+        ),
+    })
 }
 
 /// `url` is passed back to `get_norm`.
@@ -900,7 +1095,7 @@ pub fn present_law_text_root(
         omitted: (omitted > 0).then_some(omitted),
         commentaries: summary.commentaires.clone(),
         modified_by: Vec::new(),
-        legislative_history: Vec::new(),
+        legislative_history: absolute_refs(&summary.dossiers, web_base_url),
     }
 }
 
@@ -975,7 +1170,13 @@ pub fn present_law_search(
             .iter()
             .map(|h| McpLawSearchHit {
                 title: law_article_title(&h.num, Some(&h.code_title)),
-                url: law_url(web_base_url, &h.jurisdiction, &h.code, &h.num_key),
+                url: match &h.anchor {
+                    Some(anchor) => format!(
+                        "{}#{anchor}",
+                        law_url(web_base_url, &h.jurisdiction, &h.code, &h.num_key)
+                    ),
+                    None => law_url(web_base_url, &h.jurisdiction, &h.code, &h.num_key),
+                },
                 snippet: h.snippet.clone(),
                 title_path: h.titre_path.clone(),
                 source: h.source.clone(),
@@ -2053,6 +2254,7 @@ mod tests {
                 date_debut: None,
                 valid_from: Some("2020-01-01".into()),
                 valid_to: None,
+                anchor: None,
             }],
             served: 1,
             total: Some(1),
@@ -2118,6 +2320,7 @@ mod tests {
                 date_debut: None,
                 valid_from: Some("2026-08-26".into()),
                 valid_to: None,
+                anchor: None,
             }],
             served: 59,
             total: Some(59),
@@ -2464,6 +2667,7 @@ mod tests {
             publication: None,
             notice: None,
             companions: Vec::new(),
+            dossiers: Vec::new(),
         }
     }
 

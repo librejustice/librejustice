@@ -1,4 +1,4 @@
-//! The CADA's avis through the egress proxy: its data.gouv file and the pages of cada.fr.
+//! The CADA's avis: its data.gouv file and the pages of cada.fr.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ impl CadaClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "cada.fr is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         let http = reqwest::Client::builder()

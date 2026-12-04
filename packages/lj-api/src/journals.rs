@@ -26,12 +26,13 @@ use lj_store::repository::{
     AnnonceAxe, AnnonceFiltre, AnnonceOrdre, AnnonceRow, DecisionRepository, EntityAnnonceRow,
 };
 use lj_vocab::{
-    zone_est_departement, JOURNAL_FOND_BODACC, JOURNAL_FOND_JO, JOURNAL_FOND_JOAFE,
-    JOURNAL_FOND_MARCHE, JOURNAL_FOND_RAA, ZONE_EU, ZONE_FRANCE, ZONE_SANS,
+    zone_est_departement, JOURNAL_FOND_ACTES, JOURNAL_FOND_BODACC, JOURNAL_FOND_JO,
+    JOURNAL_FOND_JOAFE, JOURNAL_FOND_MARCHE, JOURNAL_FOND_RAA, ZONE_EU, ZONE_FRANCE, ZONE_SANS,
 };
 use tracing::instrument;
 
 use crate::error::{ApiError, Result};
+use crate::journals_actes;
 use crate::journals_bodacc;
 use crate::journals_jo;
 use crate::journals_joafe;
@@ -70,12 +71,13 @@ fn cache_key(req: &JournalSearchRequest) -> String {
 
 /// Les fonds du pot, dans l'ordre d'affichage — et la liste des jetons `fond`
 /// que la frontière HTTP accepte.
-pub const FONDS: [&str; 5] = [
+pub const FONDS: [&str; 6] = [
     JOURNAL_FOND_MARCHE,
     JOURNAL_FOND_BODACC,
     JOURNAL_FOND_JOAFE,
     JOURNAL_FOND_JO,
     JOURNAL_FOND_RAA,
+    JOURNAL_FOND_ACTES,
 ];
 
 /// Lignes montrées par fond quand plusieurs fonds répondent.
@@ -102,7 +104,9 @@ fn fonds_actifs(req: &JournalSearchRequest) -> Vec<&'static str> {
     if req.fond.is_empty() {
         let question = req.q.as_deref().is_some_and(|q| !q.trim().is_empty());
         return ouverts
-            .filter(|f| question || !matches!(*f, JOURNAL_FOND_JO | JOURNAL_FOND_RAA))
+            .filter(|f| {
+                question || !matches!(*f, JOURNAL_FOND_JO | JOURNAL_FOND_RAA | JOURNAL_FOND_ACTES)
+            })
             .collect();
     }
     ouverts
@@ -213,6 +217,9 @@ async fn page_fond(
     if fond == JOURNAL_FOND_RAA {
         return journals_raa::page(state, req, avec_hits).await;
     }
+    if fond == JOURNAL_FOND_ACTES {
+        return journals_actes::page(state, req, avec_hits).await;
+    }
     let filtre = filtre_from(req, fond);
     let conn = state.pool.get().await?;
     let repo = DecisionRepository::new(&conn);
@@ -258,6 +265,7 @@ async fn axes_propres(
         JOURNAL_FOND_JOAFE => journals_joafe::axes(state, req).await,
         JOURNAL_FOND_JO => journals_jo::axes(state, req, journals).await,
         JOURNAL_FOND_RAA => journals_raa::axes(state, req).await,
+        JOURNAL_FOND_ACTES => journals_actes::axes(state, req).await,
         stocke => axes_stockes(state, req, stocke).await,
     };
     propres.unwrap_or_else(|e| {

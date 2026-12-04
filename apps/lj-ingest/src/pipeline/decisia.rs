@@ -26,7 +26,7 @@ use super::{
     BATCH_SIZE,
 };
 
-/// No request leaves past this, fifty-two at the sites' pace.
+/// No request leaves past this.
 const BUDGET: Duration = Duration::from_secs(1_560);
 
 #[derive(Debug, Clone, Copy)]

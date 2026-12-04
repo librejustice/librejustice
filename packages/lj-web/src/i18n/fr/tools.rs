@@ -23,7 +23,7 @@ pub const TOOLS: ToolsUi = ToolsUi {
     },
     quantum: ToolCopy {
         title: "Préjudice corporel en France",
-        body: "Les sommes que les juridictions françaises allouent pour chaque poste du préjudice corporel, relevées dans le texte des décisions, avec leurs médianes et leurs quartiles par âge, taux, juridiction ou année.",
+        body: "Combien les juridictions accordent pour chaque préjudice, d'après leurs décisions.",
     },
     contribute: ToolCopy {
         title: "Verser une décision",

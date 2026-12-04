@@ -715,10 +715,10 @@ pub(crate) fn budget_cost(req: &SearchRequest) -> crate::ratelimit::Cost {
     }
 }
 
-/// The content mode, and a card above it when the query designates a decision.
-/// A designation cited with its court is the reference, as are a court and a
-/// day alone; a designation that consumes the query leaves nothing for the
-/// ANN: lexical.
+/// The content mode, and a card above it when the query designates a decision
+/// or writes a court beside a day. A designation cited with its court is the
+/// reference, as are a court and a day alone; a designation that consumes the
+/// query leaves nothing for the ANN: lexical.
 fn resolve_content(
     query: &str,
     designation: Option<Designation>,
@@ -728,6 +728,12 @@ fn resolve_content(
     let boolean = has_boolean_operator(query);
     match designation {
         None if !boolean && lj_core::citation::cites_a_day(query, seats) => Resolution::Reference,
+        None if !boolean && lexical && lj_core::citation::cites_a_court_day(query) => {
+            Resolution::LexicalWithCard
+        }
+        None if !boolean && lj_core::citation::cites_a_court_day(query) => {
+            Resolution::SemanticWithCard
+        }
         None if lexical => Resolution::Lexical,
         None => Resolution::Semantic,
         Some(d) if !boolean && d.cited(query, seats) => Resolution::Reference,
@@ -746,9 +752,9 @@ async fn designation(state: &AppState, query: &str) -> Result<Option<Designation
     let refs = crate::referential::referential(state).await?;
     let folded = lj_core::case_names::case_name_key(query);
     let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
-    let (distinctive, designates) = lj_core::citation::distinctive_words(&words, refs.seat_words());
-    let seated = lj_core::citation::strip_court(&words)
-        .is_some_and(|(kind, rest)| refs.seats_court(kind, &rest));
+    let (distinctive, designates) =
+        lj_core::citation::distinctive_words(&words, refs.name_seats(&words));
+    let seated = refs.seats_court(&words);
     if distinctive.is_empty() && seated {
         return Ok(None);
     }
@@ -762,7 +768,11 @@ async fn designation(state: &AppState, query: &str) -> Result<Option<Designation
             covered: distinctive.iter().map(|w| w.to_string()).collect(),
         }));
     }
-    let keys = lj_core::case_names::candidate_keys(query);
+    let day = lj_core::citation::query_day_words(query);
+    let keys: Vec<String> = lj_core::case_names::candidate_keys(query)
+        .into_iter()
+        .filter(|k| !k.split(' ').all(|w| day.iter().any(|d| d == w)))
+        .collect();
     if !refs.names_a_case(&keys) {
         return Ok(None);
     }
@@ -834,12 +844,12 @@ async fn retrieve(
         return Ok((empty, mode));
     }
     let mut retrieval = match mode {
-        QueryMode::Reference => retrieve_reference(state, req, leg_limit).await?,
+        QueryMode::Reference => retrieve_reference(state, req, leg_limit, false).await?,
         QueryMode::Hybrid => retrieve_hybrid(state, req, leg_limit, vchord_probes).await?,
         _ => retrieve_boolean(state, req, leg_limit).await?,
     };
     if resolution.with_card() {
-        let card = retrieve_reference(state, req, leg_limit).await?;
+        let card = retrieve_reference(state, req, leg_limit, true).await?;
         if retrieval.fused.is_empty() && !card.fused.is_empty() {
             return Ok((card, QueryMode::Reference));
         }
@@ -861,7 +871,7 @@ async fn reference_keys(state: &AppState, req: &SearchRequest) -> Result<Referen
         return Ok(ReferenceKeys {
             numbers,
             eclis,
-            bearers: Vec::new(),
+            ..ReferenceKeys::default()
         });
     }
     Ok(match designation(state, &req.query).await? {
@@ -878,8 +888,8 @@ async fn reference_keys(state: &AppState, req: &SearchRequest) -> Result<Referen
 fn written_citation(refs: &crate::referential::Referential, query: &str) -> Written {
     let folded = lj_core::case_names::case_name_key(query);
     let words: Vec<&str> = folded.split(' ').collect();
-    let (kind, code) = match lj_core::citation::strip_court(&words) {
-        Some((kind, rest)) => (Some(kind), refs.court_code(kind, &rest)),
+    let (kind, code) = match refs.written_court(&words) {
+        Some((kind, code)) => (Some(kind), code),
         None => (None, None),
     };
     Written {
@@ -887,6 +897,18 @@ fn written_citation(refs: &crate::referential::Referential, query: &str) -> Writ
         code,
         day: lj_core::citation::query_day(query),
     }
+}
+
+/// The words a citation writes beside its court and its day: the name of an
+/// unnamed decision, or the subject it is known by.
+fn written_words(refs: &crate::referential::Referential, query: &str) -> Vec<String> {
+    let folded = lj_core::case_names::case_name_key(query);
+    let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
+    lj_core::citation::distinctive_words(&words, refs.name_seats(&words))
+        .0
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 /// The request the title leg of a reference runs: the court and the day the
@@ -926,6 +948,7 @@ async fn retrieve_reference(
     state: &AppState,
     req: &SearchRequest,
     leg_limit: i64,
+    card: bool,
 ) -> Result<Retrieval> {
     let reference = reference_keys(state, req).await?;
     let designated = reference.bearers.is_empty()
@@ -935,18 +958,45 @@ async fn retrieve_reference(
         true => (req.clone(), written_citation(&refs, &req.query)),
         false => (title_request(&refs, req), Written::default()),
     };
+    let words = ReferenceKeys {
+        words: match !designated && leg_req.date_from != req.date_from {
+            true => written_words(&refs, &req.query),
+            false => Vec::new(),
+        },
+        ..ReferenceKeys::default()
+    };
+    let day = ReferenceKeys::default();
+    let whole_day = (!card).then_some(&day);
+    // A name's bearers of another day, homonyms often, leave the written day's decision to
+    // its words; words the day holds nowhere leave its whole list, which no card shows.
+    let legs: Vec<&ReferenceKeys> = match (words.words.is_empty(), reference.bearers.is_empty()) {
+        (true, _) => vec![&reference],
+        (false, true) => [Some(&words), whole_day].into_iter().flatten().collect(),
+        (false, false) => [Some(&reference), Some(&words), whole_day]
+            .into_iter()
+            .flatten()
+            .collect(),
+    };
     let conn = client(state).await?;
-    let hits = reference_leg(&conn, &leg_req, &reference, &written, leg_limit)
-        .await
-        .map_err(ApiError::Store)?;
+    let (mut keys, mut hits) = (&reference, Vec::new());
+    for leg in legs {
+        keys = leg;
+        hits = reference_leg(&conn, &leg_req, keys, &written, leg_limit)
+            .await
+            .map_err(ApiError::Store)?;
+        if !hits.is_empty() {
+            break;
+        }
+    }
     let fused: Vec<(i64, f64, LegHit)> = hits
         .into_iter()
         .map(|(d, s)| (d, s, LegHit::synthetic_title_only(d)))
         .collect();
-    // Every bearer of a key or a name is an answer, not a tail: only the title alone has one to cut.
-    let fused = match designated || !reference.bearers.is_empty() {
-        true => fused,
-        false => truncate_fused(fused),
+    // Only the title alone has a tail to cut: a bearer of a key, a name or the words is an answer.
+    let title_alone = !designated && keys.bearers.is_empty() && keys.words.is_empty();
+    let fused = match title_alone {
+        true => truncate_fused(fused),
+        false => fused,
     };
     Ok(Retrieval {
         fused,
@@ -1146,8 +1196,8 @@ pub(crate) fn reranks(mode: QueryMode) -> bool {
 
 /// The LLM order of the top [`RERANK_K`] when the AI mode applies, else `None` and
 /// the RRF order. `None` too when the served mode is not hybrid ([`reranks`]), the
-/// sort is not relevance, fewer than three hits carry a summary, no account of the
-/// rerank pool has room, the caller's rerank budget is spent, or the rerank fails.
+/// sort is not relevance, fewer than three hits carry a summary, the rerank has no
+/// capacity left, the caller's rerank budget is spent, or the rerank fails.
 ///
 /// Two caches in series: the whole order, keyed `(query, top ids)`; then the
 /// scores, keyed `(query, document)`, independent of the shortlist. Only the
@@ -1260,7 +1310,7 @@ fn admission(verdict: &'static str) {
 }
 
 /// The LLM order of a shortlist the order cache does not hold: cached scores first,
-/// Mistral calls for the rest on one account with room. `None` gives up, and the
+/// Mistral calls for the rest. `None` gives up, and the
 /// caller serves the RRF order.
 async fn llm_order(
     state: &AppState,
@@ -2381,6 +2431,11 @@ mod tests {
             ("conseil d'état 1935", None, Resolution::Semantic),
             (
                 "cour d'appel rennes 3 mars 2021 heures supplémentaires",
+                None,
+                Resolution::SemanticWithCard,
+            ),
+            (
+                "arrêté du 5 juillet 2024 tribunal judiciaire représentation",
                 None,
                 Resolution::Semantic,
             ),

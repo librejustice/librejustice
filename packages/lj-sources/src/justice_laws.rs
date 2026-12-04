@@ -1,6 +1,6 @@
 //! Justice Laws, Canada's consolidated federal Acts and regulations: the index of their
 //! languages over HTTPS, and every point-in-time state of each in each language from the
-//! Department of Justice's FTP server through a CONNECT tunnel on the egress proxy.
+//! Department of Justice's FTP server.
 
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -145,9 +145,7 @@ pub struct JusticeLawsClient {
 impl JusticeLawsClient {
     pub fn new(proxy: &str) -> Result<Self> {
         if proxy.is_empty() {
-            return Err(invalid(
-                "the FTP server is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
-            ));
+            return Err(invalid("LIBREJUSTICE_EGRESS_PROXY is empty".into()));
         }
         let url = url::Url::parse(proxy)
             .map_err(|e| invalid(format!("LIBREJUSTICE_EGRESS_PROXY: {e}")))?;

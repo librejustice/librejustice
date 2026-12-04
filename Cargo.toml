@@ -153,7 +153,7 @@ aws-lc-rs = "1"
 # getrandom : octets CSPRNG de l'OS (syscall getrandom(2)) pour les secrets
 # OAuth — remplace un read bloquant de /dev/urandom sur le thread async.
 getrandom = "0.4"
-# sha2: the PKCE S256 challenge, the only method the OpenAI device grant takes.
+# sha2: the PKCE S256 challenge.
 sha2 = "0.10"
 # argon2 aux parametres OWASP de `Argon2::default()` (19 Mio, t=2, p=1). bcrypt
 # ne verifie plus que les `$2a$10$` herites, reecrits en argon2id a la connexion.

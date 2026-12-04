@@ -315,7 +315,6 @@ pub fn extracted_fields(decision: &Decision, snap: &Snapshots<'_>) -> Result<Ext
         defendant_law_firms: ex::defendant_law_firms_scanned(scan).unwrap_or_default(),
         defendant_companies,
         intervenors: ex::intervenors_scanned(scan).unwrap_or_default(),
-        themes: decision.themes.clone(),
         citation_occurrences,
         decision_links: Some(
             lj_extract::chrono::prior_decision_refs(decision, chrono, &docx.scan)
@@ -760,7 +759,6 @@ pub fn merge_prebuilt(pre: ExtractedFields, full: ExtractedFields) -> ExtractedF
         defendant_law_firms: vec_or(pre.defendant_law_firms, full.defendant_law_firms),
         defendant_companies: vec_or(pre.defendant_companies, full.defendant_companies),
         intervenors: vec_or(pre.intervenors, full.intervenors),
-        themes: vec_or(pre.themes, full.themes),
         jurisdiction: pre.jurisdiction.or(full.jurisdiction),
         citation_occurrences: pre.citation_occurrences.or(full.citation_occurrences),
         decision_links: pre.decision_links.or(full.decision_links),
@@ -810,7 +808,6 @@ pub fn fuse_provenances(
         defendant_law_firms: union(a.defendant_law_firms, b.defendant_law_firms, fold_key),
         defendant_companies: union(a.defendant_companies, b.defendant_companies, fold_key),
         intervenors: union(a.intervenors, b.intervenors, fold_key),
-        themes: union(a.themes, b.themes, fold_key),
         jurisdiction: a.jurisdiction.or(b.jurisdiction),
         citation_occurrences: a.citation_occurrences.or(b.citation_occurrences),
         decision_links: match (a.decision_links, b.decision_links) {
@@ -1613,7 +1610,6 @@ mod tests {
         let judilibre = ExtractedFields {
             solution_uid: Some("solution:REJET".to_string()),
             docket_numbers: vec!["25-84.957".to_string()],
-            themes: vec!["Bail".to_string()],
             parties: Some(vec![party("party", "societe x", None)]),
             ..Default::default()
         };
@@ -1621,7 +1617,6 @@ mod tests {
             solution_uid: Some("solution:CASSATION".to_string()),
             date_audience: Some(NaiveDate::from_ymd_opt(2025, 9, 2).unwrap()),
             docket_numbers: vec!["25-84957".to_string(), "25-84.958".to_string()],
-            themes: vec!["BAIL".to_string(), "Congé".to_string()],
             parties: Some(vec![
                 party("counsel_name", "maitre y", Some(1)),
                 party("party", "societe x", None),
@@ -1632,7 +1627,6 @@ mod tests {
         assert_eq!(fused.solution_uid.as_deref(), Some("solution:REJET"));
         assert_eq!(fused.date_audience, NaiveDate::from_ymd_opt(2025, 9, 2));
         assert_eq!(fused.docket_numbers, vec!["25-84.957", "25-84.958"]);
-        assert_eq!(fused.themes, vec!["Bail", "Congé"]);
         let parties = fused.parties.unwrap();
         assert_eq!(parties.len(), 2);
         assert_eq!(parties[1].resolve_key, "maitre y");

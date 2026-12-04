@@ -224,8 +224,8 @@ pub struct SondeLiens {
 // ── Lecture : la fenêtre servie par `/annonces` ─────────────────────────────
 
 /// Ordre de lecture. `Nouveautes` trie par première apparition dans nos canaux
-/// (`min(annonce_source.first_seen_at)`) : les moteurs scrapés n'ont pas de
-/// curseur de publication fiable.
+/// (`min(annonce_source.first_seen_at)`): the buyer-profile engines carry no
+/// reliable publication cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnnonceOrdre {
     Echeance,

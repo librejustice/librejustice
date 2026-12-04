@@ -5,7 +5,7 @@ use super::DecisionRepository;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 
-/// Gemini's free quota day, which resets at Pacific midnight and not at UTC.
+/// Gemini's quota day, which resets at Pacific midnight and not at UTC.
 const QUOTA_DAY: &str = "(now() AT TIME ZONE 'America/Los_Angeles')::date";
 
 impl DecisionRepository<'_> {
@@ -258,8 +258,7 @@ impl DecisionRepository<'_> {
         Ok(rows > 0)
     }
 
-    /// Parks a credential. `None` takes the 2nd of next month, the monthly
-    /// allowance resetting on the 1st and the extra day being margin.
+    /// Parks a credential. `None` takes the 2nd of next month.
     #[tracing::instrument(
         name = "db.disable_credential",
         skip(self),

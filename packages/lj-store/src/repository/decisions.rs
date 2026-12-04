@@ -267,15 +267,14 @@ impl DecisionRepository<'_> {
                   solution_uid = $12, procedure_uid = $13, office_uid = $14,
                   legal_domain_uid = $15,
                   jurisdiction_code = $16,
-                  themes = $17,
-                  formation_uid = $18,
-                  search_title = $19,
-                  seat = $20, seat_paths = $21, formation_paths = $22,
-                  kind = $25,
+                  formation_uid = $17,
+                  search_title = $18,
+                  seat = $19, seat_paths = $20, formation_paths = $21,
+                  kind = $24,
                   lang = CASE WHEN EXISTS (SELECT 1 FROM decision_sources s
-                                            WHERE s.decision_id = $8 AND s.source_uid <> $24
+                                            WHERE s.decision_id = $8 AND s.source_uid <> $23
                                               AND s.deleted_at IS NULL)
-                              THEN lang ELSE $23 END
+                              THEN lang ELSE $22 END
                 WHERE id = $8
                   AND (extract_version IS NULL OR extract_version <= $9)
                 ",
@@ -296,7 +295,6 @@ impl DecisionRepository<'_> {
                     &e.and_then(|e| e.office_uid.clone()),
                     &e.and_then(|e| e.legal_domain_uid.clone()),
                     &jurisdiction_code,
-                    &e.map(|e| e.themes.clone()).unwrap_or_default(),
                     &e.and_then(|e| e.formation_uid.clone()),
                     &e.and_then(|e| e.search_title.clone()),
                     &e.and_then(|e| e.seat.clone()).map(Json),
@@ -1356,12 +1354,12 @@ impl DecisionRepository<'_> {
                   publication_codes, extract_version,
                   ecli, canonical_ref,
                   solution_uid, procedure_uid, office_uid, legal_domain_uid,
-                  jurisdiction_code, themes, formation_uid,
+                  jurisdiction_code, formation_uid,
                   search_title, case_name, case_name_keys, case_name_source,
                   seat, seat_paths, lang, formation_paths, kind
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                        $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                        $17, $18, $19, $20, $21, $22, $23, $24, $25)
                 RETURNING id
                 ",
                 &[
@@ -1380,7 +1378,6 @@ impl DecisionRepository<'_> {
                     &e.and_then(|e| e.office_uid.clone()),
                     &e.and_then(|e| e.legal_domain_uid.clone()),
                     &jurisdiction_code,
-                    &e.map(|e| e.themes.clone()).unwrap_or_default(),
                     &e.and_then(|e| e.formation_uid.clone()),
                     &e.and_then(|e| e.search_title.clone()),
                     &case_name,

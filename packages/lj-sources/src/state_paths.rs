@@ -152,8 +152,7 @@ impl StatePaths {
         self.cache().join(EU_LAW_DIR)
     }
 
-    /// `ingest/cache/presse` — dumps NDJSON des sessions navigateur sur le
-    /// portail d'annonces légales, un fichier par session.
+    /// `ingest/cache/presse`: the legal notices portal's NDJSON files.
     pub fn presse(&self) -> PathBuf {
         self.cache().join(PRESSE_DIR)
     }

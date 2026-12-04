@@ -259,6 +259,7 @@ fn hist_plan(
                 ape: None,
                 barreau: Some(id.barreau_slug.clone()),
                 alt_denominations: Vec::new(),
+                created: None,
                 activity: Some(serde_json::Value::Array(spans)),
             }),
         }

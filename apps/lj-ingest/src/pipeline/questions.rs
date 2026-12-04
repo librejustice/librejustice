@@ -83,7 +83,7 @@ pub async fn sync_questions(
             .filter(|(q, checksum)| known.get(&q.uid) != Some(checksum))
             .collect();
         let (mut written, mut undated) = (0, 0);
-        // One commit per question wrote about 65 a second on 30/11/2026.
+        // One commit per question wrote about 65 a second.
         for chunk in changed.chunks(WRITE_CHUNK) {
             conn.batch_execute("BEGIN").await?;
             for (q, checksum) in chunk {

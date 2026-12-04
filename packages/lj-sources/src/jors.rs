@@ -10,8 +10,7 @@ use crate::publisher::PacedClient;
 
 /// Vie-Publique.sn's own listing ignores the year it is asked for.
 const LISTING: &str = "https://www.archives.sn/docs/journal-officiel";
-/// On 22/11/2026, 511 listing pages three seconds apart and about 400 requests to Vie-Publique.sn
-/// six seconds apart drew no refusal.
+/// The least time between two requests.
 const PACE: Duration = Duration::from_secs(6);
 
 pub struct JorsClient {

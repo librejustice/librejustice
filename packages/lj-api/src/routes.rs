@@ -65,6 +65,7 @@ fn assemble_routes(state: AppState, enable_mcp: bool) -> Router {
             "/norm",
             middleware::from_fn(detach_jurisdiction).layer(legi_router().with_state(state.clone())),
         )
+        .route("/parliament/{slug}", get(parliament_page))
         .route("/places", get(places))
         .route("/corpus", get(place_corpus))
         .route("/corpus/{date}", get(place_corpus_at_date))
@@ -757,37 +758,112 @@ async fn search_served(
     validate_referential_filters(&state, &mut req)
         .await
         .map_err(journaliser_refus)?;
-    search::arabic_scope(&state, &mut req).await?;
     let retired: Vec<String> = parse_qs(raw)
         .into_iter()
         .map(|(key, _)| key)
         .filter(|key| search::RETIRED_FILTERS.contains(&key.as_str()))
         .collect();
+    let marker = raw
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("context="));
+    let context = search_context(marker, surface);
+    answer_search(&state, user_id, &headers, req, surface, context, &retired).await
+}
+
+/// The search body of `POST /api/search`: the arguments of `search_decisions`,
+/// read by the tool's own reader, and `offset`.
+async fn search_public_post_endpoint(
+    State(state): State<AppState>,
+    OptionalUser(user_id): OptionalUser,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response> {
+    let mut args = json_args(&body).map_err(journaliser_refus)?;
+    let offset = take_offset(&mut args).map_err(journaliser_refus)?;
+    let retired: Vec<String> = search::RETIRED_FILTERS
+        .iter()
+        .filter(|key| args.get(**key).is_some_and(|v| !v.is_null()))
+        .map(|key| key.to_string())
+        .collect();
+    let mut req = crate::mcp::rest_search_request(&state, args)
+        .await
+        .map_err(journaliser_refus)?;
+    req.offset = offset;
+    answer_search(
+        &state,
+        user_id,
+        &headers,
+        req,
+        Surface::Public,
+        lj_dtos::SearchContext::User,
+        &retired,
+    )
+    .await
+}
+
+/// A JSON object, the body of the POST doors; anything else is a 400.
+fn json_args(body: &[u8]) -> Result<serde_json::Value> {
+    match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(args @ serde_json::Value::Object(_)) => Ok(args),
+        Ok(_) => Err(ApiError::BadRequest(
+            "the body is a JSON object of the search's arguments".to_string(),
+        )),
+        Err(e) => Err(ApiError::BadRequest(format!("malformed JSON body: {e}"))),
+    }
+}
+
+/// `offset` out of the arguments, within the bounds of the GET doors (0 to 99).
+fn take_offset(args: &mut serde_json::Value) -> Result<u32> {
+    let Some(value) = args.as_object_mut().and_then(|o| o.remove("offset")) else {
+        return Ok(0);
+    };
+    let offset = value.as_u64().ok_or_else(|| {
+        ApiError::Unprocessable(validation::int_parsing(
+            &["body", "offset"],
+            &value.to_string(),
+        ))
+    })?;
+    if offset > 99 {
+        return Err(ApiError::Unprocessable(validation::less_than_equal(
+            &["body", "offset"],
+            &offset.to_string(),
+            99,
+        )));
+    }
+    Ok(offset as u32)
+}
+
+async fn answer_search(
+    state: &AppState,
+    user_id: Option<String>,
+    headers: &HeaderMap,
+    mut req: SearchRequest,
+    surface: Surface,
+    context: lj_dtos::SearchContext,
+    retired: &[String],
+) -> Result<Response> {
+    search::arabic_scope(state, &mut req).await?;
     if !retired.is_empty() {
         tracing::warn!(
             librejustice.api.retired_params = retired.join(","),
             "api: retired filters answered without them"
         );
     }
-    let marker = raw
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("context="));
-    let context = search_context(marker, surface);
-    let identity = lj_identity::Identity::resolve(user_id.as_deref(), &headers);
+    let identity = lj_identity::Identity::resolve(user_id.as_deref(), headers);
     let budget_key = crate::ratelimit::key_of(&identity);
     let caller = usage::Caller::http(
         surface.source(),
         user_id.is_some(),
         context,
-        &headers,
+        headers,
         &state.settings,
     )
-    .pseudonymise(&identity, state.pseudonymiser.as_ref(), &headers);
+    .pseudonymise(&identity, state.pseudonymiser.as_ref(), headers);
     let result = match surface {
         Surface::Public => {
-            search::search_with_count(&state, &req, caller, budget_key.as_ref()).await?
+            search::search_with_count(state, &req, caller, budget_key.as_ref()).await?
         }
-        Surface::Internal => search::search(&state, &req, caller, budget_key.as_ref()).await?,
+        Surface::Internal => search::search(state, &req, caller, budget_key.as_ref()).await?,
     };
     match surface {
         Surface::Internal => Ok(with_cache(CACHE_SEARCH, result)),
@@ -999,9 +1075,17 @@ fn parse_search_query(raw: &str, rerank_by_default: bool) -> Result<SearchReques
 }
 
 /// The axes whose vocabulary is the referential's (`publication`,
-/// `jurisdiction_code`, `seat`), which the pure boundary
-/// ([`parse_search_query`]) does not know. An unknown token is a 422.
+/// `jurisdiction_code`, `seat`) or the catalogue's (`legal_instrument`,
+/// `legal_article`), which the pure boundary ([`parse_search_query`]) does not
+/// know. An unknown token is a 422.
 async fn validate_referential_filters(state: &AppState, req: &mut SearchRequest) -> Result<()> {
+    validate_referential_axes(state, req).await?;
+    crate::instrument_filters::resolve(state, req)
+        .await
+        .map_err(crate::instrument_filters::Refusal::into_api_error)
+}
+
+async fn validate_referential_axes(state: &AppState, req: &mut SearchRequest) -> Result<()> {
     if let Some(bad) = req
         .formation
         .iter()
@@ -1718,11 +1802,15 @@ fn publique(state: AppState) -> Router<AppState> {
     Router::new()
         .route(
             "/search",
-            get(search_public_endpoint).layer(middleware::from_fn(legacy_search_params)),
+            get(search_public_endpoint)
+                .layer(middleware::from_fn(legacy_search_params))
+                .post(search_public_post_endpoint),
         )
         .route(
             "/search-textes",
-            get(search_textes_public_endpoint).layer(middleware::from_fn(legacy_norm_params)),
+            get(search_textes_public_endpoint)
+                .layer(middleware::from_fn(legacy_norm_params))
+                .post(search_textes_public_post_endpoint),
         )
         .merge(lectures.layer(middleware::from_fn(legacy_norm_params)))
         .layer(middleware::from_fn_with_state(
@@ -1814,6 +1902,14 @@ async fn legi_code_summary(
     Path(code): Path<String>,
 ) -> Result<Response> {
     let body = legi::code_summary(&state, &code, url_juris(&juris)).await?;
+    Ok(with_cache(CACHE_DECISION, body))
+}
+
+async fn parliament_page(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Response> {
+    let body = crate::parliament::page(&state, &slug).await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -1917,8 +2013,30 @@ async fn legi_root_public(
     Path(code): Path<String>,
 ) -> Result<Response> {
     refuse_unknown_params(uri.query().unwrap_or(""), &PUBLIC_NORM_PARAMS)?;
-    let code = legi::resolve_code(&state, &code, url_juris(&juris)).await?;
     let web = &state.settings.web_base_url;
+    let code = match legi::resolve_code(&state, &code, url_juris(&juris)).await {
+        Err(ApiError::NotFound) if url_juris(&juris).is_none_or(|j| j == "FR") => {
+            let body = match crate::parliament::page(&state, &code).await? {
+                lj_dtos::ParliamentPage::Document(doc) => {
+                    crate::mcp_presenters::present_parliament_document(&doc, None, web)
+                        .ok_or(ApiError::NotFound)?
+                }
+                lj_dtos::ParliamentPage::Dossier(dossier) => {
+                    crate::mcp_presenters::present_parliament_dossier(&dossier, web)
+                }
+            };
+            api_read(
+                &state,
+                user_id.as_deref(),
+                &headers,
+                &uri,
+                lj_dtos::ReadKind::Text,
+                &body.url,
+            );
+            return Ok(with_cache(CACHE_DECISION, body));
+        }
+        resolved => resolved?,
+    };
     let body = match legi::law_root(&state, &code, url_juris(&juris)).await? {
         legi::LawRoot::Body(summary) => crate::mcp_presenters::present_law_text(&summary, web),
         legi::LawRoot::Toc(summary, toc) => {
@@ -2476,6 +2594,47 @@ async fn search_textes_served(
             ),
         )),
     }
+}
+
+/// The search body of `POST /api/search-textes`: the arguments of `search_norms`,
+/// read by the tool's own reader, and `offset`.
+async fn search_textes_public_post_endpoint(
+    State(state): State<AppState>,
+    OptionalUser(user_id): OptionalUser,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response> {
+    let mut args = json_args(&body).map_err(journaliser_refus)?;
+    let offset = take_offset(&mut args).map_err(journaliser_refus)?;
+    let search = crate::mcp::rest_norm_search(&state, &args)
+        .await
+        .map_err(journaliser_refus)?;
+    let identity = lj_identity::Identity::resolve(user_id.as_deref(), &headers);
+    let budget_key = crate::ratelimit::key_of(&identity);
+    let caller = usage::Caller::http(
+        Surface::Public.source(),
+        user_id.is_some(),
+        lj_dtos::SearchContext::User,
+        &headers,
+        &state.settings,
+    )
+    .pseudonymise(&identity, state.pseudonymiser.as_ref(), &headers);
+    let body = crate::mcp::norm_search_response(
+        &state,
+        &search,
+        i64::from(offset),
+        caller,
+        budget_key.as_ref(),
+    )
+    .await?;
+    Ok(with_cache(
+        CACHE_SEARCH,
+        crate::mcp_presenters::present_law_search(
+            &search.query,
+            &body,
+            &state.settings.web_base_url,
+        ),
+    ))
 }
 
 /// Total and facets of the same parameters as `/internal/search-textes`, asked

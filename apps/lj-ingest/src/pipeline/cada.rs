@@ -24,8 +24,7 @@ use super::{
 /// The shortest avis of the file holds 327 characters; below this a row is a withdrawal note.
 const MIN_TEXT_CHARS: usize = 200;
 
-/// Five listing pages held 50 avis over nine months of séances on 30/11/2026, the reach a page
-/// published late is still caught at.
+/// Listing pages a daily run reads, enough to catch an avis published late.
 const DAILY_PAGES: usize = 5;
 
 /// The file if new, then the site newest first to a listing page held whole past the first

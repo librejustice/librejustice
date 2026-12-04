@@ -44,6 +44,11 @@ pub struct ArticleBody {
     pub date_debut: NaiveDate,
 }
 
+/// The start LEGI gives a modifying article's version, which has no date of its own.
+fn legi_undated() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2999, 1, 1).expect("valid date")
+}
+
 /// Bounds the walk against a cycle in the source data.
 const TOC_MAX_DEPTH: i32 = 32;
 
@@ -266,7 +271,8 @@ impl DecisionRepository<'_> {
         Ok(self.toc_edges(text_uid).await?.tree_at(at))
     }
 
-    /// Every edge of a text's tree, all versions.
+    /// Every edge of a text's tree, all versions. An article edge at the
+    /// [`legi_undated`] start starts with the article's JORF version, if it has one.
     #[tracing::instrument(name = "db.toc_edges", skip(self), fields(db.system = "postgresql"))]
     pub async fn toc_edges(&self, text_uid: &str) -> Result<TocEdges> {
         let rows = self
@@ -297,11 +303,38 @@ impl DecisionRepository<'_> {
                 )
             })
             .collect();
+        let undated =
+            |e: &TocEdge| e.child_kind == "article" && e.date_debut == Some(legi_undated());
+        let keys: Vec<&str> = owned
+            .iter()
+            .filter(|(_, _, e)| undated(e))
+            .filter_map(|(_, _, e)| e.child_num_key.as_deref())
+            .collect();
+        if !keys.is_empty() {
+            let starts: HashMap<String, NaiveDate> = self
+                .conn
+                .query(
+                    "SELECT num_key, min(date_debut) FROM legal_article \
+                     WHERE text_uid = $1 AND num_key = ANY($2) AND source = 'jorf' \
+                     GROUP BY num_key",
+                    &[&text_uid, &keys],
+                )
+                .await?
+                .iter()
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+            for (_, _, e) in owned.iter_mut().filter(|(_, _, e)| undated(e)) {
+                if let Some(start) = e.child_num_key.as_ref().and_then(|k| starts.get(k)) {
+                    e.date_debut = Some(*start);
+                }
+            }
+        }
         owned.sort_unstable_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
         Ok(TocEdges::new(text_uid, owned))
     }
 
-    /// The body and note of the article versions `source_uids`, by uid.
+    /// The body and note of the article versions `source_uids`, by uid; a version at
+    /// the [`legi_undated`] start reads its JORF version's, if it has one.
     #[tracing::instrument(name = "db.article_bodies", skip(self, source_uids), fields(db.system = "postgresql", n = source_uids.len()))]
     pub async fn article_bodies(
         &self,
@@ -311,21 +344,34 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT source_uid, texte, nota, num_key, date_debut FROM legal_article \
-                 WHERE text_uid = $1 AND source_uid = ANY($2)",
-                &[&text_uid, &source_uids],
+                "SELECT a.source_uid, a.texte, a.nota, a.num_key, a.date_debut, \
+                        j.texte, j.nota, j.date_debut \
+                 FROM legal_article a \
+                 LEFT JOIN LATERAL ( \
+                   SELECT j.texte, j.nota, j.date_debut FROM legal_article j \
+                   WHERE a.date_debut = $3 AND j.text_uid = a.text_uid \
+                     AND j.num_key = a.num_key AND j.source = 'jorf' \
+                   ORDER BY j.date_debut DESC LIMIT 1 \
+                 ) j ON true \
+                 WHERE a.text_uid = $1 AND a.source_uid = ANY($2)",
+                &[&text_uid, &source_uids, &legi_undated()],
             )
             .await?;
         Ok(rows
             .iter()
             .map(|r| {
+                let jorf: Option<NaiveDate> = r.get(7);
+                let (texte, nota, date_debut) = match jorf {
+                    Some(start) => (r.get(5), r.get(6), start),
+                    None => (r.get(1), r.get(2), r.get(4)),
+                };
                 (
                     r.get(0),
                     ArticleBody {
-                        texte: r.get(1),
-                        nota: r.get(2),
+                        texte,
+                        nota,
                         num_key: r.get(3),
-                        date_debut: r.get(4),
+                        date_debut,
                     },
                 )
             })

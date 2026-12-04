@@ -23,7 +23,7 @@ pub const TOOLS: ToolsUi = ToolsUi {
     },
     quantum: ToolCopy {
         title: "Lichamelijke schade in Frankrijk",
-        body: "De bedragen die Franse rechtbanken voor elke post van lichamelijke schade toekennen, opgetekend uit de tekst van de uitspraken, met hun medianen en kwartielen naar leeftijd, percentage, rechtbank of jaar.",
+        body: "Hoeveel rechtbanken voor elke schadepost toekennen, volgens hun uitspraken.",
     },
     contribute: ToolCopy {
         title: "Een beslissing insturen",

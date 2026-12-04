@@ -44,7 +44,7 @@ struct Cut {
 
 /// Replaces the passages of each decision of [`DecisionRepository::embed_queue`]
 /// and sets its `embed_version`, one transaction per batch, `limit` bounding the
-/// visits. The stock is embedded on the local hosts alone, never on Cloudflare.
+/// visits. The stock is embedded on the local hosts alone.
 /// Past `stop_after` from its start, no batch is started and the run ends with success.
 pub async fn embed_missing(
     limit: Option<usize>,

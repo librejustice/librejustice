@@ -34,7 +34,7 @@ use crate::error::{Result, SourceError};
 /// The sites are sized for browsing.
 const THROTTLE: Duration = Duration::from_millis(700);
 
-/// Hosts read through the page gateway, at its own pace.
+/// Hosts read through the page gateway.
 const GATEWAY_HOSTS: &[&str] = &[
     "www.education.gouv.fr",
     "www.interieur.gouv.fr",
@@ -48,8 +48,7 @@ const GATEWAY_THROTTLE: Duration = Duration::from_secs(5);
 /// Hosts read one request every two seconds.
 const SLOW_HOSTS: &[&str] = &["www.douane.gouv.fr"];
 const SLOW_THROTTLE: Duration = Duration::from_secs(2);
-/// A gated host's files, which its challenge leaves open, are read through the
-/// egress gateway: the page gateway stalls on a body over 100 MB.
+/// The path under which a gateway host serves its files, read by the files client.
 const GATED_FILES: &str = "/sites/default/files/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -233,8 +232,7 @@ impl BulletinClient {
                 .user_agent("Mozilla/5.0 (X11; Linux x86_64) librejustice-bulletins/0.1")
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(120))
-                // Under the 5 s a Node server keeps an idle connection, which the
-                // gateway's 5 s throttle would otherwise race.
+                // Under the 5 s a Node server keeps an idle connection.
                 .pool_idle_timeout(Duration::from_secs(2))
                 .build()
                 .expect("reqwest client build"),
@@ -295,6 +293,7 @@ impl BulletinClient {
             BulletinSite::Education => education::enrich(self, notice).await,
             BulletinSite::Acpr => acpr::enrich(self, notice).await,
             BulletinSite::Douane => douane::enrich(self, notice).await,
+            BulletinSite::Esr => esr::enrich(self, notice).await,
             BulletinSite::Mte
             | BulletinSite::Justice
             | BulletinSite::Armees
@@ -303,7 +302,6 @@ impl BulletinClient {
             | BulletinSite::Meae
             | BulletinSite::Interieur
             | BulletinSite::Economie
-            | BulletinSite::Esr
             | BulletinSite::Sports => Ok(()),
         }
     }
@@ -326,18 +324,18 @@ impl BulletinClient {
     async fn send(&self, url: &str) -> Result<reqwest::Response> {
         let (client, target, throttle) = if Self::gated_file(url) {
             let Some(files) = &self.files else {
-                return Err(SourceError::Invalid(format!(
-                    "LIBREJUSTICE_EGRESS_PROXY is empty: {url} is read through the egress gateway"
-                )));
+                return Err(SourceError::Invalid(
+                    "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
+                ));
             };
             let target = reqwest::Url::parse(url)
                 .map_err(|e| SourceError::Invalid(format!("bulletin {url}: {e}")))?;
             (files, target, GATEWAY_THROTTLE)
         } else if Self::gated(url) {
             let Some(gateway) = &self.page_gateway else {
-                return Err(SourceError::Invalid(format!(
-                    "LIBREJUSTICE_PAGE_GATEWAY is empty: {url} is read through the page gateway"
-                )));
+                return Err(SourceError::Invalid(
+                    "LIBREJUSTICE_PAGE_GATEWAY is empty".into(),
+                ));
             };
             let target =
                 reqwest::Url::parse_with_params(&format!("{gateway}/fetch"), [("url", url)])

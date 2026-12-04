@@ -49,9 +49,8 @@ const BATCH_AGE: Duration = Duration::from_secs(300);
 
 /// A site, the least time between two of its requests and between two of its listing pages,
 /// whether it still publishes, whether its scans are read by the OCR, whether it is walked by its
-/// own keys, oldest first, its listing closed to robots, whether every PDF of it is read by the
-/// OCR, its text layer unusable, and whether its firewall refuses the gateway's exit at times, a
-/// listing page refused or failed then ending its run with a warning.
+/// own keys, oldest first, whether every PDF of it is read by the OCR, and whether a listing page
+/// refused or failed ends its run with a warning.
 struct Site {
     source: &'static str,
     pace: Duration,
@@ -63,8 +62,7 @@ struct Site {
     walled: bool,
 }
 
-/// Keys in a row with no decision that end a keyed walk: cassation.tn's longest run below its key
-/// 5,426 is 6.
+/// Keys in a row with no decision that end a keyed walk.
 const KEYED_GAP: usize = 30;
 
 /// How long a `--full` run of a site whose listing pages are spaced takes one back from its last
@@ -102,7 +100,7 @@ const SITES: [Site; 12] = [
         ocr_only: false,
         walled: false,
     },
-    // Its nginx answers 429 at the 30 s its robots.txt asks, and to three listing pages in 2 min.
+    // Its robots.txt asks 30 s between requests, and its listing pages are spaced.
     Site {
         source: "ccja",
         pace: Duration::from_secs(60),
@@ -156,7 +154,7 @@ const SITES: [Site; 12] = [
         ocr_only: false,
         walled: false,
     },
-    // Its free collections are scans, of judicial years 2017-2018 and 2018-2019.
+    // Its collections of judicial years 2017-2018 and 2018-2019 are scans.
     Site {
         source: "cndj-ci",
         pace: Duration::from_secs(3),
@@ -167,7 +165,7 @@ const SITES: [Site; 12] = [
         ocr_only: false,
         walled: false,
     },
-    // Its posts hold the French decisions in panels; its firewall answers the gateway's exit 503.
+    // Its posts hold the French decisions in panels.
     Site {
         source: "cc-dz",
         pace: Duration::from_secs(5),

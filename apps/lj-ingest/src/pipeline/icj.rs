@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 
 use lj_bucket::{key, Bucket};
 use lj_parse::{
@@ -54,9 +54,14 @@ fn held_cases(pages: &Path) -> Result<Vec<IcjCase>> {
 /// The cases to read: all with `full`, else those of listed decisions no held page carries.
 async fn cases_to_read(client: &IcjClient, held: &[IcjCase], full: bool) -> Result<BTreeSet<u32>> {
     if full {
-        return Ok(icj_case_numbers(&client.page("/list-of-all-cases").await?)
-            .into_iter()
-            .collect());
+        let mut all = BTreeSet::new();
+        for list in ["/list-of-all-cases", "/pending-cases"] {
+            all.extend(icj_case_numbers(&client.page(list).await?));
+        }
+        if all.is_empty() {
+            bail!("icj: the case lists link no case");
+        }
+        return Ok(all);
     }
     let known: HashSet<&str> = held
         .iter()

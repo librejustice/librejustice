@@ -22,7 +22,7 @@ const ENTRY_OVERHEAD: usize = 128;
 /// Memory cap of the browse cache, in bytes. An entry is a total and an exhaustive
 /// set of facets, the jurisdiction axis its largest part.
 const BROWSE_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// Above the reader jurisdictions the corpus holds, 34 on 19/11/2026.
+/// Above the reader jurisdictions the corpus holds.
 const HOME_BROWSE_CACHE_ENTRIES: u64 = 256;
 /// Plafond du cache rerank, en nombre d'entrées.
 const RERANK_CACHE_MAX_ENTRIES: u64 = 50_000;
@@ -38,7 +38,7 @@ const REGISTRE_CACHE_MAX_ENTRIES: u64 = 20_000;
 /// Plafond du cache d'identité de texte, en nombre d'entrées.
 const TEXT_REF_CACHE_MAX_ENTRIES: u64 = 50_000;
 
-/// Every court's every year, 9,854 on 28/11/2026, twelve months at most each.
+/// Every court's every year, about 10,000, twelve months at most each.
 const COURT_YEAR_MONTHS_CACHE_MAX_ENTRIES: u64 = 10_000;
 
 /// Memory cap of the addressed tables of contents, in bytes.

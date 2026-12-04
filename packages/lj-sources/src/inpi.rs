@@ -1,5 +1,4 @@
-//! The INPI's RNE API under LibreJustice's account, one request at a time through the egress
-//! proxy: deeds listed by company, and a deed's PDF.
+//! The INPI's RNE API, one request at a time: deeds listed by company, and a deed's PDF.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -16,6 +15,8 @@ pub const PAGE: usize = 100;
 /// The token lives an hour.
 const TOKEN_LIFE: Duration = Duration::from_secs(55 * 60);
 const PACE: Duration = Duration::from_millis(250);
+/// The pause between two listing calls.
+const LIST_PACE: Duration = Duration::from_millis(1500);
 const STRIKES: u32 = 3;
 /// A server error is asked again after this long.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -133,7 +134,7 @@ impl InpiClient {
     pub fn new(proxy: &str, username: &str, password: &str) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
-                "the INPI is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
             ));
         }
         if username.is_empty() || password.is_empty() {
@@ -217,7 +218,11 @@ impl InpiClient {
         let mut fresh = false;
         loop {
             let token = self.token(fresh).await?;
-            self.pace().await;
+            self.pace(match kind {
+                "list" => LIST_PACE,
+                _ => PACE,
+            })
+            .await;
             let response = self
                 .http
                 .get(format!("{RNE}{path}"))
@@ -228,6 +233,9 @@ impl InpiClient {
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED && !fresh {
                 fresh = true;
+                continue;
+            }
+            if self.waited(kind, path, &response).await {
                 continue;
             }
             match self.checked(kind, path, response) {
@@ -245,9 +253,33 @@ impl InpiClient {
         }
     }
 
+    /// Whether a 429 naming its pause in `retry-after` was waited out, short of [`STRIKES`] in a
+    /// row.
+    async fn waited(&mut self, kind: &str, path: &str, response: &reqwest::Response) -> bool {
+        if response.status() != StatusCode::TOO_MANY_REQUESTS || self.strikes + 1 >= STRIKES {
+            return false;
+        }
+        let Some(pause) = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        else {
+            return false;
+        };
+        self.strikes += 1;
+        tracing::warn!(
+            kind,
+            path,
+            pause_s = pause,
+            "inpi: rate limited, asked again after the pause"
+        );
+        tokio::time::sleep(Duration::from_secs(pause) + PAUSE).await;
+        true
+    }
+
     /// A 429 stops the run, as do a 403 outside a download and [`STRIKES`] refusals or server
-    /// errors in a row: the INPI refuses some deeds its listing calls public, 1 in 9,213 on
-    /// 27/11/2026.
+    /// errors in a row: a deed the listing calls public may still be refused.
     fn checked(
         &mut self,
         kind: &'static str,
@@ -284,13 +316,18 @@ impl InpiClient {
                 return Ok(token.clone());
             }
         }
-        self.pace().await;
-        let response = self
-            .http
-            .post(format!("{RNE}/sso/login"))
-            .json(&serde_json::json!({ "username": self.username, "password": self.password }))
-            .send()
-            .await?;
+        let response = loop {
+            self.pace(PACE).await;
+            let response = self
+                .http
+                .post(format!("{RNE}/sso/login"))
+                .json(&serde_json::json!({ "username": self.username, "password": self.password }))
+                .send()
+                .await?;
+            if !self.waited("login", "/sso/login", &response).await {
+                break response;
+            }
+        };
         let body = self
             .checked("login", "/sso/login", response)?
             .bytes()
@@ -306,9 +343,9 @@ impl InpiClient {
         Ok(login.token)
     }
 
-    async fn pace(&mut self) {
+    async fn pace(&mut self, gap: Duration) {
         if let Some(at) = self.last {
-            tokio::time::sleep(PACE.saturating_sub(at.elapsed())).await;
+            tokio::time::sleep(gap.saturating_sub(at.elapsed())).await;
         }
         self.last = Some(Instant::now());
     }

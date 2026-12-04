@@ -36,11 +36,11 @@ fn builder() -> reqwest::blocking::ClientBuilder {
         .connect_timeout(std::time::Duration::from_secs(30))
 }
 
-/// A data.gouv client going out through the egress `proxy`.
+/// A data.gouv client going out through `proxy`.
 pub fn proxied_client(proxy: &str) -> Result<reqwest::blocking::Client> {
     if proxy.is_empty() {
         return Err(SourceError::Invalid(
-            "data.gouv is read through LIBREJUSTICE_EGRESS_PROXY, which is empty".into(),
+            "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
         ));
     }
     Ok(builder().proxy(reqwest::Proxy::all(proxy)?).build()?)
@@ -65,7 +65,7 @@ pub fn datagouv_resources_via(
     format_ok: impl Fn(&str) -> bool,
 ) -> Result<Vec<RegistryResource>> {
     let url = format!("{DATAGOUV_API}/{dataset}/");
-    let (status, _, body) = get_with_body_retrying(&url, || c.get(&url).send())?;
+    let (status, _, body) = get_with_body_retrying(&url, None, || c.get(&url).send())?;
     let Some(body) = (status == 200).then_some(body).flatten() else {
         return Err(SourceError::Invalid(format!(
             "data.gouv dataset {dataset}: HTTP {status}"
@@ -143,7 +143,8 @@ pub fn download_resource_via(
         }
     }
     tracing::info!(url = %res.url, file = %dst.display(), "download registre");
-    let (status, _, written) = get_to_file_retrying(&res.url, &dst, || c.get(&res.url).send())?;
+    let (status, _, written) =
+        get_to_file_retrying(&res.url, &dst, None, || c.get(&res.url).send())?;
     if status != 200 {
         return Err(SourceError::Invalid(format!(
             "download {}: HTTP {status}",

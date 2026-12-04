@@ -269,7 +269,7 @@ pub async fn sync_jors(a: JorsArgs) -> Result<()> {
                 continue;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::spent) => {
-                tracing::warn!(id = issue.id, error = %e, "jors: every Vibe key refused, stopping");
+                tracing::warn!(id = issue.id, error = %e, "jors: every OCR key refused, stopping");
                 break;
             }
             Err(e) => return Err(e),

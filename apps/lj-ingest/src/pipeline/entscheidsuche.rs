@@ -31,7 +31,7 @@ use super::{content_checksum, generate_public_id, Candidate, IngestCounts, Inges
 
 /// The daily run starts no page past this, the rest waiting for the next run.
 const BUDGET: Duration = Duration::from_secs(1_200);
-/// The weekly catch-up starts no fetch past this, its listing of 750,000 ids taking 1,500 s.
+/// The weekly catch-up starts no fetch past this.
 const CATCH_UP_BUDGET: Duration = Duration::from_secs(4_200);
 
 fn dir(settings: &Settings) -> PathBuf {

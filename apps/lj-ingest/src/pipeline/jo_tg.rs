@@ -39,8 +39,7 @@ fn refused(e: &anyhow::Error) -> bool {
     )
 }
 
-/// Issues read at once: the site's requests go one at a time through its pace, and the OCR shares
-/// the pages of the issues the site has not read among the pool's accounts.
+/// Issues read at once, the site's requests one at a time through its pace.
 const IN_FLIGHT: usize = 8;
 const EDITION: Edition = Edition {
     language: "fr",
@@ -295,7 +294,7 @@ pub async fn sync_jo_tg(a: JoTgArgs) -> Result<()> {
                 continue;
             }
             Err(e) if ocr.as_ref().is_some_and(Ocr::spent) => {
-                tracing::warn!(id = listed_issue.id, error = %e, "jo-tg: every Vibe key refused, stopping");
+                tracing::warn!(id = listed_issue.id, error = %e, "jo-tg: every OCR key refused, stopping");
                 break;
             }
             Err(e) if refused(&e) || failing + 1 >= FAILING => return Err(e),

@@ -117,7 +117,7 @@ async fn cjue(
         pages: AtomicUsize::new(0),
     });
     if ocr.is_none() {
-        tracing::warn!("cjue summaries: the mistral-vibe pool is empty, the PDF summaries wait");
+        tracing::warn!("cjue summaries: the OCR pool is empty, the PDF summaries wait");
     }
     let decisions = repo.cjue_decisions_by_celex().await?;
     let texts = repo
