@@ -167,13 +167,21 @@ def refresh_source(args, source):
                     raise RuntimeError(f"Unfinished acquisition for {source}")
             if source == "federal":
                 cache = Path(env.get("JL_CACHE_DIR") or "/tmp/jl_cache") / "federal"
+                archive = folder / "annex-archive"
                 output = folder / ("annex-snapshot-" + uuid4().hex)
-                command = ["overlay.ingest.parsers.federal.annexes", str(folder), str(cache),
-                           str(folder / "annex-archive"), str(output)]
-                result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
-                receipt["steps"].append({"command": command, "exit": result.returncode})
-                if result.returncode:
-                    raise RuntimeError("Unfinished federal annex inventory")
+                with TemporaryDirectory(dir=folder) as temporary:
+                    inventory = Path(temporary) / "initial"
+                    scan = ["overlay.ingest.parsers.federal.annexes", str(folder), str(cache), str(archive)]
+                    alternates = ["overlay.ingest.parsers.federal.annex_sources",
+                                  str(inventory / "reports/federal-annexes.jsonl"), str(archive),
+                                  "--workers", str(min(6, args.workers))]
+                    if args.retry:
+                        alternates.append("--retry")
+                    for command in [scan + [str(inventory)], alternates, scan + [str(output)]]:
+                        result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
+                        receipt["steps"].append({"command": command, "exit": result.returncode})
+                        if result.returncode:
+                            raise RuntimeError("Unfinished federal annex inventory")
                 pointer(folder, "with-annexes", output)
             if source == "cvm":
                 from overlay.ingest.parsers.cvm.annexes import audit
