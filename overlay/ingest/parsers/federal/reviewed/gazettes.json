@@ -1,0 +1,12 @@
+{
+  "urn:lex:br:federal:decreto:2011-07-21;seq-sf-1": {
+    "parent_sha256": "827a285482dd305b8be7415cd8c528e019d2d9594684c587f2bc6ec02118386c",
+    "source_url": "https://www.gov.br/mme/pt-br/arquivos/do-22-07-2011-s1.pdf",
+    "sha256": "602b53300a477279d6565c89daab4caab50d5b7b4b6b1376aa790ed402954c27",
+    "page": 23,
+    "regions": [
+      {"label":"Anexo I a este Decreto", "box":[416,74,356,139], "required":["SUPLEMENTAÇÃO","0083 009W 0001","Compensação Previdenciária - Nacional","500.000.000"]},
+      {"label":"Anexo II a este Decreto", "box":[416,220,356,170], "required":["CANCELAMENTO","0083 0136 0001","Auxílio Doença Acidentário e Auxílio Reclusão","500.000.000"]}
+    ]
+  }
+}
