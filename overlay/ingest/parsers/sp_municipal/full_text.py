@@ -212,7 +212,7 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
                         "role": "original_text", "retrieved_at": retrieved}}
 
 
-def resolve(row, manifest, captures):
+def prefeitura_urls(row):
     origin = urlsplit(row["source_url"])
     if origin.hostname != "legislacao.prefeitura.sp.gov.br" or origin.scheme != "https":
         raise ValueError("Expected an HTTPS Prefeitura inventory link")
@@ -222,9 +222,13 @@ def resolve(row, manifest, captures):
     slug = path.rsplit("/", 1)[-1]
     if not slug or not re.fullmatch(r"[\w.%-]+", slug):
         raise ValueError("Invalid Prefeitura act permalink")
+    return f"{parser.DEFAULT_BASE_URL}/{slug}/consolidado", f"{parser.DEFAULT_BASE_URL}/leis/{slug}"
+
+
+def resolve(row, manifest, captures):
     errors = []
     detail = None
-    for url in (f"{parser.DEFAULT_BASE_URL}/{slug}/consolidado", f"{parser.DEFAULT_BASE_URL}/leis/{slug}"):
+    for url in prefeitura_urls(row):
         try:
             data = captures.read(url)
             if "/leis/" in url:

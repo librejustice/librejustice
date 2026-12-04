@@ -1,5 +1,6 @@
 """Link a Câmara facsimile to the dated act in its official bibliographic record."""
 from datetime import date, datetime
+import fcntl
 from html import unescape
 import unicodedata
 from html.parser import HTMLParser
@@ -184,9 +185,24 @@ def save_receipt(captures, category, receipt):
     key = hashlib.sha256(receipt["id"].encode()).hexdigest()
     directory = captures.directory.parent / category / key[:2]
     directory.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", dir=directory, delete=False) as tmp:
-        json.dump(receipt, tmp)
-    Path(tmp.name).replace(directory / (key + ".json"))
+    path = directory / (key + ".json")
+    with (directory / ".publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if category == "facsimiles" and path.is_file():
+            previous = json.loads(path.read_text())
+            if previous["sha256"] == receipt["sha256"]:
+                receipt = {**previous, **receipt}
+                if "catalogue_url" in receipt:
+                    receipt["identity_method"] = "camara_catalogue"
+            else:
+                # Keep the first independently identified original and retain other
+                # original editions with their own source URL and digest.
+                alternatives = {r["sha256"]: r for r in previous.get("alternate_originals", [])}
+                alternatives[receipt["sha256"]] = receipt
+                receipt = {**previous, "alternate_originals": list(alternatives.values())}
+        with NamedTemporaryFile(mode="w", dir=directory, delete=False) as tmp:
+            json.dump(receipt, tmp)
+        Path(tmp.name).replace(path)
 
 
 def publication_locator(row, detail, captures):

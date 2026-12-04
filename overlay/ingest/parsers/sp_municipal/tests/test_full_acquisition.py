@@ -445,3 +445,45 @@ def test_signed_closing_and_catalogue_resolve_damaged_heading_year_only():
         pdf_document(ROW, MANIFEST, [raw.replace("13.392", "13.391")], SOURCE, b"%PDF-", catalogue=catalogue)
     with pytest.raises(ValueError, match="identity"):
         pdf_document(ROW, MANIFEST, [raw], SOURCE, b"%PDF-")
+
+
+def test_facsimile_pass_retains_original_pages_without_promoting_text_status(tmp_path):
+    from io import BytesIO
+    import sqlite3
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import acquire, facsimiles, full_text
+    inv = tmp_path / "inventory.jsonl"
+    inv.write_text(json.dumps(ROW) + "\n")
+    ledger = tmp_path / "state.sqlite"
+    with sqlite3.connect(ledger) as db:
+        acquire._initialize(db, inv)
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    url = full_text.archive_url(ROW)
+    record = f'<td>LEI Nº 13.392 17/07/2002 (<a href="{url}">texto original</a>)</td>'.encode()
+    calls = []
+    def fetch(target):
+        calls.append(target)
+        return buf.getvalue() if target == url else record
+    options = dict(ledger=ledger, state=tmp_path, fetch=fetch)
+    assert facsimiles.run(**options)["captured"] == 1
+    assert facsimiles.run(**options)["attempted"] == 0
+    assert len(calls) == 2
+    with sqlite3.connect(ledger) as db:
+        assert db.execute("select status,body from acts").fetchone() == ("pending", None)
+
+
+def test_facsimile_receipt_retains_independent_heading_and_catalogue_proof(tmp_path):
+    from overlay.ingest.parsers.sp_municipal import archive, full_text
+    cap = full_text.Captures(tmp_path / "captures", None)
+    base = {"id": ROW["id"], "sha256": "first", "source_url": SOURCE}
+    archive.save_receipt(cap, "facsimiles", {**base, "catalogue_url": "catalogue", "identity_method": "camara_catalogue"})
+    archive.save_receipt(cap, "facsimiles", {**base, "heading_text": "printed title", "identity_method": "official_pdf_heading"})
+    archive.save_receipt(cap, "facsimiles", {**base, "sha256": "second", "source_url": "other"})
+    [path] = list((tmp_path / "facsimiles").rglob("*.json"))
+    receipt = json.loads(path.read_text())
+    assert receipt["sha256"] == "first" and receipt["identity_method"] == "camara_catalogue"
+    assert receipt["heading_text"] == "printed title"
+    assert receipt["alternate_originals"][0]["sha256"] == "second"
