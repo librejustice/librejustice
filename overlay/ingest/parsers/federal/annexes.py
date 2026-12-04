@@ -226,7 +226,13 @@ def main():
                         continue
                     seen.add(transcription["sha256"])
                     text = (args.archive / transcription["capture_path"]).read_text().strip()
-                    doc["articles"].append({"number": f"anexo-fonte-{len(seen)}", "text": text, "source_url": asset["source_url"]})
+                    article = {"number": f"anexo-fonte-{len(seen)}", "text": text, "history": "unavailable",
+                               "source_url": asset["source_url"], "source_sha256": asset["sha256"],
+                               "transcription_sha256": transcription["sha256"]}
+                    if "page" in asset:
+                        article["source_page"] = asset["page"]
+                        article["source_box_points"] = asset["box_points"]
+                    doc["articles"].append(article)
                     doc["text"] += "\n\n" + text
             out.write(json.dumps(doc, ensure_ascii=False) + "\n")
             side.write(json.dumps(receipt, ensure_ascii=False) + "\n")
