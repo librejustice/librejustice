@@ -178,6 +178,12 @@ def inspect(doc, cache, archive, fetch):
         if candidate.get("id") != doc["id"]:
             raise ValueError("Alternate annex identity mismatch")
         receipt["alternate_sources"] = candidate
+    section_file = archive / "official-collection" / "acts" / (digest(doc["id"].encode()) + ".json")
+    if section_file.is_file():
+        sections = json.loads(section_file.read_text())
+        if any(part["id"] != doc["id"] for part in sections):
+            raise ValueError("Bound collection identity mismatch")
+        receipt["collection_sections"] = sections
     return receipt
 
 

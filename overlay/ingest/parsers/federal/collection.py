@@ -74,6 +74,16 @@ def main():
     data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in summaries).encode()
     target = directory / ("sections-" + digest(data)[:16] + ".jsonl")
     target.write_bytes(data)
+    index = directory / "acts"
+    index.mkdir(exist_ok=True)
+    by_act = defaultdict(list)
+    for item in summaries:
+        by_act[item["id"]].append(item)
+    for identifier, items in by_act.items():
+        path = index / (digest(identifier.encode()) + ".json")
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False))
+        tmp.replace(path)
     print(json.dumps({"sections":len(summaries), "acts":len({r["id"] for r in summaries}), "receipt":str(target)}))
 
 
