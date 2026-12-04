@@ -175,7 +175,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
     method = "html"
     if raw.startswith(b"%PDF-"):
         from .transcribe import extract
-        text, method = extract(raw)
+        text, method = extract(raw, defer_pdf_ocr=True) if os.getenv("JL_ALESP_DEFER_PDF_OCR") == "1" else extract(raw)
         heading = title_match(text[:80_000], base["doc_type"], base["number"], base["date"])
         if not heading:
             raise ValueError("pdf_identity_unverified")

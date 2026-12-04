@@ -159,3 +159,10 @@ def test_unlinked_numbered_provision_in_legacy_inline_markup_counts_as_operative
     assert run(html)["availability"] == "full_text"
     with pytest.raises(ValueError):
         run(html.replace('<span>Artigo', '<span><a href="citado.html">Artigo').replace('instituto.', 'instituto.</a>'))
+
+
+def test_deferred_pdf_outcome_cannot_poison_a_verified_normalization_cache(tmp_path):
+    from overlay.ingest.parsers.sp_estadual import result_cache
+    key = tmp_path / "result.gz"
+    result_cache.store(key, {"availability": "metadata_only"}, "pdf_awaiting_transcription")
+    assert not key.exists()

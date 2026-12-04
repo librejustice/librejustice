@@ -94,3 +94,10 @@ Numeric OCR must agree across two page-segmentation modes. Scans that need
 review retain their original bytes plus the candidate text, word coordinates,
 and confidence values when available. The offline reader labels these drafts
 separately from searchable legal text.
+
+A partial publication can set `JL_ALESP_DEFER_PDF_OCR=1` when materializing
+a snapshot. PDFs with machine-readable text on every page and no raster
+images still undergo identity validation. Documents needing raster OCR retain
+their original file digest and `pdf_awaiting_transcription` status until a
+regular normalization worker completes. The optional normalization cache can
+be shared by both workers. Deferred outcomes are never cached.
