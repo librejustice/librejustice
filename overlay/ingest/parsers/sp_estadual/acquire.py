@@ -19,6 +19,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 API = "https://baleg-api-prd.al.sp.gov.br"
 MAX_BYTES = 128 * 1024 * 1024
+TRANSIENT_ERROR = re.compile(r"timed out|temporar|connection|remote end|HTTP Error (?:429|5\d\d)|reset|incomplete", re.I)
 
 
 _connections = threading.local()
@@ -224,6 +225,13 @@ def retrieve(root, row, fetch):
 
 
 def acquire(root, db, *, workers=6, fetch=fetch_bytes, limit=None):
+    db.execute("CREATE TABLE IF NOT EXISTS body_retries(id TEXT PRIMARY KEY, attempts INTEGER, retry_at INTEGER)")
+    with db:
+        prior_errors = db.execute("""SELECT a.id,a.error FROM acts a LEFT JOIN body_retries r ON r.id=a.id
+                                     WHERE a.state='error' AND r.id IS NULL""").fetchall()
+        db.executemany("INSERT INTO body_retries VALUES(?,0,0)",
+                       [(id_,) for id_, error in prior_errors if TRANSIENT_ERROR.search(str(error))])
+        db.execute("UPDATE acts SET state='pending' WHERE state='error' AND id IN (SELECT id FROM body_retries WHERE retry_at<=unixepoch())")
     submitted = 0
     cursor = 0
     exhausted = False
@@ -245,7 +253,16 @@ def acquire(root, db, *, workers=6, fetch=fetch_bytes, limit=None):
             ready, pending = wait(pending, return_when=FIRST_COMPLETED)
             with db:
                 for future in ready:
-                    db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=?", future.result())
+                    result = future.result()
+                    state, _, _, _, error, id_ = result
+                    updated = db.execute("UPDATE acts SET state=?,url=?,sha=?,fetched=?,error=? WHERE id=? AND state='pending'", result)
+                    if updated.rowcount:
+                        if state == "error" and TRANSIENT_ERROR.search(str(error)):
+                            db.execute("""INSERT INTO body_retries VALUES(?,1,unixepoch()+60)
+                                ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,
+                                    retry_at=unixepoch()+min(86400,60*(1<<min(attempts,11)))""", (id_,))
+                        else:
+                            db.execute("DELETE FROM body_retries WHERE id=?", (id_,))
     return dict(db.execute("SELECT state,COUNT(*) FROM acts GROUP BY state"))
 
 

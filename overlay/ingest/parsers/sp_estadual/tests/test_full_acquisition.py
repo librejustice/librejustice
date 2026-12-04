@@ -83,3 +83,22 @@ def test_slow_first_record_does_not_block_following_work(tmp_path):
             last.set()
         return b"<html>body</html>"
     assert acquire(tmp_path, db, workers=2, fetch=fetch) == {"captured": 12}
+
+
+def test_durable_body_retries_respect_cooldown_and_resume_without_reloading():
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        url = "https://www.al.sp.gov.br/src.html"
+        page = {"content": [{"idNorma": "1", "urlIntegraListaPesquisa": url}],
+                "number": 0, "totalPages": 1, "totalElements": 1}
+        db = discover(root, lambda _: json.dumps(page).encode())
+        def timeout(_):
+            raise TimeoutError("connection timed out")
+        assert acquire(root, db, fetch=timeout) == {"error": 1}
+        assert acquire(root, db, fetch=lambda _: pytest.fail("cooldown")) == {"error": 1}
+        with db:
+            db.execute("UPDATE body_retries SET retry_at=0")
+        assert acquire(root, db, fetch=lambda _: b"<html>recovered</html>") == {"captured": 1}
+        assert not db.execute("SELECT id FROM body_retries").fetchall()
