@@ -20,7 +20,7 @@ from .office import office_text
 from .transcribe import extract, TranscriptionReview
 
 
-SCAN_REVISION = 3
+SCAN_REVISION = 4
 TRANSCRIPTION_REVISION = 2
 
 

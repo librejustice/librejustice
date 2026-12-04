@@ -91,6 +91,7 @@ class ActBody(HTMLParser):
         self.inside_body = False
         self.first_visible = True
         self.prose = []
+        self.unlinked_text = []
         self.in_prose = False
         self.anchor = None
         self.ambiguous = False
@@ -123,6 +124,7 @@ class ActBody(HTMLParser):
                 self.anchor = (path, [], len(self.attachments))
             if tag in {"p", "br", "div", "tr", "td", "h1", "h2", "h3", "li"}:
                 self.body.append("\n")
+                self.unlinked_text.append("\n")
 
     def handle_endtag(self, tag):
         if tag == "a" and self.anchor:
@@ -163,6 +165,8 @@ class ActBody(HTMLParser):
                 self.heading.append(data)
             else:
                 self.body.append(data)
+                if not self.anchor:
+                    self.unlinked_text.append(data)
 
 
 def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None, catalog_subject=None):
@@ -215,7 +219,11 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
                                   r"estabelec[eio]|institu[io]|autoriz[ao]|determin[ao]|promulg[ao]|decret[ao]|"
                                   r"orden[ao]|conced[eo]|aprov[ao]|revog[ao]|convoc[ao]|declar[ao]|faz saber|"
                                   r"faco saber|fica[m]?|cessand[oa]|atribuind[oa])", prose)
-            if not operative:
+            standalone_article = any(
+                re.match(r"^art(?:igo|\.)\s*\d+[.o\s]*[-:]", fold(line.replace("–", "-").replace("—", "-")))
+                for line in "".join(body.unlinked_text).splitlines()
+            )
+            if not (operative or standalone_article):
                 raise ValueError("nonarticle_body_unverified")
         consolidated = parsed["consolidated"]
         media = "text/html"

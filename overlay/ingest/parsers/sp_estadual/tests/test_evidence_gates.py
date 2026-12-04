@@ -151,3 +151,11 @@ def test_same_day_unnumbered_laws_require_distinct_subjects_and_matching_printed
     doc = {**BASE, "number": "0", "doc_type": "decreto", "text": subjects[2]}
     assert unnumbered_identity(doc, "Decreto de 1 de fevereiro de 2026", subjects[2], candidates["2"])
     assert not unnumbered_identity(doc, "Decreto de 1 de fevereiro de 2026", subjects[1], candidates["2"])
+
+
+def test_unlinked_numbered_provision_in_legacy_inline_markup_counts_as_operative_text():
+    html = ('<html><body><span>LEI N. 21, DE 1 DE FEVEREIRO DE 2026</span><br>'
+            '<span>Artigo 1.º - Fica declarado de utilidade pública o instituto.</span></body></html>')
+    assert run(html)["availability"] == "full_text"
+    with pytest.raises(ValueError):
+        run(html.replace('<span>Artigo', '<span><a href="citado.html">Artigo').replace('instituto.', 'instituto.</a>'))
