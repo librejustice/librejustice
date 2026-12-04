@@ -13,6 +13,9 @@ from xml.etree import ElementTree
 
 from . import cvm_sources
 
+# Visually verified Brazil coat of arms from CVM Resolution 175 Annex I, page 1.
+CVM_CREST = "5b12cc436016c656c9437a4619e98ba14ab58d2b1d79b4bbaa7aeb448f21501e"
+
 ANNEX = re.compile(r"\b(?:anex[oa]s?|apêndices?|suplementos?|formulários?)\b", re.I)
 
 
@@ -40,23 +43,46 @@ def primary_gaps(source):
         # Image objects can contain operative diagrams, signatures or letterhead.
         result = subprocess.run(["pdfimages", "-list", str(source)], check=True,
                                 capture_output=True, text=True)
-        pages = sorted({int(row.split()[0]) for row in result.stdout.splitlines()
-                        if re.match(r"^\s*\d+\s+\d+\s+image\s", row)})
-        if pages:
-            return [{"reason": "pdf_images_require_review", "pages": pages}]
         from pypdf import PdfReader
-        from pypdf.generic import ContentStream
+        from pypdf.generic import ContentStream, IndirectObject
 
         gaps = []
         with source.open("rb") as stream:
             reader = PdfReader(stream)
+            pending = set()
+            known = set()
+            for row in result.stdout.splitlines():
+                fields = row.split()
+                if not fields or not fields[0].isdigit():
+                    continue
+                number = int(fields[0])
+                if fields[2:5] == ["image", "141", "139"] and fields[8] == "jpeg" and fields[10].isdigit():
+                    ref = IndirectObject(int(fields[10]), int(fields[11]), reader)
+                    if ref.idnum in known:
+                        continue
+                    obj = ref.get_object()
+                    if (obj.get("/Filter") == "/DCTDecode" and not obj.get("/SMask")
+                            and hashlib.sha256(obj.get_data()).hexdigest() == CVM_CREST):
+                        known.add(ref.idnum)
+                        continue
+                pending.add(number)
+            if pending:
+                return [{"reason": "pdf_images_require_review", "pages": sorted(pending)}]
             for number, page in enumerate(reader.pages, 1):
                 content = page.get_contents()
                 if content is None:
                     continue
-                graphics = {b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"sh", b"Do"}
-                if any(op in graphics for _, op in ContentStream(content, reader).operations):
-                    gaps.append({"reason": "pdf_graphics_require_review", "page": number})
+                graphics = {b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"sh"}
+                resources = page.get("/Resources", {})
+                xobjects = resources.get_object().get("/XObject", {}) if resources else {}
+                for operands, op in ContentStream(content, reader).operations:
+                    if op == b"Do":
+                        target = xobjects.get_object().get(operands[0]) if xobjects else None
+                        if target is not None and getattr(target, "idnum", None) in known:
+                            continue
+                    if op in graphics or op in {b"Do", b"INLINE IMAGE"}:
+                        gaps.append({"reason": "pdf_graphics_require_review", "page": number})
+                        break
                 if page.get("/Annots"):
                     gaps.append({"reason": "pdf_annotations_require_review", "page": number})
         return gaps
