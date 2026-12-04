@@ -1,6 +1,7 @@
 """Inventory publisher annex references and retain source-bound evidence."""
 import argparse
 import base64
+from collections import defaultdict
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -206,10 +207,18 @@ def main():
     reports.mkdir()
     name = "federal-annexes.jsonl"
     inspected = complete = 0
+    requests = defaultdict(list)
     with (args.store / "federal.jsonl").open() as src, (reports / name).open("w") as side, (args.output / "federal.jsonl").open("w") as out:
         for line in src:
             doc = json.loads(line)
             receipt = inspect(doc, args.cache, args.archive, acquire)
+            if receipt["gaps"]:
+                publications = receipt.get("gazette_catalogue", {}).get("publications") or [{}]
+                for pub in publications:
+                    requests[pub.get("fonte") or "sem referência confirmada"].append({
+                        "id": doc["id"], "page": pub.get("pagina"), "column": pub.get("coluna"),
+                        "known_gaps": receipt["gaps"], "publication_sha256": receipt["publication_sha256"],
+                    })
             seen = set()
             for asset in receipt["assets"]:
                 for transcription in asset.get("transcriptions", []):
@@ -228,6 +237,8 @@ def main():
     report = json.loads((args.store / "reports/federal.json").read_text())
     report["annex_inventory"] = summary
     (reports / "federal.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    (reports / "federal-gazette-recovery.json").write_text(
+        json.dumps(dict(sorted(requests.items())), ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary))
 
 
