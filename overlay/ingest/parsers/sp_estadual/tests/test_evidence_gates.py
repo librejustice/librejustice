@@ -111,3 +111,17 @@ def test_historic_publisher_heading_can_identify_numbered_act_without_ficha():
         run(html.replace("N. 21", "N. 22"))
     with pytest.raises(ValueError):
         run(html.replace('<img', '<a href="/norma/99">Ficha informativa</a><img'))
+
+
+def test_old_numeric_ocr_is_withheld_until_revalidated():
+    import sqlite3
+    from overlay.ingest.parsers.sp_estadual.assets import attachments, schema, TRANSCRIPTION_REVISION
+    db = sqlite3.connect(":memory:")
+    schema(db)
+    db.execute("INSERT INTO source_assets VALUES('x',0,'url')")
+    db.execute("INSERT INTO archives VALUES('url','sha','image/png','now',NULL)")
+    db.execute("INSERT INTO assets VALUES('url','sha','old','100,01',NULL)")
+    assert attachments(db, "x")[0] is None
+    assert attachments(db, "x")[1][0]["status"] == "awaiting_transcription"
+    db.execute("INSERT INTO transcription_revision VALUES('url',?)", (TRANSCRIPTION_REVISION,))
+    assert attachments(db, "x")[0] == "100,01"

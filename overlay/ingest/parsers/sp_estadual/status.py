@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from .acquire import database_path
+from .assets import SCAN_REVISION, TRANSCRIPTION_REVISION
 
 
 def report(root):
@@ -20,14 +21,18 @@ def report(root):
             result["attachment_urls_discovered"] = db.execute("SELECT COUNT(DISTINCT url) FROM source_assets").fetchone()[0]
             result["attachment_references"] = db.execute("SELECT COUNT(*) FROM source_assets").fetchone()[0]
             result["attachments_archived"] = db.execute("SELECT COUNT(*) FROM archives WHERE sha IS NOT NULL").fetchone()[0]
-            result["attachments_transcribed"] = db.execute("SELECT COUNT(*) FROM assets WHERE text IS NOT NULL").fetchone()[0]
+            result["attachments_transcribed"] = (db.execute("""
+                SELECT COUNT(*) FROM assets a JOIN transcription_revision v ON v.url=a.url AND v.revision=?
+                JOIN archives c ON c.url=a.url AND c.sha=a.sha WHERE a.text IS NOT NULL
+            """, (TRANSCRIPTION_REVISION,)).fetchone()[0] if "transcription_revision" in tables else 0)
             result["transcription_errors"] = dict(db.execute("SELECT error,COUNT(*) FROM assets WHERE error IS NOT NULL GROUP BY error"))
-            result["acts_with_all_discovered_files"] = db.execute("""
+            result["acts_with_all_discovered_files"] = (db.execute("""
                 SELECT COUNT(*) FROM acts a JOIN ordered_asset_scan s ON s.id=a.id AND s.sha=a.sha
+                JOIN asset_scan_revision v ON v.id=a.id AND v.revision=?
                 WHERE a.state='captured' AND NOT EXISTS(
                     SELECT 1 FROM source_assets r LEFT JOIN archives c ON c.url=r.url
                     WHERE r.id=a.id AND c.sha IS NULL)
-            """).fetchone()[0]
+            """, (SCAN_REVISION,)).fetchone()[0] if "asset_scan_revision" in tables else 0)
         if "finance_review" in tables:
             result["finance_fallback"] = dict(db.execute("SELECT status,COUNT(*) FROM finance_review GROUP BY status"))
         return result

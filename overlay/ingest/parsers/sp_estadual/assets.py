@@ -20,6 +20,10 @@ from .office import office_text
 from .transcribe import extract, TranscriptionReview
 
 
+SCAN_REVISION = 3
+TRANSCRIPTION_REVISION = 2
+
+
 def asset_urls(raw, source):
     if raw.startswith(b"%PDF-"):
         return []
@@ -113,8 +117,8 @@ def schema(db):
 def discover_assets(db, root):
     rows = db.execute("""SELECT a.id,a.sha,a.url FROM acts a LEFT JOIN ordered_asset_scan s ON s.id=a.id
         LEFT JOIN asset_scan_revision v ON v.id=a.id
-        WHERE a.state='captured' AND (s.sha IS NULL OR s.sha!=a.sha OR v.revision IS NULL OR v.revision!=2)
-        ORDER BY a.rowid LIMIT 128""").fetchall()
+        WHERE a.state='captured' AND (s.sha IS NULL OR s.sha!=a.sha OR v.revision IS NULL OR v.revision!=?)
+        ORDER BY a.rowid LIMIT 128""", (SCAN_REVISION,)).fetchall()
     for id_, sha, source in rows:
         with gzip.open(root / "blobs" / sha[:2] / (sha + ".gz")) as f:
             urls = asset_urls(f.read(), source)
@@ -123,7 +127,7 @@ def discover_assets(db, root):
             db.executemany("INSERT INTO source_assets VALUES(?,?,?)",
                            [(id_, i, url) for i, url in enumerate(urls)])
             db.execute("INSERT OR REPLACE INTO ordered_asset_scan VALUES(?,?)", (id_, sha))
-            db.execute("INSERT OR REPLACE INTO asset_scan_revision VALUES(?,2)", (id_,))
+            db.execute("INSERT OR REPLACE INTO asset_scan_revision VALUES(?,?)", (id_, SCAN_REVISION))
     return len(rows)
 
 
@@ -166,14 +170,14 @@ def process(root, workers=2, follow=False, stage="all"):
                 urls = [row[0] for row in db.execute("""SELECT r.url FROM archives r
                     LEFT JOIN assets a ON a.url=r.url LEFT JOIN asset_retries t ON t.url=r.url AND t.stage='transcribe'
                     LEFT JOIN transcription_revision v ON v.url=r.url
-                    WHERE r.sha IS NOT NULL AND (a.url IS NULL OR a.sha!=r.sha OR v.revision IS NULL OR v.revision!=2 OR
+                    WHERE r.sha IS NOT NULL AND (a.url IS NULL OR a.sha!=r.sha OR v.revision IS NULL OR v.revision!=? OR
                     (a.error IS NOT NULL AND t.retry_at<=unixepoch())) LIMIT ?""",
-                    (workers * 2,))]
+                    (TRANSCRIPTION_REVISION, workers * 2))]
                 for result in pool.map(lambda url: asset(root, url), urls):
                     with db:
                         db.execute("INSERT OR REPLACE INTO assets VALUES(?,?,?,?,?)", result)
                         retry_after(db, "transcribe", result)
-                        db.execute("INSERT OR REPLACE INTO transcription_revision VALUES(?,2)", (result[0],))
+                        db.execute("INSERT OR REPLACE INTO transcription_revision VALUES(?,?)", (result[0], TRANSCRIPTION_REVISION))
                 active += len(urls)
             if not active:
                 if not follow:
@@ -182,9 +186,13 @@ def process(root, workers=2, follow=False, stage="all"):
 
 
 def attachments(db, id_):
-    rows = db.execute("""SELECT r.position,r.url,c.sha,c.mime,c.fetched,c.error,a.method,a.text,a.error
-        FROM source_assets r LEFT JOIN archives c ON c.url=r.url LEFT JOIN assets a ON a.url=r.url AND a.sha=c.sha
-        WHERE r.id=? ORDER BY r.position""", (id_,)).fetchall()
+    has_revision = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcription_revision'").fetchone()
+    verified = ("EXISTS (SELECT 1 FROM transcription_revision v WHERE v.url=r.url AND v.revision=?)"
+                if has_revision else "0")
+    params = (TRANSCRIPTION_REVISION, id_) if has_revision else (id_,)
+    rows = db.execute(f"""SELECT r.position,r.url,c.sha,c.mime,c.fetched,c.error,a.method,a.text,a.error
+        FROM source_assets r LEFT JOIN archives c ON c.url=r.url LEFT JOIN assets a ON a.url=r.url AND a.sha=c.sha AND {verified}
+        WHERE r.id=? ORDER BY r.position""", params).fetchall()
     evidence = []
     for position, url, sha, mime, fetched, fetch_error, method, text, error in rows:
         evidence.append({"sequence": position + 1, "url": url, "media_type": mime, "sha256": sha,

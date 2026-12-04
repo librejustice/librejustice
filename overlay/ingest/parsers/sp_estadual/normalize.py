@@ -225,7 +225,7 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
         from .assets import asset_urls
         if [source["url"] for source in sources] != asset_urls(raw, url):
             # A stale scan cannot cover newly discovered or reordered annexes.
-            supplement = None
+            supplement, sources = None, []
     cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement)
     previous = result_cache.read(cached)
     if previous is not None:
@@ -241,7 +241,7 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
         return result_cache.store(cached, doc, str(exc))
     if sources:
         result["attachment_captures"] = sources
-        if result["articles"]:
+        if result["articles"] and supplement:
             result["articles"].append({"number": "anexos", "text": supplement, "history": "unavailable"})
     return result_cache.store(cached, result, "verified")
 
