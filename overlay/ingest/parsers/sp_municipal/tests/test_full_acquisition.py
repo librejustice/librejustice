@@ -344,3 +344,16 @@ def test_subject_inflection_for_disputed_dates_requires_printed_identity(tmp_pat
                                pdf_identity=("lei", "13392", "2002-07-16"))
     assert result["subject_match"] == "subject_inflection_and_printed_heading"
     assert result["camara_ementa"] != result["prefeitura_ementa"]
+
+
+def test_resume_reprocesses_old_pdf_without_transcription_provenance():
+    import sqlite3
+    import zlib
+    from overlay.ingest.parsers.sp_municipal import acquire
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE acts(id TEXT PRIMARY KEY, item TEXT, status TEXT, body BLOB)")
+    old = {"capture": {"media_type": "application/pdf"}, "text": "original"}
+    db.execute("INSERT INTO acts VALUES(?,?,?,?)",
+               (ROW["id"], json.dumps(ROW), "full_text", zlib.compress(json.dumps(old).encode())))
+    acquire._audit_saved_pdf_boundaries(db)
+    assert db.execute("SELECT status,body FROM acts").fetchone() == ("pending", None)
