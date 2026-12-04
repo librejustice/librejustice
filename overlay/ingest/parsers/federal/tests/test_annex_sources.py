@@ -38,3 +38,15 @@ def test_rectification_ends_before_volume_index():
     section, first, last = sections(text)[("decreto", "95718", "1988-02-11")][0]
     assert (first, last) == (1, 1)
     assert section.endswith("Leia-se: 96")
+
+
+def test_reviewed_gazette_rejects_changed_bytes(tmp_path):
+    from overlay.ingest.parsers.federal.annexes import blob, digest
+    from overlay.ingest.parsers.federal.reviewed_gazette import supplement
+    identifier = "urn:lex:br:federal:decreto:2011-07-21;seq-sf-1"
+    doc = {"id":identifier, "capture":{"sha256":"827a285482dd305b8be7415cd8c528e019d2d9594684c587f2bc6ec02118386c"}}
+    gaps, assets = [{"reason":"referenced_annex_absent_after_signature","label":"Anexo I a este Decreto"}], []
+    supplement(doc, tmp_path, gaps, assets, lambda _: (b"changed", "application/pdf"), blob, digest)
+    assert not assets
+    assert len(gaps) == 2
+    assert gaps[-1]["reason"] == "reviewed_gazette_digest_changed"
