@@ -40,7 +40,7 @@ def run(*, ledger, state, workers=2, limit=None, through_year=None, retry_unveri
     state = Path(state)
     state.mkdir(parents=True, exist_ok=True)
     captures = full_text.Captures(state / "captures", fetch)
-    report = {"attempted": 0, "captured": 0, "unverified": 0, "limited": False}
+    report = {"attempted": 0, "captured": 0, "unverified": 0, "prior_unverified": 0, "limited": False}
     with (state / "facsimile-refresh.lock").open("a") as lock, \
             closing(sqlite3.connect(Path(ledger).resolve().as_uri() + "?mode=ro", uri=True)) as primary, \
             closing(sqlite3.connect(state / "facsimile-jobs.sqlite")) as db:
@@ -69,11 +69,13 @@ def run(*, ledger, state, workers=2, limit=None, through_year=None, retry_unveri
                 receipt = state / "facsimiles" / hashed[:2] / (hashed + ".json")
                 if receipt.is_file():
                     continue
-                if previous.get(key) == "unverified" and not retry_unverified:
-                    continue
                 row = primary.execute("SELECT item FROM acts WHERE rowid=? AND status!='full_text'", (position,)).fetchone()
-                if row:
-                    yield key, json.loads(row[0])
+                if not row:
+                    continue
+                if previous.get(key) == "unverified" and not retry_unverified:
+                    report["prior_unverified"] += 1
+                    continue
+                yield key, json.loads(row[0])
 
         items = pending()
         jobs = {}
@@ -115,7 +117,7 @@ def main():
     cli.add_argument("--retry-unverified", action="store_true")
     report = run(**vars(cli.parse_args()))
     print(json.dumps(report, sort_keys=True))
-    return int(bool(report["unverified"] or report["limited"]))
+    return int(bool(report["unverified"] or report["prior_unverified"] or report["limited"]))
 
 
 if __name__ == "__main__":

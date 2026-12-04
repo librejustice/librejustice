@@ -487,3 +487,18 @@ def test_facsimile_receipt_retains_independent_heading_and_catalogue_proof(tmp_p
     assert receipt["sha256"] == "first" and receipt["identity_method"] == "camara_catalogue"
     assert receipt["heading_text"] == "printed title"
     assert receipt["alternate_originals"][0]["sha256"] == "second"
+
+
+def test_facsimile_resume_reports_previously_unverified_pending_ids(tmp_path):
+    from contextlib import closing
+    import sqlite3
+    from overlay.ingest.parsers.sp_municipal import acquire, facsimiles
+    inv = tmp_path / "inventory.jsonl"
+    inv.write_text(json.dumps(ROW) + "\n")
+    dbpath = tmp_path / "state.sqlite"
+    with closing(sqlite3.connect(dbpath)) as db:
+        acquire._initialize(db, inv)
+    options = dict(ledger=dbpath, state=tmp_path, fetch=lambda _: b"<html>No original</html>")
+    assert facsimiles.run(**options)["unverified"] == 1
+    report = facsimiles.run(**options)
+    assert report["attempted"] == 0 and report["prior_unverified"] == 1
