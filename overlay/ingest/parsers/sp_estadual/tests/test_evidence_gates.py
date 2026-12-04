@@ -125,3 +125,11 @@ def test_old_numeric_ocr_is_withheld_until_revalidated():
     assert attachments(db, "x")[1][0]["status"] == "awaiting_transcription"
     db.execute("INSERT INTO transcription_revision VALUES('url',?)", (TRANSCRIPTION_REVISION,))
     assert attachments(db, "x")[0] == "100,01"
+
+
+def test_first_visible_legacy_caption_identifies_act_but_later_quotation_cannot():
+    html = ('<html><body><img src="logo.gif"><div><span>LEI N. 21, DE 1 DE FEVEREIRO DE 2026'
+            '</span></div><p>Artigo 1.º - Fica instituído o programa de proteção dos rios estaduais.</p></body></html>')
+    assert run(html)["availability"] == "full_text"
+    with pytest.raises(ValueError):
+        run(html.replace('<div>', '<p>Citação da deliberação anterior</p><div>'))

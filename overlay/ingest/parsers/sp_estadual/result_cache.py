@@ -39,11 +39,11 @@ def reader_version():
     return digest.hexdigest()
 
 
-def cache_path(doc, url, original, stamp, annexes, transcript):
+def cache_path(doc, url, original, stamp, annexes, transcript, catalog_number=None):
     directory = os.getenv("JL_ALESP_NORMALIZATION_CACHE")
     if not directory:
         return None
-    material = [reader_version(), doc, url, original, stamp, annexes,
+    material = [reader_version(), catalog_number, doc, url, original, stamp, annexes,
                 hashlib.sha256((transcript or "").encode()).hexdigest()]
     key = hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False,
                                     separators=(",", ":")).encode()).hexdigest()

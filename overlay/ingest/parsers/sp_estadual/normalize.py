@@ -63,6 +63,8 @@ class ActBody(HTMLParser):
     """Read the official act from its heading, excluding page chrome and metadata."""
     def __init__(self):
         super().__init__()
+        self.inside_body = False
+        self.first_visible = True
         self.prose = []
         self.in_prose = False
         self.anchor = None
@@ -78,6 +80,8 @@ class ActBody(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
+        if tag == "body":
+            self.inside_body = True
         if not self.started and (tag == "h1" or (tag == "p" and "titulo" in attr.get("class", "").lower().split())):
             self.heading_tag = tag
             self.in_heading = self.started = True
@@ -116,6 +120,15 @@ class ActBody(HTMLParser):
             self.complete = True
 
     def handle_data(self, data):
+        if self.inside_body and not self.started and not self.skip and data.strip():
+            if self.first_visible and re.fullmatch(
+                r"(?:decreto(?:-lei)?|lei(?: complementar)?|resolucao|ato|decisao)\b.{2,100}\bde \d{4}[.;]?",
+                fold(data)
+            ):
+                self.started = True
+                self.heading.append(data)
+                return
+            self.first_visible = False
         if self.started and not self.skip:
             if self.anchor:
                 self.anchor[1].append(data)
@@ -127,7 +140,7 @@ class ActBody(HTMLParser):
                 self.body.append(data)
 
 
-def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
+def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("source_digest_mismatch")
     method = "html"
@@ -151,7 +164,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
         body.feed(html)
         ficha = linked_ficha(raw)
         printed = " ".join(body.heading)
-        signed_identity = title_match(printed, base["doc_type"], base["number"], base["date"])
+        signed_identity = title_match(printed, base["doc_type"], catalog_number or base["number"], base["date"])
         if (not body.complete or not body.heading or
                 (ficha != base["id_norma"] if ficha else not signed_identity)):
             raise ValueError("html_identity_or_completeness_unverified")
@@ -191,7 +204,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None):
 def recover(db, root, doc, *, has_assets, has_gazette=False):
     if doc.get("availability") == "full_text":
         return doc, "previously_verified"
-    row = db.execute("SELECT state,url,sha,fetched FROM acts WHERE id=?",
+    row = db.execute("SELECT state,url,sha,fetched,listing FROM acts WHERE id=?",
                      (doc["id_norma"],)).fetchone()
     if has_gazette:
         edition = db.execute("SELECT url,sha,fetched,excerpt,status,viewer_url FROM gazette_records WHERE id=?",
@@ -212,7 +225,13 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
                         "retrieved_at": stamp}}, "verified"
     if not row or row[0] != "captured":
         return doc, row[0] if row else "absent_from_listing"
-    _, url, digest, stamp = row
+    _, url, digest, stamp, listing = row
+    catalog = json.loads(listing or "{}")
+    catalog_number = None
+    suffix = str(catalog.get("dsComplementoNorma") or "").strip()
+    if (base_number := doc["number"]) != "0" and re.fullmatch("[A-Za-z]+", suffix):
+        if catalog.get("urlIntegraListaPesquisa") == url and str(catalog.get("nuNorma")) == base_number:
+            catalog_number = base_number + "-" + suffix
     with gzip.open(root / "blobs" / digest[:2] / (digest + ".gz")) as blob:
         raw = blob.read()
     supplement, sources = None, []
@@ -226,12 +245,12 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
         if [source["url"] for source in sources] != asset_urls(raw, url):
             # A stale scan cannot cover newly discovered or reordered annexes.
             supplement, sources = None, []
-    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement)
+    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement, catalog_number)
     previous = result_cache.read(cached)
     if previous is not None:
         return previous
     try:
-        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement)
+        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement, catalog_number=catalog_number)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         doc = {**doc, "official_body_capture": {"url": url, "sha256": digest, "retrieved_at": stamp,
                                                    "file": f"blobs/{digest[:2]}/{digest}.gz",
