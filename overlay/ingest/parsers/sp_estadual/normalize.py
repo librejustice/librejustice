@@ -258,6 +258,9 @@ def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=Non
     if has_gazette:
         edition = db.execute("SELECT url,sha,fetched,excerpt,status,viewer_url FROM gazette_records WHERE id=?",
                              (doc["id_norma"],)).fetchone()
+        if edition and edition[4] == "gazette_page_candidates" and (not row or row[0] != "captured"):
+            from .gazette_pages import candidate_files
+            return {**doc, "gazette_page_candidates": candidate_files(db, doc["id_norma"])}, edition[4]
         if edition and edition[1] and (not row or row[0] != "captured" or row[2] == edition[1]):
             url, sha, stamp, excerpt, status, viewer = edition
             proof = {"url": url, "sha256": sha, "retrieved_at": stamp, "media_type": "application/pdf",

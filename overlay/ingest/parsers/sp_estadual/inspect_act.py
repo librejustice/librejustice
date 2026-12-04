@@ -25,9 +25,16 @@ def inspect(root, act_id, destination):
                           (act_id,)).fetchone() if "gazette_records" in tables else None
         coverage = "act_source"
         excerpt = None
+        candidates = []
+        if state != "captured" and "gazette_candidates" in tables:
+            from .gazette_pages import candidate_files
+            candidates = candidate_files(db, act_id)
         if page and (state != "captured" or page[1] == sha):
             url, sha, stamp, excerpt = page
             coverage = "verified_gazette_excerpt" if excerpt else "gazette_page_only"
+        elif candidates:
+            url, sha, stamp = (candidates[0][key] for key in ("url", "sha256", "retrieved_at"))
+            coverage = "gazette_page_candidates"
         elif state != "captured":
             raise ValueError(f"The official act response has not been captured: {state}")
         blob = f"blobs/{sha[:2]}/{sha}.gz"
@@ -40,7 +47,7 @@ def inspect(root, act_id, destination):
         has_assets = db.execute("SELECT 1 FROM sqlite_master WHERE name='archives'").fetchone()
         _, existing = attachments(db, act_id) if has_assets else (None, [])
         by_url = {r["url"]: r for r in existing}
-        ordered = [source]
+        ordered = candidates if coverage == "gazette_page_candidates" else [source]
         for n, link in enumerate(expected, 1):
             saved = by_url.get(link, {"url": link, "sha256": None, "retrieved_at": None,
                                       "status": "awaiting_download", "media_type": None, "file": None})
@@ -78,7 +85,7 @@ def inspect(root, act_id, destination):
                 draft_name = f"{row['sequence']:04d}-ocr.json"
                 (stage / draft_name).write_text(json.dumps(draft, ensure_ascii=False))
                 row["unverified_ocr_draft"] = draft_name
-            if row["sequence"] == 0 and coverage != "act_source":
+            if row["sequence"] == 0 and coverage in ("gazette_page_only", "verified_gazette_excerpt"):
                 row["scope"] = "gazette_page"
             preview = (f'<img loading="lazy" src="{name}" alt="Anexo {row["sequence"]}">'
                        if row["media_type"].startswith("image/") else "")

@@ -1,9 +1,5 @@
 """Capture official gazette pages and recover only individually delimited acts."""
 import argparse
-from datetime import datetime, timezone
-import gzip
-import hashlib
-from html.parser import HTMLParser
 import http.client
 import json
 from pathlib import Path
@@ -12,26 +8,14 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
-from .acquire import atomic_gzip, database_path, fetch_bytes
+from .acquire import database_path
 from .normalize import fold
+from .gazette_pages import get_publications
 
 
-GAZETTE_REVISION = 3
-
-
-class PublicationPage(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.pdf = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "iframe":
-            src = dict(attrs).get("src") or ""
-            url = urlsplit(src)
-            if url.hostname == "www.imprensaoficial.com.br" and url.path.lower().endswith("/gatewaypdf.aspx"):
-                self.pdf = src
+GAZETTE_REVISION = 4
 
 
 def decision_segment(text, record):
@@ -72,36 +56,19 @@ def decision_segment(text, record):
     return section
 
 
-def get_publication(root, url):
-    viewer = urlsplit(url)
-    if viewer.hostname != "dobuscadireta.imprensaoficial.com.br":
-        raise ValueError("unsupported_gazette_viewer")
-    url = viewer._replace(scheme="https").geturl()
-    key = hashlib.sha256(url.encode()).hexdigest()
-    meta = root / "gazette" / key[:2] / (key + ".json.gz")
-    if meta.exists():
-        with gzip.open(meta) as f:
-            source = json.load(f)
-        with gzip.open(root / "blobs" / source["sha"][:2] / (source["sha"] + ".gz")) as f:
-            raw = f.read()
-        return source, raw
-    landing = fetch_bytes(url)
-    page = PublicationPage()
-    page.feed(landing.decode("utf-8", "replace"))
-    if not page.pdf:
-        raise ValueError("gazette_page_has_no_pdf")
-    pdf_url = urljoin(url, page.pdf)
-    raw = fetch_bytes(pdf_url)
-    if not raw.startswith(b"%PDF-"):
-        raise ValueError("gazette_response_is_not_pdf")
-    sha = hashlib.sha256(raw).hexdigest()
-    atomic_gzip(root / "blobs" / sha[:2] / (sha + ".gz"), raw)
-    stamp = datetime.now(timezone.utc).isoformat()
-    source = {"viewer_url": url, "pdf_url": pdf_url, "sha": sha, "fetched": stamp,
-              "viewer_sha": hashlib.sha256(landing).hexdigest()}
-    atomic_gzip(meta.with_suffix(".html.gz"), landing)
-    atomic_gzip(meta, json.dumps(source).encode())
-    return source, raw
+def extract_from_gazette(raw, record):
+    with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf:
+        pdf.write(raw)
+        pdf.flush()
+        images = subprocess.run(["pdfimages", "-list", pdf.name], capture_output=True, timeout=90)
+        # Old papers have a full-page facsimile and an unreliable hidden OCR layer.
+        if images.returncode or any(line.split()[2:3] == [b"image"] for line in images.stdout.splitlines()[2:]):
+            return None
+        for order in ([], ["-raw"]):
+            result = subprocess.run(["pdftotext", *order, pdf.name, "-"], capture_output=True, timeout=90)
+            if not result.returncode and (excerpt := decision_segment(result.stdout.decode(), record)):
+                return excerpt
+    return None
 
 
 def recover(root, follow=False):
@@ -109,13 +76,15 @@ def recover(root, follow=False):
     db.execute("""CREATE TABLE IF NOT EXISTS gazette_records(
         id TEXT PRIMARY KEY, viewer_url TEXT, url TEXT, sha TEXT, fetched TEXT, excerpt TEXT, status TEXT)""")
     db.execute("CREATE TABLE IF NOT EXISTS gazette_revision(id TEXT PRIMARY KEY, revision INTEGER)")
+    db.execute("CREATE TABLE IF NOT EXISTS gazette_candidates(id TEXT PRIMARY KEY, sources TEXT)")
     while True:
-        rows = db.execute("""SELECT a.id,a.listing FROM acts a LEFT JOIN gazette_records g ON g.id=a.id
+        rows = db.execute("""SELECT a.id,a.listing,g.sha FROM acts a LEFT JOIN gazette_records g ON g.id=a.id
             LEFT JOIN gazette_revision v ON v.id=a.id
-            WHERE a.state IN ('no_link','unavailable') AND (g.id IS NULL OR
-                  (g.status='gazette_page_only' AND coalesce(v.revision,0)<?))
-            ORDER BY a.rowid LIMIT 64""", (GAZETTE_REVISION,)).fetchall()
-        for id_, listing in rows:
+            WHERE (a.state IN ('no_link','unavailable') AND (g.id IS NULL OR
+                  (g.status IN ('gazette_page_only','gazette_page_has_no_pdf') AND coalesce(v.revision,0)<?)))
+               OR (g.status='verified_segment' AND a.state='captured' AND a.sha=g.sha AND coalesce(v.revision,0)<?)
+            ORDER BY a.rowid LIMIT 64""", (GAZETTE_REVISION, GAZETTE_REVISION)).fetchall()
+        for id_, listing, previous_sha in rows:
             record = json.loads(listing)
             viewer = record.get("urlPublicacaoDO") or ""
             if urlsplit(viewer).hostname != "dobuscadireta.imprensaoficial.com.br":
@@ -123,31 +92,34 @@ def recover(root, follow=False):
                 with db:
                     db.execute("INSERT OR REPLACE INTO gazette_records VALUES(?,?,?,?,?,?,?)", continue_row)
                 continue
-            source = {}
-            excerpt = None
+            source, candidates, excerpt = {}, [], None
             try:
-                source, raw = get_publication(root, viewer)
-                with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf:
-                    pdf.write(raw)
-                    pdf.flush()
-                    # The publisher's raw PDF drawing order can interleave newspaper columns.
-                    for order in ([], ["-raw"]):
-                        proc = subprocess.run(["pdftotext", *order, pdf.name, "-"], capture_output=True, timeout=90)
-                        if proc.returncode == 0:
-                            excerpt = decision_segment(proc.stdout.decode(), record)
-                        if excerpt:
-                            break
-                status = "verified_segment" if excerpt else "gazette_page_only"
+                pages = get_publications(root, viewer)
+                candidates = [item for item, _ in pages]
+                matches = [(item, text) for item, raw in pages if (text := extract_from_gazette(raw, record))]
+                if len(matches) == 1:
+                    source, excerpt = matches[0]
+                    status = "verified_segment"
+                elif len(pages) == 1:
+                    source = pages[0][0]
+                    status = "gazette_page_only"
+                else:
+                    status = "gazette_page_candidates"
             except (OSError, ValueError, http.client.HTTPException, subprocess.TimeoutExpired) as exc:
                 status = str(exc)
             with db:
+                if len(candidates) > 1:
+                    db.execute("INSERT OR REPLACE INTO gazette_candidates VALUES(?,?)", (id_, json.dumps(candidates)))
                 db.execute("INSERT OR REPLACE INTO gazette_records VALUES(?,?,?,?,?,?,?)",
                            (id_, viewer, source.get("pdf_url"), source.get("sha"), source.get("fetched"), excerpt, status))
                 db.execute("INSERT OR REPLACE INTO gazette_revision VALUES(?,?)", (id_, GAZETTE_REVISION))
+                if previous_sha and not excerpt:
+                    db.execute("""UPDATE acts SET state='unavailable',url=NULL,sha=NULL,fetched=NULL
+                                  WHERE id=? AND sha=? AND state='captured'""", (id_, previous_sha))
                 if excerpt:
                     db.execute("""UPDATE acts SET state='captured',url=?,sha=?,fetched=?,error=NULL
-                                  WHERE id=? AND state IN ('no_link','unavailable')""",
-                               (source["pdf_url"], source["sha"], source["fetched"], id_))
+                                  WHERE id=? AND (state IN ('no_link','unavailable') OR sha=?)""",
+                               (source["pdf_url"], source["sha"], source["fetched"], id_, previous_sha))
         if not rows:
             if not follow:
                 break

@@ -59,3 +59,17 @@ def test_between_two_signatures_only_a_complete_assembly_issuer_can_start_a_deci
     assert decision_segment("(Decisão nº 5874/2011);\n" + act, record) == act
     assert decision_segment("PROCESSO RG. Nº 5192\n" + act, record).startswith("PROCESSO RG.")
     assert decision_segment("(Decisão nº 5874/2011);\nPoder Legislativo de Serviços.\n" + act, record) is None
+
+
+def test_publisher_multi_edition_results_archive_each_candidate_in_display_order(tmp_path):
+    from overlay.ingest.parsers.sp_estadual.gazette_pages import get_publications
+    base = "https://dobuscadireta.imprensaoficial.com.br/"
+    links = {base+"default.aspx": b'<iframe src="MultiplosResultados.aspx"></iframe>',
+             base+"MultiplosResultados.aspx": b'<tr><td>Executivo I</td><td><iframe src="/pdf/RenderizadorPDF.aspx?ClipID=a"></iframe></td></tr><tr><td>Executivo II</td><td><iframe src="/pdf/RenderizadorPDF.aspx?ClipID=b"></iframe></td></tr>',
+             base+"pdf/RenderizadorPDF.aspx?ClipID=a": b"%PDF-source-a",
+             base+"pdf/RenderizadorPDF.aspx?ClipID=b": b"%PDF-source-b"}
+    result = get_publications(tmp_path, base+"default.aspx", links.__getitem__)
+    assert [item["edition"] for item, _ in result] == ["Executivo I", "Executivo II"]
+    assert result[0][0]["selector_sha"] == result[1][0]["selector_sha"]
+    assert result[0][0]["sha"] != result[1][0]["sha"]
+    assert get_publications(tmp_path, base+"default.aspx", lambda _: 1/0) == result
