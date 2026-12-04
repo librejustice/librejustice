@@ -163,6 +163,16 @@ def refresh_source(args, source):
                         receipt["steps"].append(municipal_annexes(args, Path(temporary)))
                 if any(step["exit"] for step in receipt["steps"]):
                     raise RuntimeError(f"Unfinished acquisition for {source}")
+            if source == "federal":
+                cache = Path(env.get("JL_CACHE_DIR") or "/tmp/jl_cache") / "federal"
+                output = folder / ("annex-snapshot-" + uuid4().hex)
+                command = ["overlay.ingest.parsers.federal.annexes", str(folder), str(cache),
+                           str(folder / "annex-archive"), str(output)]
+                result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
+                receipt["steps"].append({"command": command, "exit": result.returncode})
+                if result.returncode:
+                    raise RuntimeError("Unfinished federal annex inventory")
+                pointer(folder, "with-annexes", output)
             receipt["state"] = "finished"
         except Exception as error:
             receipt.update(state="failed", error=str(error))
@@ -217,6 +227,8 @@ def source_rows(args, source, stage):
             previous_report = json.loads(previous.read_text())
             if previous_report.get("baseline_sha256") == digest(args.baseline / "sp_estadual.jsonl"):
                 path = (args.root / "latest/sp_estadual.jsonl").resolve()
+    elif source == "federal" and (args.root / "workers/federal/with-annexes/federal.jsonl").is_file():
+        path = (args.root / "workers/federal/with-annexes/federal.jsonl").resolve()
     elif (args.root / "workers" / source / f"{source}.jsonl").is_file():
         path = args.root / "workers" / source / f"{source}.jsonl"
     else:
