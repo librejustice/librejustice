@@ -299,6 +299,7 @@ def test_interrupted_scan_resumes_at_first_unfinished_page(tmp_path, monkeypatch
     buf = BytesIO()
     writer.write(buf)
     monkeypatch.setattr(pdf_text, "_ocr_profile", lambda: "test-engine")
+    monkeypatch.setattr(pdf_text.shutil, "which", lambda executable: f"/test/bin/{executable}")
     rendered = []
     interrupted = True
     def run(args, **kwargs):
