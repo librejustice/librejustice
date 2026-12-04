@@ -159,8 +159,14 @@ def http_verify():
             except HTTPError as error:
                 if error.code not in {429, 502, 503, 504} or attempt == 4:
                     raise
-                delay = 60 if error.code == 429 else 2**attempt
-                time.sleep(int(error.headers.get("Retry-After", delay)))
+                # The public busy response backs off outside callers for an hour.
+                # This probe owns the isolated database and reader.
+                delay = (
+                    int(error.headers.get("Retry-After", "60"))
+                    if error.code == 429
+                    else 2**attempt
+                )
+                time.sleep(delay)
 
             except (URLError, TimeoutError):
                 if attempt == 4:
@@ -168,25 +174,29 @@ def http_verify():
                 time.sleep(2**attempt)
 
     counts = Counter()
-    searched = set()
-    for line in sys.stdin:
-        uid, slug, piece, digest, source, day, term = json.loads(line)
-        response = get(f"/api/norm/br/{slug}/{piece}?as_of={day}")
-        if response["code"] != slug or sha(response.get("text") or "") != digest:
-            raise ValueError(f"reader content mismatch for {uid}")
-        counts[source] += 1
-        if sum(counts.values()) % 250 == 0:
-            print(f"Verified {sum(counts.values())} reader bodies", flush=True)
-        if source not in searched and term:
-            # Prefer a distinctive source word over a frequent institutional header.
-            words = re.findall(r"\b[^\W\d_]{8,24}\b", response["text"][:3000])
+    with tempfile.TemporaryFile(mode="w+") as probes:
+        for line in sys.stdin:
+            uid, slug, piece, digest, source, day, term = json.loads(line)
+            response = get(f"/api/norm/br/{slug}/{piece}?as_of={day}")
+            if response["code"] != slug or sha(response.get("text") or "") != digest:
+                raise ValueError(f"reader content mismatch for {uid}")
+            counts[source] += 1
+            if sum(counts.values()) % 250 == 0:
+                print(f"Verified {sum(counts.values())} reader bodies", flush=True)
+            if term:
+                words = re.findall(r"\b[^\W\d_]{8,24}\b", response["text"][:3000])
+                probes.write(
+                    json.dumps((source, slug, day, max(words, key=len, default=term)))
+                    + "\n"
+                )
+        probes.seek(0)
+        searched = set()
+        for line in probes:
+            source, slug, day, term = json.loads(line)
+            if source in searched:
+                continue
             query = urlencode(
-                {
-                    "query": max(words, key=len, default=term),
-                    "jurisdiction": "BR",
-                    "code": slug,
-                    "as_of": day,
-                }
+                {"query": term, "jurisdiction": "BR", "code": slug, "as_of": day}
             )
             hits = get("/api/search-textes?" + query)["hits"]
             if any(
