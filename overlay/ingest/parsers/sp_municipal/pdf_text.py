@@ -66,3 +66,18 @@ def scanned(data, cache_dir=None):
                 Path(tmp_page.name).replace(cached)
             pages.append(text)
     return pages
+
+
+def scanned_heading(data):
+    """Read the first-page title separately when whole-page OCR misses its identifier."""
+    with TemporaryDirectory(prefix="jl-municipal-heading-") as tmp:
+        source = Path(tmp) / "source.pdf"
+        source.write_bytes(data)
+        image = Path(tmp) / "heading"
+        subprocess.run(["pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-gray", "-scale-to",
+                        "3600", "-y", "0", "-H", "900", "-png", str(source), str(image)],
+                       capture_output=True, check=True, timeout=120)
+        result = subprocess.run(["tesseract", str(image.with_suffix(".png")), "stdout", "-l", "por", "--psm", "6"],
+                                capture_output=True, check=True, timeout=120,
+                                env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+        return result.stdout.decode("utf-8")

@@ -226,6 +226,13 @@ def resolve(row, manifest, captures):
                     else:
                         pages = extract(data)
                     printed = pdf_heading(pages[0]) if pages else None
+                    header_evidence = None
+                    if method == "Portuguese OCR" and not catalogue and not printed:
+                        header = pdf_text.scanned_heading(data)
+                        printed = pdf_heading(header)
+                        if printed and printed[:2] == (row["doc_type"], published_number(row)):
+                            header_evidence = {"heading_recipe": "Portuguese OCR 3600px top quarter, psm 6",
+                                               "heading_text": header.strip()}
                     if not catalogue and printed and printed[:2] == (row["doc_type"], published_number(row)) and printed[2] != row["date"]:
                         try:
                             catalogue = archive.prove(row, published_number(row), url, data, captures,
@@ -236,6 +243,9 @@ def resolve(row, manifest, captures):
                             row["doc_type"], published_number(row), row["date"]):
                         catalogue = archive.retain(row, url, data, captures, {
                             "identity_method": "official_pdf_heading", "heading_transcription": method})
+                    if catalogue and header_evidence:
+                        catalogue.update(header_evidence)
+                        archive.save_receipt(captures, "facsimiles", catalogue)
                     doc = pdf_document(row, manifest, pages, url, data, catalogue=catalogue)
                     if catalogue:
                         doc["original_facsimile"] = catalogue

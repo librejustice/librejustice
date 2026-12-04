@@ -368,3 +368,24 @@ def test_archive_explicit_annex_without_known_extension_and_office_mime(tmp_path
     assert not result["failures"]
     assert [a["media_type"] for a in result["attachments"]] == [
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"]
+
+
+def test_separate_heading_ocr_supplies_identity_and_preserves_source_transcription(tmp_path, monkeypatch):
+    from io import BytesIO
+    from pypdf import PdfWriter
+    from overlay.ingest.parsers.sp_municipal import full_text, pdf_text
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    buf = BytesIO()
+    writer.write(buf)
+    url = full_text.archive_url(ROW)
+    html = b"<html><body>Sem texto</body></html>"
+    captures = full_text.Captures(tmp_path / "captures", lambda u: buf.getvalue() if u == url else html)
+    monkeypatch.setattr(pdf_text, "embedded", lambda _: [""])
+    monkeypatch.setattr(pdf_text, "scanned", lambda _, **kwargs: [
+        "LEI Nº 13.39H DE 17 DE JULHO DE 2002\nArt. 1º Fica instituído o exemplo."
+    ])
+    monkeypatch.setattr(pdf_text, "scanned_heading", lambda _: "LEI Nº 13.392 DE 17 DE JULHO DE 2002")
+    doc = full_text.resolve(ROW, MANIFEST, captures)
+    assert doc["original_facsimile"]["heading_text"].startswith("LEI Nº 13.392")
+    assert "13.39H" in doc["text"]
