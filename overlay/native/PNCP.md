@@ -15,3 +15,11 @@ The October and December fixtures each contain ten rows. Their publisher totals 
 Run the integration test once per fresh, isolated database after lj-ingest migrate.
 
     python3 -m unittest overlay.native.test_pncp
+
+The packaged Brazilian cron service checks for new pages at minute 35 each hour
+when `LIBREJUSTICE_PNCP_SINCE` contains a starting date. Set it in the service
+environment, for example to `2026-10-01`. The defaults are São Paulo (`SP`),
+modality 6 and 30 pages per run. Override them with `LIBREJUSTICE_PNCP_UF`,
+`LIBREJUSTICE_PNCP_MODE` and `LIBREJUSTICE_PNCP_PAGES`. Each start date, UF
+and modality retains an independent database cursor. The importer shares an
+advisory lock with manual runs and records each page and its notices together.
