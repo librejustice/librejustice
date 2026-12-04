@@ -36,7 +36,7 @@ def camara(link):
 
 
 def collect(archive, identifier, previous=None):
-    body = {"id": identifier, "sources": [], "assets": [], "errors": []}
+    body = {"version": 2, "id": identifier, "sources": [], "assets": [], "errors": []}
 
     prior = {r["source_url"]: r for kind in ("sources", "assets") for r in (previous or {}).get(kind, [])}
 
@@ -63,7 +63,20 @@ def collect(archive, identifier, previous=None):
             prefix = catalogue.rsplit("-norma-", 1)[0] + "-"
             for href in links(evidence):
                 asset_url = urljoin(catalogue, href)
-                if not asset_url.startswith(prefix) or not re.search(r"anex[oa]|tabela|mapa", asset_url[len(prefix):], re.I):
+                if not asset_url.startswith(prefix):
+                    continue
+                tail = asset_url[len(prefix):]
+                if "publicacaooriginal" in tail and tail.endswith(".html"):
+                    raw, _ = visit(asset_url, "sources")
+                    # The catalogue sometimes omits attachments linked directly
+                    # from the authoritative text of the act.
+                    for original_link in links(raw):
+                        original_url = urljoin(asset_url, original_link)
+                        if original_url.startswith(prefix) and re.search(r"anex[oa]|tabela|mapa", original_url[len(prefix):], re.I):
+                            if not any(a["source_url"] == original_url for a in body["assets"]):
+                                visit(original_url, "assets")
+                    continue
+                if not re.search(r"anex[oa]|tabela|mapa", tail, re.I):
                     continue
                 raw, item = visit(asset_url, "assets")
                 machine = extract(raw, item["media_type"])
@@ -87,7 +100,7 @@ def main():
     def capture(identifier):
         path = state / (digest(identifier.encode()) + ".json")
         previous = json.loads(path.read_text()) if path.exists() else None
-        if previous and (not args.retry or not previous["errors"]):
+        if previous and previous.get("version") == 2 and (not args.retry or not previous["errors"]):
             return
         result = collect(args.archive, identifier, previous)
         temp = path.with_suffix(".tmp")
