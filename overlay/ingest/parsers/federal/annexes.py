@@ -106,6 +106,15 @@ def inspect(doc, cache, archive, fetch):
             if digest(data) in {SEAL, "3b55666043cb13efec43565bf2815ca8e64de431f96564f09ae4d6ec65eb43f2"}:
                 continue
             item.update(blob(archive, data), media_type=media)
+            reviewed = Path(__file__).with_name("reviewed")
+            manifest = json.loads((reviewed / "manifest.json").read_text())
+            parts = manifest["assets"].get(item["sha256"])
+            if parts:
+                item["transcriptions"] = [blob(archive, (reviewed / part).read_bytes()) for part in parts]
+                item["transcription_source"] = manifest["source_url"]
+                item["transcription_method"] = manifest["method"]
+                assets.append(item)
+                continue
             transcript = archive / "reviewed" / (item["sha256"] + ".txt")
             if not transcript.is_file() or not transcript.read_text().strip():
                 machine = archive / "machine" / (item["sha256"] + ".txt")
@@ -117,7 +126,7 @@ def inspect(doc, cache, archive, fetch):
                 if machine.exists():
                     item["machine_transcription"] = blob(archive, machine.read_bytes())
                 raise ValueError("transcription_unverified")
-            item["transcription"] = blob(archive, transcript.read_bytes())
+            item["transcriptions"] = [blob(archive, transcript.read_bytes())]
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             gaps.append({"source_url": item["source_url"], "reason": str(exc)})
         assets.append(item)
@@ -161,12 +170,13 @@ def main():
             doc = json.loads(line)
             receipt = inspect(doc, args.cache, args.archive, acquire)
             seen = set()
-            for i, asset in enumerate(receipt["assets"], 1):
-                transcription = asset.get("transcription")
-                if transcription and transcription["sha256"] not in seen:
+            for asset in receipt["assets"]:
+                for transcription in asset.get("transcriptions", []):
+                    if transcription["sha256"] in seen:
+                        continue
                     seen.add(transcription["sha256"])
                     text = (args.archive / transcription["capture_path"]).read_text().strip()
-                    doc["articles"].append({"number": f"anexo-fonte-{i}", "text": text, "source_url": asset["source_url"]})
+                    doc["articles"].append({"number": f"anexo-fonte-{len(seen)}", "text": text, "source_url": asset["source_url"]})
                     doc["text"] += "\n\n" + text
             out.write(json.dumps(doc, ensure_ascii=False) + "\n")
             side.write(json.dumps(receipt, ensure_ascii=False) + "\n")
