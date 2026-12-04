@@ -10,6 +10,7 @@ import subprocess
 from .annex_text import extract
 from urllib.parse import urljoin, urlsplit
 from urllib.request import urlopen
+from xml.etree import ElementTree
 
 
 def digest(data):
@@ -120,8 +121,22 @@ def inspect(doc, cache, archive, fetch):
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             gaps.append({"source_url": item["source_url"], "reason": str(exc)})
         assets.append(item)
-    return {"id": doc["id"], "publication_sha256": digest(raw), "assets": assets, "gaps": gaps,
-            "status": "unresolved" if gaps else "complete"}
+    receipt = {"id": doc["id"], "publication_sha256": digest(raw), "assets": assets, "gaps": gaps,
+               "status": "unresolved" if gaps else "complete"}
+    if gaps:
+        catalogue = cache / ("senado_urn_" + digest(doc["id"].encode())[:16] + ".xml")
+        if catalogue.is_file():
+            xml = catalogue.read_bytes()
+            record = ElementTree.fromstring(xml)
+            receipt["gazette_catalogue"] = {
+                **blob(archive, xml),
+                "source_url": "https://legis.senado.leg.br/dadosabertos/legislacao/urn?urn=" + doc["id"],
+                "publications": [
+                    {key: part.findtext(key) for key in ("tipo", "fonte", "data", "pagina", "coluna", "dispositivo")}
+                    for part in record.findall(".//publicacoes/publicacao") if part.findtext("tipo") == "PUB"
+                ],
+            }
+    return receipt
 
 
 def acquire(url):

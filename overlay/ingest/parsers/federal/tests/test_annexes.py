@@ -29,3 +29,14 @@ def test_preserves_unreadable_attachment_in_archive(tmp_path):
     result = audit(tmp_path, '<a href="https://www2.camara.leg.br/mapa.pdf">Mapa</a>', "Art. 1.")
     assert result["status"] == "unresolved"
     assert (tmp_path / result["assets"][0]["capture_path"]).read_bytes() == b"not an actual PDF"
+
+
+def test_omission_pins_original_gazette_page_to_catalogue(tmp_path):
+    key = hashlib.sha256(b"test").hexdigest()[:16]
+    raw = b"<doc><publicacoes><publicacao><tipo>PUB</tipo><pagina>12409</pagina></publicacao></publicacoes></doc>"
+    (tmp_path / f"senado_urn_{key}.xml").write_bytes(raw)
+    result = audit(tmp_path, "", "Art. 1\n<<Anexo I>>")
+    catalogue = result["gazette_catalogue"]
+    assert catalogue["publications"][0]["pagina"] == "12409"
+    assert (tmp_path / catalogue["capture_path"]).read_bytes() == raw
+    assert result["status"] == "unresolved"
