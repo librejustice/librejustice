@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -270,6 +271,11 @@ def materialize_source(args, stage, source):
                   snapshot_sha256=digest(path), input=origin)
     if source == "sp_municipal" and Path(origin).suffix == ".sqlite":
         report["inventory_sha256"] = digest(args.city / "inventory.jsonl")
+    if source in {"federal", "cvm"} and evidence.get("annex_inventory"):
+        sidecar = source_report.parent / f"{source}-annexes.jsonl"
+        if sidecar.is_file():
+            shutil.copyfile(sidecar, stage / "reports" / sidecar.name)
+            report["annex_inventory"] = evidence["annex_inventory"]
     write_json(stage / "reports" / f"{source}.json", report)
     return report
 

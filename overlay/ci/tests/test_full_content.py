@@ -19,6 +19,11 @@ def check(tmp_path, docs, original_id="law-1"):
     report = dict(source_id="federal", status="ok", inventory_count=len(docs),
                   store_count=len(docs), full_text=len(docs), metadata_only=0, failed=0,
                   invalid=0, missing_core_set=[])
+    receipts = tmp_path / "reports/federal-annexes.jsonl"
+    receipts.write_text("".join(json.dumps(dict(id=d["id"], publication_sha256=d["capture"]["sha256"],
+                                                 status="complete", assets=[], gaps=[])) + "\n" for d in docs))
+    report["annex_inventory"] = dict(receipts=receipts.name, sha256=hashlib.sha256(receipts.read_bytes()).hexdigest(),
+                                      inspected=len(docs), complete_acts=len(docs), unresolved_acts=0)
     (tmp_path / "reports/federal.json").write_text(json.dumps(report))
     (baseline / "reports").mkdir()
     (baseline / "reports/federal.json").write_text(json.dumps(report))
@@ -71,3 +76,16 @@ def test_distinct_full_text_coverage_with_duplicate_raw_observations(tmp_path):
     report.update(inventory_count=3, duplicate=2)
     path.write_text(json.dumps(report))
     assert not audit_source("federal", tmp_path, tmp_path / "baseline", io.StringIO())["complete"]
+
+
+def test_annex_gate_rejects_removed_receipts_and_forged_publication_identity(tmp_path):
+    _, _ = check(tmp_path, [law()])
+    receipts = tmp_path / "reports/federal-annexes.jsonl"
+    row = json.loads(receipts.read_text())
+    row.update(publication_sha256="0" * 64)
+    receipts.write_text(json.dumps(row) + "\n")
+    result = audit_source("federal", tmp_path, tmp_path / "baseline", io.StringIO())
+    assert not result["complete"] and result["gaps"]["invalid_annex_receipt"] == 1
+    receipts.unlink()
+    result = audit_source("federal", tmp_path, tmp_path / "baseline", io.StringIO())
+    assert result["gaps"]["annex_inventory_unverified"] == 1

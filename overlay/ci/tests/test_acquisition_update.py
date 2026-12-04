@@ -79,6 +79,12 @@ def test_incomplete_snapshot_retains_prior_complete_pointer_and_census(tmp_path,
         report = dict(source_id=source, status="ok", inventory_count=1)
         for directory in (census, accepted):
             (directory / f"{source}.jsonl").write_text(json.dumps(doc) + "\n")
+            if source in {"federal", "cvm"}:
+                receipts = directory / "reports" / f"{source}-annexes.jsonl"
+                receipts.write_text(json.dumps(dict(id=doc["id"], publication_sha256="a"*64,
+                                                      status="complete", assets=[], gaps=[])) + "\n")
+                report["annex_inventory"] = dict(receipts=receipts.name, sha256=update.digest(receipts),
+                                                  inspected=1, complete_acts=1, unresolved_acts=0)
             (directory / "reports" / f"{source}.json").write_text(json.dumps(report))
     root = tmp_path / "output"
     args = ["snapshot", "--root", str(root), "--baseline", str(census), "--accepted", str(accepted),

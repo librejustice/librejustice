@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import sys
 
+from overlay.ci.annex_inventory import audit_receipts
+
 SOURCES = ("federal", "sp_estadual", "sp_municipal", "cvm")
 
 
@@ -33,6 +35,7 @@ def audit_source(source, store, baseline, gaps):
     expected = {d["id"] for d in records(baseline, source)}
     seen = set()
     aliases = {}
+    publications = {}
     problems = Counter()
     with_text = 0
 
@@ -49,6 +52,8 @@ def audit_source(source, store, baseline, gaps):
             gap("duplicate_store_id", identifier)
             continue
         seen.add(identifier)
+        if source in {"federal", "cvm"}:
+            publications[identifier] = (doc.get("capture") or {}).get("sha256")
         discovery = doc.get("discovery", {})
         old = discovery.get("id")
         if source == "federal" and old in expected and old != identifier:
@@ -77,6 +82,8 @@ def audit_source(source, store, baseline, gaps):
         gap("missing_inventory_id", identifier)
     if not expected or not seen:
         gap("empty_inventory")
+    if source in {"federal", "cvm"}:
+        audit_receipts(source, store / "reports", report.get("annex_inventory"), publications, gap)
     if report.get("pending_annex_checks") or report.get("failed_annex_checks"):
         gap("annex_checks_incomplete")
     count = report.get("inventory_count")
