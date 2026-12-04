@@ -40,3 +40,10 @@ def test_omission_pins_original_gazette_page_to_catalogue(tmp_path):
     assert catalogue["publications"][0]["pagina"] == "12409"
     assert (tmp_path / catalogue["capture_path"]).read_bytes() == raw
     assert result["status"] == "unresolved"
+
+
+def test_detects_annex_referred_to_before_signature(tmp_path):
+    text = "Art. 1º O Anexo II a este Decreto.\nBrasília, 21 de julho de 2011; 190º da Independência e 123º da República.\nPresidente\nMinistro"
+    receipt = audit(tmp_path, "", text)
+    assert receipt["status"] == "unresolved"
+    assert receipt["gaps"][0]["reason"] == "referenced_annex_absent_after_signature"

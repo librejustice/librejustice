@@ -5,6 +5,7 @@ import hashlib
 from html.parser import HTMLParser
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 import subprocess
 from .annex_text import extract
@@ -54,9 +55,9 @@ def blob(archive, data):
     path = archive / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            handle.write(data)
+        Path(handle.name).replace(path)
     if digest(path.read_bytes()) != sha:
         raise ValueError(f"Archive digest mismatch: {path}")
     return {"sha256": sha, "capture_path": str(relative), "bytes": len(data)}
@@ -89,6 +90,13 @@ def inspect(doc, cache, archive, fetch):
     last = text.splitlines()[-1].strip()
     if re.fullmatch(r"(?:ANEX[OA]S?|TABELAS?|MAPAS?|QUADROS?|FIGURAS?)(?:\s+[IVXLCDM\d]+)?[. :]*", last, re.I):
         gaps.append({"reason": "heading_without_content", "label": last})
+    # An act may name its own annexes in an article yet stop at the signatures.
+    # Count a printed heading or body after signature as evidence to inspect.
+    split = re.split(r"(?im)^Brasília, [^\n]{1,150}(?:República|Republica)\.", text)
+    if len(split) > 1 and len([line for line in split[-1].splitlines() if line.strip()]) <= 4:
+        matches = re.findall(r"(?i)\b(?:anexo\s+[IVXLCDM]+\s+(?:a este|deste)\s+decreto|tabela anexa(?=, organizada))", text)
+        for label in sorted(set(matches)):
+            gaps.append({"reason": "referenced_annex_absent_after_signature", "label": label})
     for i, (role, ref) in enumerate(parser.assets, 1):
         link = urljoin(url, ref) if ref else ""
         item = {"role": role, "source_url": link if not ref.startswith("data:") else f"{url}#embedded-{i}"}
@@ -145,6 +153,12 @@ def inspect(doc, cache, archive, fetch):
                     for part in record.findall(".//publicacoes/publicacao") if part.findtext("tipo") == "PUB"
                 ],
             }
+    alternative = archive / "alternative-sources" / (digest(doc["id"].encode()) + ".json")
+    if alternative.is_file():
+        candidate = json.loads(alternative.read_text())
+        if candidate.get("id") != doc["id"]:
+            raise ValueError("Alternate annex identity mismatch")
+        receipt["alternate_sources"] = candidate
     return receipt
 
 
