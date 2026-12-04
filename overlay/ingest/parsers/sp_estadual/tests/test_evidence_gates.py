@@ -174,3 +174,9 @@ def test_signed_caption_split_across_markup_keeps_its_exact_number_and_date():
     assert run(page)["availability"] == "full_text"
     with pytest.raises(ValueError):
         run(page.replace("Nº 21", "Nº 25"))
+
+
+def test_legacy_encoding_preserves_the_caption_of_an_extensionless_annex():
+    page = ('<html><meta charset="windows-1252"><body><h1>Lei 21</h1>'
+            '<a href="/servlet/parte?id=23">Apêndice complementar</a></body></html>')
+    assert asset_urls(page.encode("cp1252"), SOURCE) == ["https://www.al.sp.gov.br/servlet/parte?id=23"]

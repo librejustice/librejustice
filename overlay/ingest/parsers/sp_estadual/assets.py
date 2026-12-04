@@ -15,12 +15,12 @@ from xml.etree.ElementTree import ParseError
 from urllib.parse import urljoin, urlsplit
 
 from .acquire import atomic_gzip, database_path, fetch_bytes
-from .normalize import ActBody
+from .normalize import ActBody, decode_html
 from .office import office_text
 from .transcribe import extract, TranscriptionReview
 
 
-SCAN_REVISION = 5
+SCAN_REVISION = 6
 TRANSCRIPTION_REVISION = 4
 
 
@@ -28,7 +28,12 @@ def asset_urls(raw, source):
     if raw.startswith(b"%PDF-"):
         return []
     page = ActBody()
-    page.feed(raw.decode("utf-8", "replace"))
+    try:
+        html = decode_html(raw)
+    except UnicodeDecodeError:
+        # An undecodable body remains unverified. ASCII links can still be archived.
+        html = raw.decode("latin-1")
+    page.feed(html)
     return [urljoin(source, link) for link in page.attachments]
 
 

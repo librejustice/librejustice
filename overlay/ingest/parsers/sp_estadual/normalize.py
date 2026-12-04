@@ -85,6 +85,14 @@ def contradictory_heading(title, doc):
     return False
 
 
+def decode_html(raw):
+    enc = re.search(rb'charset\s*=\s*["\x27]?([\w-]+)', raw[:2000], re.I)
+    try:
+        return raw.decode(enc[1].decode() if enc else "utf-8")
+    except (LookupError, UnicodeDecodeError):
+        return raw.decode("windows-1252")
+
+
 class ActBody(HTMLParser):
     """Read the official act from its heading, excluding page chrome and metadata."""
     def __init__(self):
@@ -192,11 +200,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
         consolidated = False
         media = "application/pdf"
     else:
-        enc = re.search(rb'charset\s*=\s*["\x27]?([\w-]+)', raw[:2000], re.I)
-        try:
-            html = raw.decode(enc[1].decode() if enc else "utf-8")
-        except (LookupError, UnicodeDecodeError):
-            html = raw.decode("windows-1252")
+        html = decode_html(raw)
         body = ActBody()
         body.feed(html)
         ficha = linked_ficha(raw)
