@@ -58,3 +58,25 @@ decrees in the December 2026 archive had a signature date that differed from
 the Senate register. The acquired records carry the official URN and date,
 the original `discovery.id` and capture, and the URL and SHA-256 of the
 Senate number lookup that established the correction.
+
+### Annex evidence
+
+Run the following in the ingestion Docker image with Poppler and Portuguese
+Tesseract. Each scan writes a new source store. Keep the shared archive on a
+durable volume so retries can reuse the original bytes and verified transcriptions.
+
+```sh
+python -m overlay.ingest.parsers.federal.annexes /input /cache/federal /archive /initial
+python -m overlay.ingest.parsers.federal.annex_sources /initial/reports/federal-annexes.jsonl /archive --retry
+python -m overlay.ingest.parsers.federal.annexes /input /cache/federal /archive /result
+python -m overlay.ingest.parsers.federal.collection /result /archive
+```
+
+Each receipt carries the parent publication digest, captured attachments and
+any gaps. The separate 1988 collection index gives the printed heading, PDF
+page range, verbatim Gazette pointer and captured section text where an exact
+dated heading can be identified. Duplicate sections include rectifications.
+A Gazette citation can locate a missing annex while the annex remains unresolved.
+Unreviewed whole-page OCR stays in evidence because scanned issues can contain
+neighbouring acts. The CPP forms have separately reviewed transcripts pinned
+to both Senate images and the two-page Câmara PDF.
