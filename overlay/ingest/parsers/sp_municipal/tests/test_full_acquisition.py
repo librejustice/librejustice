@@ -414,3 +414,11 @@ def test_large_raster_with_invisible_text_is_an_ocr_scan():
     buf = BytesIO()
     writer.write(buf)
     assert not pdf_text.has_hidden_ocr(buf.getvalue())
+
+
+def test_comma_abbreviations_preserve_distinct_scanned_articles():
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    text = "LEI Nº 13.392 DE 17 DE JULHO DE 2002\nArt. i.º Redação inicial.\nArt, 2º — Disposição final."
+    doc = pdf_document(ROW, MANIFEST, [text], SOURCE, b"%PDF-")
+    assert [a["number"] for a in doc["articles"]] == ["1", "2"]
+    assert "Disposição final" not in doc["articles"][0]["text"]

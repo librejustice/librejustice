@@ -143,6 +143,16 @@ def isolate_act(source_text, row, catalogue=None):
     return source_text[start:].strip()
 
 
+ARTICLE = re.compile(r"(?im)^\s*Art(?:igo|[.,])?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-]|,[º°])")
+
+
+def article_number(match):
+    token = match.group(1).casefold()
+    if token in {"unico", "único"}:
+        return "único"
+    return "1" if token in {"i", "l"} else match.group(1)
+
+
 def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     watermark = re.compile(r"(?im)^.*?Câmara Municipal de São Paulo\s*/\s*SGP\s*/.*$")
     readable = [watermark.sub("", text).strip() for text in pages]
@@ -159,17 +169,13 @@ def pdf_document(row, manifest, pages, url, data, *, catalogue=None):
     page_range = {"first": bisect_right(offsets, start),
                   "last": bisect_right(offsets, start + len(source_text) - 1), "total": len(readable)}
     header = parser._clean_text(source_text[:1200])
-    article = re.compile(r"(?im)^\s*Art(?:igo|\.)?\s*([1-9]\d*(?:-[A-Z])?|[lI](?=[.º°])|[úu]nico)(?=[\s.º°o-]|,[º°])")
-    marks = list(article.finditer(source_text))
+    marks = list(ARTICLE.finditer(source_text))
     if not marks:
         raise ValueError("PDF has no identifiable statutory article")
     articles = []
     for i, mark in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(source_text)
-        number = mark.group(1)
-        if number.casefold() in {"unico", "único"}:
-            number = "único"
-        articles.append({"number": "1" if number in {"I", "l"} else number,
+        articles.append({"number": article_number(mark),
                          "text": source_text[mark.start():end].strip(), "history": "unavailable"})
     retrieved = now_iso_utc()
     return {**row, "number": published_number(row), "title": row.get("title") or header, "jurisdiction": parser.JURISDICTION,
