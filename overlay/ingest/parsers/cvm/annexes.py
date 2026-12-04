@@ -16,6 +16,16 @@ from . import cvm_sources
 # Visually verified Brazil coat of arms from CVM Resolution 175 Annex I, page 1.
 CVM_CREST = "5b12cc436016c656c9437a4619e98ba14ab58d2b1d79b4bbaa7aeb448f21501e"
 
+# Exact JPEG streams visually verified as the CVM publisher letterhead.
+REVIEWED_JPEG = {
+    ("141", "139"): CVM_CREST,
+    ("725", "129"): "f52b3681785b3d78e39b661a5dbfcb175c0ad2f4e27140f55d99b77e2ef882bd",
+    ("726", "129"): "e32182f7f4efeb9f8340597e05e407b9a7ce7c00caf391476f45bcdcdf6d3177",
+    ("724", "128"): "edd838c0e41d9852c6e1697e87d083f4cf384ca1609ac2b27bc751d45c9b0e5e",
+    ("726", "128"): "de479d4fcff44b87100fcad8b64dde22ece8f20916b68a124e152d552eb81203",
+    ("965", "171"): "a230231f01b972fb3b8dfcab41831f2842fefc713526fadad0e333412a354b52",
+}
+
 ANNEX = re.compile(r"\b(?:anex[oa]s?|apêndices?|suplementos?|formulários?)\b", re.I)
 
 
@@ -56,13 +66,14 @@ def primary_gaps(source, published_text=None):
                 if not fields or not fields[0].isdigit():
                     continue
                 number = int(fields[0])
-                if fields[2:5] == ["image", "141", "139"] and fields[8] == "jpeg" and fields[10].isdigit():
+                expected = REVIEWED_JPEG.get(tuple(fields[3:5]))
+                if expected and fields[2] == "image" and fields[8] == "jpeg" and fields[10].isdigit():
                     ref = IndirectObject(int(fields[10]), int(fields[11]), reader)
                     if ref.idnum in known:
                         continue
                     obj = ref.get_object()
-                    if (obj.get("/Filter") == "/DCTDecode" and not obj.get("/SMask")
-                            and hashlib.sha256(obj.get_data()).hexdigest() == CVM_CREST):
+                    if (obj.get("/Filter") == "/DCTDecode" and not obj.get("/SMask") and not obj.get("/Mask")
+                            and hashlib.sha256(obj.get_data()).hexdigest() == expected):
                         known.add(ref.idnum)
                         continue
                 pending.add(number)
