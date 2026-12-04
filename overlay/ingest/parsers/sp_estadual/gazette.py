@@ -18,7 +18,7 @@ from .acquire import atomic_gzip, database_path, fetch_bytes
 from .normalize import fold
 
 
-GAZETTE_REVISION = 2
+GAZETTE_REVISION = 3
 
 
 class PublicationPage(HTMLParser):
@@ -51,12 +51,18 @@ def decision_segment(text, record):
     if len(ends) != 1:
         return None
     before = text[:ends[0].start()]
-    starts = list(re.finditer(r"^\s*Processo\b[^\n]*(?:\d+[/.-]\d+)", before, re.I | re.M))
-    if not starts:
+    starts = list(re.finditer(r"^\s*Processo\s+(?:RGE?\.?\s+)?(?:n[.º°o]*\s*)?\d[.\d]*(?:[/.-]\d+)?[ \t]*$", before, re.I | re.M))
+    previous_end = list(re.finditer(r"^\s*\(\s*decis[ãa]o\s+(?:da mesa\s+)?n[.º°o]*\s*[\d.]+(?:-[a-z])?\s*/\s*\d{2,4}\s*\)\s*[.;]?[ \t]*$", before, re.I | re.M))
+    boundary = previous_end[-1].end() if previous_end else 0
+    starts = [match for match in starts if match.start() >= boundary]
+    if starts:
+        section = text[starts[-1].start():ends[0].end()].strip()
+    elif previous_end and fold(before[boundary:]).startswith("a mesa da assembleia legislativa"):
+        section = text[boundary:ends[0].end()].strip()
+    else:
         return None
-    section = text[starts[-1].start():ends[0].end()].strip()
     collapsed = fold(re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", section))
-    direct_issuer = re.match(r"^processo rge?\.?\s+n[o.]?\s*[\d.]+\s*/\s*\d+\s+a mesa da assembleia legislativa", collapsed)
+    direct_issuer = re.match(r"^(?:processo rge?\.?\s+n[o.]?\s*[\d.]+(?:\s*/\s*\d+)?\s+)?a mesa da assembleia legislativa", collapsed)
     if not (direct_issuer or "assunto" in collapsed):
         return None
     if not all(t in collapsed for t in ("a mesa", "assembleia", "decide")):
@@ -124,9 +130,13 @@ def recover(root, follow=False):
                 with tempfile.NamedTemporaryFile(suffix=".pdf") as pdf:
                     pdf.write(raw)
                     pdf.flush()
-                    proc = subprocess.run(["pdftotext", "-raw", pdf.name, "-"], capture_output=True, timeout=90)
-                if proc.returncode == 0:
-                    excerpt = decision_segment(proc.stdout.decode(), record)
+                    # The publisher's raw PDF drawing order can interleave newspaper columns.
+                    for order in ([], ["-raw"]):
+                        proc = subprocess.run(["pdftotext", *order, pdf.name, "-"], capture_output=True, timeout=90)
+                        if proc.returncode == 0:
+                            excerpt = decision_segment(proc.stdout.decode(), record)
+                        if excerpt:
+                            break
                 status = "verified_segment" if excerpt else "gazette_page_only"
             except (OSError, ValueError, http.client.HTTPException, subprocess.TimeoutExpired) as exc:
                 status = str(exc)

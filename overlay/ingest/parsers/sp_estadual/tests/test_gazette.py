@@ -50,3 +50,12 @@ def test_decision_without_assunto_needs_immediate_full_issuer_after_process_numb
     assert decision_segment(text, record) == text
     assert decision_segment(text.replace("A MESA", "Despacho de outra autoridade.\nA MESA"), record) is None
     assert decision_segment(text.replace("5874/2011", "5875/2011"), record) is None
+
+
+def test_between_two_signatures_only_a_complete_assembly_issuer_can_start_a_decision():
+    record = {"tipo": "Decisão da Mesa", "nomeNorma": "Decisão da Mesa nº 5875", "data": "25/11/2011"}
+    act = ("A MESA DA ASSEMBLEIA LEGISLATIVA DO ESTADO DE SÃO PAULO, no uso de suas atribuições, "
+           "DECIDE APROVAR o pedido do interessado.\n(Decisão nº 5875/2011);")
+    assert decision_segment("(Decisão nº 5874/2011);\n" + act, record) == act
+    assert decision_segment("PROCESSO RG. Nº 5192\n" + act, record).startswith("PROCESSO RG.")
+    assert decision_segment("(Decisão nº 5874/2011);\nPoder Legislativo de Serviços.\n" + act, record) is None
