@@ -113,6 +113,42 @@ def pdf_heading(text):
     return parser._metadata_from_heading(header)
 
 
+_SHORT_TITLE = re.compile(r"^[ \t]*(DECRETO-LEI|DECRETO|LEI)\s+N[.º°o\s]*([0-9][0-9.]*)[ \t.]*$", re.I)
+_ISSUER_DATE = re.compile(
+    r"(?:Pa[çc]o da C[âa]mara|Intend[êe]ncia.{0,100}?da C[âa]mara)"
+    r".{0,80}?(?:S\.|S[ãa]o)\s+Paulo[.,\s]+(\d{1,2})\s+de\s+([a-zç]+)\s+de\s+(\d{4})",
+    re.I | re.S)
+
+
+def printed_number_and_closing(pages, alternative_title=""):
+    """Nineteenth-century São Paulo acts give the number in the title and date at signature."""
+    if not pages:
+        return None
+    title = None
+    for source in (pages[0], alternative_title):
+        for line in source.strip().splitlines()[:4]:
+            if match := _SHORT_TITLE.fullmatch(line):
+                title = (match[1].lower().replace("-", "."), match[2].replace(".", ""), line.strip())
+                break
+        if title:
+            break
+    if not title:
+        return None
+    for page in pages:
+        for line in page.splitlines():
+            if (match := _SHORT_TITLE.fullmatch(line)) and match[2].replace(".", "") != title[1]:
+                return None
+    tail = re.sub(r"-\s*\n\s*", "", pages[-1][-2000:])
+    signed = list(_ISSUER_DATE.finditer(tail))
+    if len(signed) != 1:
+        return None
+    match = signed[0]
+    date = parser._parse_pt_date(*match.groups())
+    if not date or not re.search(r"Intendente|Secret[áa]rio|Registrad[ao]|Presidente", tail[match.end():], re.I):
+        return None
+    return (title[0], title[1], date), {"printed_number_line": title[2], "printed_issuer_closing": match.group().strip()}
+
+
 TITLE_LINE = re.compile(r"(?m)^[ \t]*(?:DECRETO(?:[- ]LEI)?|LEI(?: COMPLEMENTAR)?|EMENDA(?: À LEI ORGÂNICA)?)"
                         r"[ \t]+(?:N[.º°oO,0\s]*|(?=\d))[ \t]*\d")
 
@@ -276,6 +312,11 @@ def resolve(row, manifest, captures):
                         pages = extract(data)
                     printed = pdf_heading(pages[0]) if pages else None
                     header_evidence = None
+                    if not printed and pages:
+                        alternative = pdf_text.embedded(data) if method == "Portuguese OCR" else []
+                        early = printed_number_and_closing(pages, alternative[0] if alternative else "")
+                        if early:
+                            printed, header_evidence = early
                     if method == "Portuguese OCR" and not catalogue and not printed:
                         header = pdf_text.scanned_heading(data)
                         printed = pdf_heading(header)
@@ -286,13 +327,16 @@ def resolve(row, manifest, captures):
                         try:
                             scoped = isolate_act("\n\n".join(pages), row, {"camara_date": printed[2]})
                             catalogue = archive.prove(row, published_number(row), url, data, captures,
-                                                     detail=detail, pdf_identity=printed, printed_text=scoped)
+                                                     detail=detail, pdf_identity=printed, printed_text=scoped,
+                                                     any_year=printed[2][:4] != row["date"][:4])
                         except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
                             errors.append(f"Câmara and PDF identity: {exc}")
                     if not catalogue and printed == (
                             row["doc_type"], published_number(row), row["date"]):
                         catalogue = archive.retain(row, url, data, captures, {
-                            "identity_method": "official_pdf_heading", "heading_transcription": method})
+                            "identity_method": ("printed_number_and_issuer_date" if header_evidence and
+                                                "printed_issuer_closing" in header_evidence else "official_pdf_heading"),
+                            "heading_transcription": method})
                     if catalogue and header_evidence:
                         catalogue.update(header_evidence)
                         archive.save_receipt(captures, "facsimiles", catalogue)

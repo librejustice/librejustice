@@ -111,7 +111,11 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
         if official_date != listed_date:
             # Historical publishers sometimes index signing and publication on different
             # days. Equivalent type and number alone cannot resolve this discrepancy.
-            if not detail or abs((listed_date - official_date).days) > 7 or len(links.links) != 1:
+            printed_confirms = pdf_identity == (row["doc_type"], number, official_date.isoformat())
+            if not detail or len(links.links) != 1:
+                continue
+            if abs((listed_date - official_date).days) > 7 and (not printed_confirms
+                    or abs(listed_date.year - official_date.year) > 1):
                 continue
             detail_url, detail_bytes = detail
             detail_matches = re.findall(r'<div[^>]*class="[^"]*\bbx-ementa\b[^"]*"[^>]*>(.*?)</div>',
@@ -129,13 +133,15 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
             equivalent = next((s for s in subjects if bare(s) == bare(subject)), None)
             reason = "same_subject"
             witness = None
-            if not equivalent and pdf_identity == (row["doc_type"], number, official_date.isoformat()):
+            if not equivalent and printed_confirms:
                 # The printed heading independently confirms the date and identity
                 # when the two catalogue headings inflect these nouns differently.
                 inflections = {"vias": "via", "publicas": "publica", "imoveis": "imovel", "bens": "bem",
-                               "terrenos": "terreno", "sto": "santo", "sta": "santa"}
+                               "terrenos": "terreno", "sto": "santo", "sta": "santa", "municipaes": "municipais",
+                               "apropriados": "apropriado"}
                 def inflected(text):
-                    return [inflections.get(term, term) for term in bare(text).split()]
+                    text = re.sub(r"\b(leis|decretos|atos) n(?:s|os)? (?=\d)", r"\1 ", bare(text))
+                    return [inflections.get(term, term) for term in text.split()]
                 equivalent = next((s for s in subjects if inflected(s) == inflected(subject)), None)
                 reason = "subject_inflection_and_printed_heading"
                 if not equivalent and printed_text:
@@ -160,9 +166,9 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
     return href, {**discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
 
 
-def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None, pdf_identity=None, printed_text=""):
+def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None, pdf_identity=None, printed_text="", any_year=False):
     if evidence is None:
-        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url, pdf_identity=pdf_identity, printed_text=printed_text)
+        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url, pdf_identity=pdf_identity, printed_text=printed_text, any_year=any_year)
     return retain(row, pdf_url, data, captures, {"identity_method": "camara_catalogue", **evidence})
 
 

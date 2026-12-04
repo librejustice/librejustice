@@ -502,3 +502,14 @@ def test_facsimile_resume_reports_previously_unverified_pending_ids(tmp_path):
     assert facsimiles.run(**options)["unverified"] == 1
     report = facsimiles.run(**options)
     assert report["attempted"] == 0 and report["prior_unverified"] == 1
+
+
+def test_nineteenth_century_title_number_and_dated_issuer_are_linked():
+    from overlay.ingest.parsers.sp_municipal import full_text
+    body = ("LEI N. 7\nDistingue os dois poderes municipaes.\nArt. 1.º Texto da lei.\n"
+            "Intendencia de Justiça e Policia da Camara Municipal de S. Paulo, 28 de novembro de 1892.\nO Intendente,")
+    identity, evidence = full_text.printed_number_and_closing([body])
+    assert identity == ("lei", "7", "1892-11-28")
+    assert evidence["printed_number_line"] == "LEI N. 7"
+    assert full_text.printed_number_and_closing([body + "\nLEI N. 8"]) is None
+    assert full_text.printed_number_and_closing([body.split("Intendencia")[0]]) is None
