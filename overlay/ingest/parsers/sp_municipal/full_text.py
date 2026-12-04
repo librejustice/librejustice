@@ -108,6 +108,7 @@ def archive_url(row):
 
 def pdf_heading(text):
     header = parser._clean_text(text[:1200])
+    header = re.sub(r"^(DECRETO-LEI|DECRETO|LEI)!\s+(?=N)", r"\1 ", header, flags=re.I)
     header = re.sub(r"(?i)\bN[.º°o0\s]+(?=\d)", "Nº ", header)
     return parser._metadata_from_heading(header)
 
@@ -254,8 +255,9 @@ def resolve(row, manifest, captures):
                                                "heading_text": header.strip()}
                     if not catalogue and printed and printed[:2] == (row["doc_type"], published_number(row)) and printed[2] != row["date"]:
                         try:
+                            scoped = isolate_act("\n\n".join(pages), row, {"camara_date": printed[2]})
                             catalogue = archive.prove(row, published_number(row), url, data, captures,
-                                                     detail=detail, pdf_identity=printed)
+                                                     detail=detail, pdf_identity=printed, printed_text=scoped)
                         except (OSError, ValueError, parser.IncompleteInventoryError) as exc:
                             errors.append(f"Câmara and PDF identity: {exc}")
                     if not catalogue and printed == (

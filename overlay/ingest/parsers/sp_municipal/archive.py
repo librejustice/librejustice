@@ -50,7 +50,32 @@ def normalized_summary(value):
     return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
 
 
-def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=False, pdf_identity=None):
+_FUNCTION_WORDS = {"a", "as", "o", "os", "e", "de", "da", "das", "do", "dos", "em", "no", "na",
+                   "para", "um", "uma", "que", "sobre", "dispoe", "autoriza", "institui", "altera", "aprova",
+                   "outras", "providencias"}
+
+
+def _printed_subject_witness(first, second, body):
+    """Match the longer catalogue subject in the printed act, including its extra particulars."""
+    def terms(text):
+        return [t for t in text.split() if t not in _FUNCTION_WORDS]
+    short, long = sorted((terms(first), terms(second)), key=len)
+    if len(short) < 2 or len(long) < 5 or len(set(long) - set(short)) < 2 or long[:len(short)] != short:
+        return None
+    printed = terms(normalized_summary(body))
+    for i, term in enumerate(printed):
+        if term != long[0]:
+            continue
+        found = 1
+        for j in range(i + 1, min(len(printed), i + 100)):
+            if printed[j] == long[found]:
+                found += 1
+                if found == len(long):
+                    return " ".join(printed[i:j+1])
+    return None
+
+
+def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=False, pdf_identity=None, printed_text=""):
     kind = TYPES[row["doc_type"]]
     fields = [("IsisScript", "iah.xis"), ("base", "legis"), ("lang", "pt"),
               ("form", "A"), ("hits", "10"), ("nextAction", "search")]
@@ -95,29 +120,37 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
             if not detail_matches or not library_match:
                 continue
             subject = normalized_summary(library_match[1])
-            boilerplate = {"a", "as", "o", "os", "e", "de", "da", "das", "do", "dos", "em", "no", "na",
-                           "para", "um", "uma", "que", "sobre", "dispoe", "autoriza", "institui", "altera",
-                           "aprova", "outras", "providencias"}
-            distinctive = set(subject.split()) - boilerplate
+            distinctive = set(subject.split()) - _FUNCTION_WORDS
             if len(distinctive) < 2:
                 continue
             subjects = [normalized_summary(part) for part in detail_matches]
             bare = lambda text: re.sub(r"\bsobre (?:a|o|as|os) ", "sobre ", text)
             equivalent = next((s for s in subjects if bare(s) == bare(subject)), None)
             reason = "same_subject"
+            witness = None
             if not equivalent and pdf_identity == (row["doc_type"], number, official_date.isoformat()):
                 # The printed heading independently confirms the date and identity
                 # when the two catalogue headings inflect these nouns differently.
-                inflections = {"vias": "via", "publicas": "publica", "imoveis": "imovel"}
+                inflections = {"vias": "via", "publicas": "publica", "imoveis": "imovel", "bens": "bem",
+                               "terrenos": "terreno", "sto": "santo", "sta": "santa"}
                 def inflected(text):
                     return [inflections.get(term, term) for term in bare(text).split()]
                 equivalent = next((s for s in subjects if inflected(s) == inflected(subject)), None)
                 reason = "subject_inflection_and_printed_heading"
+                if not equivalent and printed_text:
+                    for candidate in subjects:
+                        witness = _printed_subject_witness(candidate, subject, printed_text)
+                        if witness:
+                            equivalent = candidate
+                            reason = "catalogue_subject_details_in_printed_act"
+                            break
             if not equivalent:
                 continue
             discrepancies = {"prefeitura_date": row["date"], "camara_date": official_date.isoformat(),
                              "prefeitura_ementa": equivalent, "camara_ementa": subject, "subject_match": reason,
                              "prefeitura_url": detail_url, "prefeitura_sha256": hashlib.sha256(detail_bytes).hexdigest()}
+            if witness:
+                discrepancies["normalized_printed_witness"] = witness
             if equivalent == subject:
                 discrepancies["matched_ementa"] = subject
         break
@@ -126,9 +159,9 @@ def lookup(row, number, captures, *, detail=None, expected_url=None, any_year=Fa
     return href, {**discrepancies, "catalogue_url": url, "catalogue_sha256": hashlib.sha256(record).hexdigest()}
 
 
-def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None, pdf_identity=None):
+def prove(row, number, pdf_url, data, captures, *, detail=None, evidence=None, pdf_identity=None, printed_text=""):
     if evidence is None:
-        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url, pdf_identity=pdf_identity)
+        _, evidence = lookup(row, number, captures, detail=detail, expected_url=pdf_url, pdf_identity=pdf_identity, printed_text=printed_text)
     return retain(row, pdf_url, data, captures, {"identity_method": "camara_catalogue", **evidence})
 
 

@@ -422,3 +422,12 @@ def test_comma_abbreviations_preserve_distinct_scanned_articles():
     doc = pdf_document(ROW, MANIFEST, [text], SOURCE, b"%PDF-")
     assert [a["number"] for a in doc["articles"]] == ["1", "2"]
     assert "Disposição final" not in doc["articles"][0]["text"]
+
+
+def test_longer_subject_uses_specific_particulars_from_printed_act():
+    from overlay.ingest.parsers.sp_municipal.archive import _printed_subject_witness
+    short = "dispoe sobre permuta de imovel"
+    long = "dispoe sobre permuta de imovel a rua coronel lisboa por outro a rua jose maria lisboa"
+    body = "Dispõe sobre permuta de imóvel. Art. 1º Na Rua Coronel Lisboa por outro na Rua José Maria Lisboa."
+    assert _printed_subject_witness(short, long, body)
+    assert not _printed_subject_witness(short, long, body.replace("José Maria", "Afonso"))
