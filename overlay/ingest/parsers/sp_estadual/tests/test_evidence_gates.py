@@ -133,3 +133,21 @@ def test_first_visible_legacy_caption_identifies_act_but_later_quotation_cannot(
     assert run(html)["availability"] == "full_text"
     with pytest.raises(ValueError):
         run(html.replace('<div>', '<p>Citação da deliberação anterior</p><div>'))
+
+
+def test_same_day_unnumbered_laws_require_distinct_subjects_and_matching_printed_caption():
+    import json
+    import sqlite3
+    from overlay.ingest.parsers.sp_estadual.normalize import unnumbered_identity, unique_unnumbered_subjects
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE acts(id,listing)")
+    subjects = ["Autoriza a doação de um terreno na capital", "Autoriza a doação de um terreno na capital",
+                "Autoriza a doação de um imóvel no município de Santos"]
+    for n, subject in enumerate(subjects):
+        data = {"nuNorma": "0", "tipo": "Decreto", "data": "01/02/2026", "dsEmenta": subject}
+        db.execute("INSERT INTO acts VALUES(?,?)", (str(n), json.dumps(data)))
+    candidates = unique_unnumbered_subjects(db)
+    assert set(candidates) == {"2"}
+    doc = {**BASE, "number": "0", "doc_type": "decreto", "text": subjects[2]}
+    assert unnumbered_identity(doc, "Decreto de 1 de fevereiro de 2026", subjects[2], candidates["2"])
+    assert not unnumbered_identity(doc, "Decreto de 1 de fevereiro de 2026", subjects[1], candidates["2"])

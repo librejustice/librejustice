@@ -46,6 +46,31 @@ def title_match(body, kind, number, iso_date):
     return None
 
 
+def subject_key(value):
+    return " ".join(re.findall(r"[a-z0-9]+", fold(value)))
+
+
+def unique_unnumbered_subjects(db):
+    """Distinguish instruments issued on the same date using official catalogue subjects."""
+    from collections import defaultdict
+    groups = defaultdict(list)
+    for act_id, raw in db.execute("SELECT id,listing FROM acts WHERE CAST(json_extract(listing,'$.nuNorma') AS TEXT)='0'"):
+        row = json.loads(raw)
+        subject = subject_key(row.get("dsEmenta") or "")
+        if len(subject.split()) >= 8:
+            groups[(row.get("tipo"), row.get("data"), subject)].append(act_id)
+    return {ids[0]: subject for (_, _, subject), ids in groups.items() if len(ids) == 1}
+
+
+def unnumbered_identity(doc, heading, body, subject):
+    if not subject or doc["number"] != "0" or subject_key(doc["text"]) != subject:
+        return False
+    year, month, day = map(int, doc["date"].split("-"))
+    kind = fold(doc["doc_type"]).replace(".", " ")
+    caption = f"{kind} de {day} de {MONTHS[month - 1]} de {year}"
+    return subject_key(heading) == caption and (subject_key(body) + " ").startswith(subject + " ")
+
+
 def contradictory_heading(title, doc):
     title = fold(title).replace(".", "")
     kind = r"[ .-]+".join(re.escape(t) for t in fold(doc["doc_type"]).split("."))
@@ -140,7 +165,7 @@ class ActBody(HTMLParser):
                 self.body.append(data)
 
 
-def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None):
+def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None, catalog_subject=None):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("source_digest_mismatch")
     method = "html"
@@ -165,6 +190,8 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
         ficha = linked_ficha(raw)
         printed = " ".join(body.heading)
         signed_identity = title_match(printed, base["doc_type"], catalog_number or base["number"], base["date"])
+        if not signed_identity and catalog_subject:
+            signed_identity = unnumbered_identity(base, printed, "".join(body.body), catalog_subject)
         if (not body.complete or not body.heading or
                 (ficha != base["id_norma"] if ficha else not signed_identity)):
             raise ValueError("html_identity_or_completeness_unverified")
@@ -201,7 +228,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
                         "role": "consolidated_text" if consolidated else "original_text"}}
 
 
-def recover(db, root, doc, *, has_assets, has_gazette=False):
+def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=None):
     if doc.get("availability") == "full_text":
         return doc, "previously_verified"
     row = db.execute("SELECT state,url,sha,fetched,listing FROM acts WHERE id=?",
@@ -228,6 +255,7 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
     _, url, digest, stamp, listing = row
     catalog = json.loads(listing or "{}")
     catalog_number = None
+    catalog_subject = (unique_subjects or {}).get(doc["id_norma"]) if catalog.get("urlIntegraListaPesquisa") == url else None
     suffix = str(catalog.get("dsComplementoNorma") or "").strip()
     if (base_number := doc["number"]) != "0" and re.fullmatch("[A-Za-z]+", suffix):
         if catalog.get("urlIntegraListaPesquisa") == url and str(catalog.get("nuNorma")) == base_number:
@@ -245,12 +273,12 @@ def recover(db, root, doc, *, has_assets, has_gazette=False):
         if [source["url"] for source in sources] != asset_urls(raw, url):
             # A stale scan cannot cover newly discovered or reordered annexes.
             supplement, sources = None, []
-    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement, catalog_number)
+    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement, (catalog_number, catalog_subject))
     previous = result_cache.read(cached)
     if previous is not None:
         return previous
     try:
-        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement, catalog_number=catalog_number)
+        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement, catalog_number=catalog_number, catalog_subject=catalog_subject)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         doc = {**doc, "official_body_capture": {"url": url, "sha256": digest, "retrieved_at": stamp,
                                                    "file": f"blobs/{digest[:2]}/{digest}.gz",
@@ -270,8 +298,9 @@ def enriched(root, documents):
     try:
         db.execute("BEGIN")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        unique_subjects = unique_unnumbered_subjects(db)
         for doc in documents:
-            updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables)
+            updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables, unique_subjects=unique_subjects)
             if state not in ("verified", "previously_verified"):
                 updated = {**updated, "acquisition_status": state}
             yield updated, state
