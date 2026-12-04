@@ -26,7 +26,11 @@ def sections(text):
         month = normalize("NFKD", month.lower()).encode("ascii", "ignore").decode()
         if month not in MONTHS:
             continue
-        section = text[head.start():following.start()].strip()
+        end = following.start()
+        index = re.search(r"\f[ \t]*[ÍI]NDICE (?:ALFABÉTICO|CRONOLÓGICO)", text[head.end():end], re.I)
+        if index:
+            end = head.end() + index.start()
+        section = text[head.start():end].strip()
         if len(section) > 40000 or not re.search(r"(?i)\b(?:DECRETA|RETIFICAÇÃO|ART\.\s*1|FAÇO SABER)\b", section):
             continue
         try:
@@ -34,7 +38,7 @@ def sections(text):
         except ValueError:
             continue
         identity = (kind.lower().replace("-", ".").replace(" ", "."), number.replace(".", ""), str(signed))
-        mapping[identity].append((section, bisect_right(pages, head.start())+1, bisect_right(pages, following.start()-1)+1))
+        mapping[identity].append((section, bisect_right(pages, head.start())+1, bisect_right(pages, end-1)+1))
     return mapping
 
 
@@ -67,8 +71,9 @@ def main():
                               "gazette_pointers": [s.strip() for s in section.splitlines()
                                                    if re.search(r"\bDOU\b", s, re.I)],
                               "section_transcription": blob(args.archive, section.encode())})
-    target = directory / ("sections-" + digest((args.store/"reports/federal-annexes.jsonl").read_bytes())[:16] + ".jsonl")
-    target.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in summaries))
+    data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in summaries).encode()
+    target = directory / ("sections-" + digest(data)[:16] + ".jsonl")
+    target.write_bytes(data)
     print(json.dumps({"sections":len(summaries), "acts":len({r["id"] for r in summaries}), "receipt":str(target)}))
 
 
