@@ -72,3 +72,10 @@ before the app starts. For an explicitly partial local preview use
 `/data/store/latest`. Native cron pins the selected generation while it imports
 and checks the pointer again on the next invocation. Deployments with a fixed
 JSONL directory can keep their existing `JL_STORE_PATH` setting.
+
+CVM refreshes retain the raw publisher pages used for annex reconciliation in
+`JL_CACHE_DIR/cvm`. When the environment has no cache directory configured,
+the updater uses `workers/cvm/raw-cache/cvm` beneath its output directory.
+Acquired annexes and their extracted text are in `workers/cvm/annex-archive`.
+A publication may have a complete primary body and still have unresolved
+annexes. See `reports/cvm-annexes.jsonl` for the act-specific evidence.

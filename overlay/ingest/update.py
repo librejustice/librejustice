@@ -149,6 +149,8 @@ def refresh_source(args, source):
         receipt = {"source": source, "state": "running", "steps": []}
         write_json(folder / "worker.json", receipt)
         env = os.environ.copy()
+        if source == "cvm" and not env.get("JL_CACHE_DIR"):
+            env["JL_CACHE_DIR"] = str(folder / "raw-cache")
         if source == "sp_estadual":
             env.setdefault("JL_ALESP_NORMALIZATION_CACHE", str(args.root / ".cache/alesp-normalized"))
             if args.state_ledger:
@@ -177,7 +179,7 @@ def refresh_source(args, source):
                 from overlay.ingest.parsers.cvm.annexes import audit
                 from overlay.ingest.parsers.cvm.archive_annexes import collect
 
-                cache = Path(env.get("JL_CACHE_DIR") or "/tmp/jl_cache") / "cvm"
+                cache = Path(env["JL_CACHE_DIR"]) / "cvm"
                 archive = folder / "annex-archive"
                 output = folder / ("annex-snapshot-" + uuid4().hex)
                 output.mkdir()
