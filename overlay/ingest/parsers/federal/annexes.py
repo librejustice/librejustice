@@ -1,0 +1,169 @@
+"""Inventory publisher annex references and retain source-bound evidence."""
+import argparse
+import base64
+import hashlib
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+import subprocess
+from .annex_text import extract
+from urllib.parse import urljoin, urlsplit
+from urllib.request import urlopen
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+SEAL = "9c100ccc89a78f885e7a3509d583648c681106c08fba4a73038003492dc27424"
+ANNEX = re.compile(r"\b(?:anex[oa]s?|mapas?|tabelas?|quadros?|figuras?)\b", re.I)
+
+
+class References(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.assets = []
+        self.link = None
+        self.label = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a":
+            self.link = attrs.get("href")
+            self.label = [attrs.get("title") or ""]
+        fields = {"img": "src", "v:imagedata": "src", "object": "data", "embed": "src", "iframe": "src", "image": "href"}
+        if tag in fields:
+            self.assets.append((tag, attrs.get(fields[tag]) or attrs.get("xlink:href") or ""))
+
+    def handle_data(self, data):
+        if self.link:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.link:
+            if not self.link.startswith("#") and ANNEX.search(" ".join(self.label) + " " + urlsplit(self.link).path):
+                self.assets.append(("linked_annex", self.link))
+            self.link = None
+
+
+def blob(archive, data):
+    sha = digest(data)
+    relative = Path("blobs", sha[:2], sha)
+    path = archive / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    if digest(path.read_bytes()) != sha:
+        raise ValueError(f"Archive digest mismatch: {path}")
+    return {"sha256": sha, "capture_path": str(relative), "bytes": len(data)}
+
+
+def official(url):
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    return parts.scheme == "https" and host.endswith((".gov.br", ".leg.br"))
+
+
+def inspect(doc, cache, archive, fetch):
+    url = doc["source_url"]
+    senate = re.fullmatch(r"https://legis\.senado\.leg\.br/norma/(\d+)/publicacao/(\d+)", url)
+    file = ("senado_pub_%s_%s.html" % senate.groups()) if senate else f"camara_{digest(url.encode())[:16]}.html"
+    raw = (cache / file).read_bytes()
+    if digest(raw) != doc["capture"]["sha256"]:
+        raise ValueError(f"Publication digest mismatch: {url}")
+    html = raw.decode("utf-8", errors="replace")
+    roots = list(re.finditer(r"<html\b", html, re.I))
+    if len(roots) == 2:
+        html = re.split(r"</html\s*>", html[roots[1].start():], maxsplit=1, flags=re.I)[0]
+    parser = References()
+    parser.feed(html)
+    parser.close()
+    assets, gaps = [], []
+    text = doc["text"].strip()
+    for match in sorted(set(re.findall(r"<<[^<>\n]{1,160}>>", text))):
+        gaps.append({"reason": "publisher_placeholder", "label": match})
+    last = text.splitlines()[-1].strip()
+    if re.fullmatch(r"(?:ANEX[OA]S?|TABELAS?|MAPAS?|QUADROS?|FIGURAS?)(?:\s+[IVXLCDM\d]+)?[. :]*", last, re.I):
+        gaps.append({"reason": "heading_without_content", "label": last})
+    for i, (role, ref) in enumerate(parser.assets, 1):
+        link = urljoin(url, ref) if ref else ""
+        item = {"role": role, "source_url": link if not ref.startswith("data:") else f"{url}#embedded-{i}"}
+        try:
+            if ref.startswith("data:"):
+                header, encoded = ref.split(",", 1)
+                if not header.lower().endswith(";base64"):
+                    raise ValueError("unsupported_data_encoding")
+                data = base64.b64decode(re.sub(r"\s", "", encoded), validate=True)
+                media = header[5:].split(";")[0]
+            else:
+                if not official(link):
+                    raise ValueError("unsupported_source")
+                data, media = fetch(link)
+            if digest(data) in {SEAL, "3b55666043cb13efec43565bf2815ca8e64de431f96564f09ae4d6ec65eb43f2"}:
+                continue
+            item.update(blob(archive, data), media_type=media)
+            transcript = archive / "reviewed" / (item["sha256"] + ".txt")
+            if not transcript.is_file() or not transcript.read_text().strip():
+                machine = archive / "machine" / (item["sha256"] + ".txt")
+                if not machine.exists():
+                    machine.parent.mkdir(parents=True, exist_ok=True)
+                    txt = extract(data, media)
+                    if txt:
+                        machine.write_text(txt)
+                if machine.exists():
+                    item["machine_transcription"] = blob(archive, machine.read_bytes())
+                raise ValueError("transcription_unverified")
+            item["transcription"] = blob(archive, transcript.read_bytes())
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            gaps.append({"source_url": item["source_url"], "reason": str(exc)})
+        assets.append(item)
+    return {"id": doc["id"], "publication_sha256": digest(raw), "assets": assets, "gaps": gaps,
+            "status": "unresolved" if gaps else "complete"}
+
+
+def acquire(url):
+    with urlopen(url, timeout=25) as response:
+        if not official(response.geturl()):
+            raise ValueError("unexpected_final_source")
+        return response.read(), response.headers.get_content_type()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("store", "cache", "archive", "output"):
+        parser.add_argument(key, type=Path)
+    args = parser.parse_args()
+    reports = args.output / "reports"
+    args.output.mkdir(parents=True, exist_ok=False)
+    reports.mkdir()
+    name = "federal-annexes.jsonl"
+    inspected = complete = 0
+    with (args.store / "federal.jsonl").open() as src, (reports / name).open("w") as side, (args.output / "federal.jsonl").open("w") as out:
+        for line in src:
+            doc = json.loads(line)
+            receipt = inspect(doc, args.cache, args.archive, acquire)
+            seen = set()
+            for i, asset in enumerate(receipt["assets"], 1):
+                transcription = asset.get("transcription")
+                if transcription and transcription["sha256"] not in seen:
+                    seen.add(transcription["sha256"])
+                    text = (args.archive / transcription["capture_path"]).read_text().strip()
+                    doc["articles"].append({"number": f"anexo-fonte-{i}", "text": text, "source_url": asset["source_url"]})
+                    doc["text"] += "\n\n" + text
+            out.write(json.dumps(doc, ensure_ascii=False) + "\n")
+            side.write(json.dumps(receipt, ensure_ascii=False) + "\n")
+            inspected += 1
+            complete += receipt["status"] == "complete"
+    summary = {"receipts": name, "sha256": digest((reports / name).read_bytes()), "inspected": inspected,
+               "complete_acts": complete, "unresolved_acts": inspected - complete}
+    report = json.loads((args.store / "reports/federal.json").read_text())
+    report["annex_inventory"] = summary
+    (reports / "federal.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps(summary))
+
+
+if __name__ == "__main__":
+    main()

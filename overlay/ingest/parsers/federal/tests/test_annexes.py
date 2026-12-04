@@ -1,0 +1,31 @@
+import hashlib
+
+from overlay.ingest.parsers.federal.annexes import inspect
+
+
+def audit(tmp_path, body, text):
+    raw = ("<html><img src='outer-logo'><html>" + body + "</html></html>").encode()
+    (tmp_path / "senado_pub_1_2.html").write_bytes(raw)
+    doc = {"source_url": "https://legis.senado.leg.br/norma/1/publicacao/2", "id": "test",
+           "capture": {"sha256": hashlib.sha256(raw).hexdigest()}, "text": text}
+    return inspect(doc, tmp_path, tmp_path, lambda url: (b"not an actual PDF", "application/pdf"))
+
+
+def test_detects_mid_document_placeholder_and_empty_trailing_heading(tmp_path):
+    result = audit(tmp_path, "<p>Lei</p>", "Texto.\n<<Anexo I>>\nArt. 2. Fim.\nTABELA.")
+    assert result["status"] == "unresolved"
+    assert [g["reason"] for g in result["gaps"]] == ["publisher_placeholder", "heading_without_content"]
+    assert not result["assets"]
+
+
+def test_real_inline_table_and_external_article_cross_reference(tmp_path):
+    result = audit(tmp_path, '<table><tr><td>Item</td></tr></table><a href="other.doc">Constituição</a>',
+                   "QUADRO\nItem 1: 10.000")
+    assert result["status"] == "complete"
+    assert not result["assets"]
+
+
+def test_preserves_unreadable_attachment_in_archive(tmp_path):
+    result = audit(tmp_path, '<a href="https://www2.camara.leg.br/mapa.pdf">Mapa</a>', "Art. 1.")
+    assert result["status"] == "unresolved"
+    assert (tmp_path / result["assets"][0]["capture_path"]).read_bytes() == b"not an actual PDF"
