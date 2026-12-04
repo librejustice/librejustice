@@ -177,7 +177,8 @@ def refresh_source(args, source):
                                   "--workers", str(min(6, args.workers))]
                     if args.retry:
                         alternates.append("--retry")
-                    for command in [scan + [str(inventory)], alternates, scan + [str(output)]]:
+                    collection = ["overlay.ingest.parsers.federal.collection", str(inventory), str(archive)]
+                    for command in [scan + [str(inventory)], alternates, collection, scan + [str(output)]]:
                         result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
                         receipt["steps"].append({"command": command, "exit": result.returncode})
                         if result.returncode:
