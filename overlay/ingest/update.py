@@ -178,7 +178,9 @@ def refresh_source(args, source):
                     if args.retry:
                         alternates.append("--retry")
                     collection = ["overlay.ingest.parsers.federal.collection", str(inventory), str(archive)]
-                    for command in [scan + [str(inventory)], alternates, collection, scan + [str(output)]]:
+                    verify_files = ["overlay.ingest.parsers.federal.verify_annexes",
+                                    str(args.baseline / "federal.jsonl"), str(output), str(archive), str(cache)]
+                    for command in [scan + [str(inventory)], alternates, collection, scan + [str(output)], verify_files]:
                         result = subprocess.run([sys.executable, "-m", *command], check=False, env=env)
                         receipt["steps"].append({"command": command, "exit": result.returncode})
                         if result.returncode:
@@ -314,6 +316,9 @@ def materialize_source(args, stage, source):
         if sidecar.is_file():
             shutil.copyfile(sidecar, stage / "reports" / sidecar.name)
             report["annex_inventory"] = evidence["annex_inventory"]
+            recovery = source_report.parent / "federal-gazette-recovery.json"
+            if source == "federal" and recovery.is_file():
+                shutil.copyfile(recovery, stage / "reports" / recovery.name)
     write_json(stage / "reports" / f"{source}.json", report)
     return report
 
