@@ -625,11 +625,22 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             xml_bytes = zf.read("word/document.xml")
+            note_parts = {
+                kind: zf.read(f"word/{kind}s.xml")
+                for kind in ("footnote", "endnote")
+                if f"word/{kind}s.xml" in zf.namelist()
+            }
     except (zipfile.BadZipFile, KeyError, OSError) as exc:
         raise IncompleteInventoryError(f"Invalid CVM DOCX payload: {exc}") from exc
 
     try:
         root = ET.fromstring(xml_bytes)
+        word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        notes = {
+            (kind, node.get(word + "id")): node
+            for kind, raw in note_parts.items()
+            for node in ET.fromstring(raw).findall(word + kind)
+        }
     except ET.ParseError as exc:
         raise IncompleteInventoryError(f"Malformed word/document.xml in CVM DOCX: {exc}") from exc
 
@@ -650,11 +661,26 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
                             return True
         return False
 
+    active_notes = set()
+
     def _collect_text(elem: ET.Element, parts: list[str]) -> None:
         lname = _local(elem.tag)
         if lname in {"del", "delText", "moveFrom"}:
             return
         if lname == "r" and _is_strike_run(elem):
+            return
+        if elem.tag in {word + "footnoteReference", word + "endnoteReference"}:
+            kind = lname.removesuffix("Reference")
+            identifier = elem.get(word + "id")
+            key = (kind, identifier)
+            if key not in notes or key in active_notes:
+                raise IncompleteInventoryError(f"Unresolved CVM DOCX {kind} reference {identifier}")
+            active_notes.add(key)
+            content = []
+            _collect_text(notes[key], content)
+            active_notes.remove(key)
+            label = "nota de rodapé" if kind == "footnote" else "nota de fim"
+            parts.append(f" [{label} {identifier}: {' '.join(''.join(content).split())}] ")
             return
         if lname == "t" and elem.text:
             parts.append(elem.text)
@@ -667,6 +693,8 @@ def extract_text_from_docx_bytes(data: bytes) -> str:
             return
         for child in elem:
             _collect_text(child, parts)
+        if lname == "p" and active_notes:
+            parts.append(" ")
 
     paragraphs: list[str] = []
     for elem in root.iter():
