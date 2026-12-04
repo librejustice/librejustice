@@ -18,6 +18,9 @@ from .acquire import atomic_gzip, database_path, fetch_bytes
 from .normalize import fold
 
 
+GAZETTE_REVISION = 2
+
+
 class PublicationPage(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -52,8 +55,11 @@ def decision_segment(text, record):
     if not starts:
         return None
     section = text[starts[-1].start():ends[0].end()].strip()
-    collapsed = fold(section)
-    if not all(t in collapsed for t in ("assunto", "a mesa", "assembleia", "decide")):
+    collapsed = fold(re.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", section))
+    direct_issuer = re.match(r"^processo rge?\.?\s+n[o.]?\s*[\d.]+\s*/\s*\d+\s+a mesa da assembleia legislativa", collapsed)
+    if not (direct_issuer or "assunto" in collapsed):
+        return None
+    if not all(t in collapsed for t in ("a mesa", "assembleia", "decide")):
         return None
     if len(re.findall(r"\(\s*decis[ãa]o\b", section, re.I)) != 1:
         return None
@@ -96,9 +102,13 @@ def recover(root, follow=False):
     db = sqlite3.connect(database_path(root), timeout=60)
     db.execute("""CREATE TABLE IF NOT EXISTS gazette_records(
         id TEXT PRIMARY KEY, viewer_url TEXT, url TEXT, sha TEXT, fetched TEXT, excerpt TEXT, status TEXT)""")
+    db.execute("CREATE TABLE IF NOT EXISTS gazette_revision(id TEXT PRIMARY KEY, revision INTEGER)")
     while True:
         rows = db.execute("""SELECT a.id,a.listing FROM acts a LEFT JOIN gazette_records g ON g.id=a.id
-            WHERE a.state IN ('no_link','unavailable') AND g.id IS NULL ORDER BY a.rowid LIMIT 64""").fetchall()
+            LEFT JOIN gazette_revision v ON v.id=a.id
+            WHERE a.state IN ('no_link','unavailable') AND (g.id IS NULL OR
+                  (g.status='gazette_page_only' AND coalesce(v.revision,0)<?))
+            ORDER BY a.rowid LIMIT 64""", (GAZETTE_REVISION,)).fetchall()
         for id_, listing in rows:
             record = json.loads(listing)
             viewer = record.get("urlPublicacaoDO") or ""
@@ -123,6 +133,7 @@ def recover(root, follow=False):
             with db:
                 db.execute("INSERT OR REPLACE INTO gazette_records VALUES(?,?,?,?,?,?,?)",
                            (id_, viewer, source.get("pdf_url"), source.get("sha"), source.get("fetched"), excerpt, status))
+                db.execute("INSERT OR REPLACE INTO gazette_revision VALUES(?,?)", (id_, GAZETTE_REVISION))
                 if excerpt:
                     db.execute("""UPDATE acts SET state='captured',url=?,sha=?,fetched=?,error=NULL
                                   WHERE id=? AND state IN ('no_link','unavailable')""",
