@@ -51,7 +51,10 @@ def subject_line(doc):
             continue
         opening = line
         break
-    return re.split(r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b", opening, maxsplit=1, flags=re.I)[0]
+    attribution = (r";|\b(?:de acordo com|nos termos d[oa]|e revoga)\b"
+                   r"|,\s*(?:criad[oa]s?|instituíd[oa]s?|previst[oa]s?|definid[oa]s?)"
+                   r"(?:,\s*respectivamente,)?\s+(?:pel[oa]s?|n[oa]s?)\s+(?:arts?\.|artigos?|lei|decreto)")
+    return re.split(attribution, opening, maxsplit=1, flags=re.I)[0]
 
 
 def subject_words(opening):
@@ -125,7 +128,10 @@ def retrieve(question, jurisdiction, store_dir):
         opening = subject_line(doc)
         subject_matches = topic & subject_words(opening)
         amendment = re.match(r"(?:alter[ae]|acrescenta|revoga|modifica|da nova redacao)\b", fold(opening))
-        scope_score = (4 if asks_change else -4) if amendment else 0
+        scope_score = 4 if amendment and asks_change else 0
+        if amendment and not asks_change:
+            # The act being amended can regulate a broader subject than this amendment.
+            subject_matches = set()
         number = doc["number"].replace(".", "")
         if law_reference and law_reference[1].replace(".", "") != number:
             continue

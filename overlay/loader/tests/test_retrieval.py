@@ -125,3 +125,8 @@ def test_general_subject_request_prefers_principal_scope_over_amending_cross_ref
     monkeypatch.setattr(qa, "documents", lambda *args, **kw: [change, principal])
     assert qa.retrieve("Qual resolução reúne as regras de licenciamento de terminais?", "br.cvm", None)[0] == principal
     assert qa.retrieve("Qual resolução acrescenta regras de licenciamento de terminais?", "br.cvm", None)[0] == change
+
+
+def test_subordinate_legal_attribution_is_not_the_scope_of_the_act():
+    doc = {"text": "Cria a praça pública, criada, respectivamente, pelos arts. 12 e 15 da Lei da Defesa das Águas."}
+    assert "aguas" not in qa.subject_words(qa.subject_line(doc))
