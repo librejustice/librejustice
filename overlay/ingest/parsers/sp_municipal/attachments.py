@@ -18,7 +18,18 @@ from overlay.ingest.parsers.sp_municipal import full_text, parser
 PDE_INDEX = "https://gestaourbana.prefeitura.sp.gov.br/marco-regulatorio/plano-diretor/arquivos/"
 ZONE_INDEX = "https://gestaourbana.prefeitura.sp.gov.br/marco-regulatorio/zoneamento/arquivos/"
 ZONE_2A = "https://legislacao.prefeitura.sp.gov.br/wp-content/uploads/2016/05/QUADRO_2A.pdf"
-EXT = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".jpg", ".jpeg", ".png", ".kmz"}
+ATTACHMENT_VERSION = 2
+MIME = {
+    ".pdf": "application/pdf", ".doc": "application/msword", ".xls": "application/vnd.ms-excel",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odt": "application/vnd.oasis.opendocument.text", ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".kmz": "application/vnd.google-earth.kmz", ".kml": "application/vnd.google-earth.kml+xml",
+    ".zip": "application/zip", ".7z": "application/x-7z-compressed", ".rar": "application/vnd.rar",
+    ".rtf": "application/rtf", ".dwg": "image/vnd.dwg", ".tiff": "image/tiff", ".tif": "image/tiff",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".csv": "text/csv",
+}
 ANEXO = re.compile(r"anexo|quadro|mapa|planta", re.I)
 
 
@@ -58,7 +69,8 @@ def files(data, base, *, pde_index=False):
         if url == PDE_INDEX and not pde_index:
             out[url] = title
             continue
-        if Path(path).suffix.lower() not in EXT:
+        explicit_annex = host == "legislacao.prefeitura.sp.gov.br" and "/anexo/" in path.lower()
+        if not explicit_annex and Path(path).suffix.lower() not in MIME:
             continue
         if pde_index:
             if not ("/PDE_lei_final_aprovada/MAPAS/MAPAS ASSINADOS/" in path
@@ -114,7 +126,7 @@ def capture_act(doc, captures):
                     raise
                 target, data, provenance = zoning_schedule(captures)
             path = unquote(urlsplit(target).path)
-            mime = mimetypes.guess_type(path)[0]
+            mime = MIME.get(Path(path).suffix.lower()) or mimetypes.guess_type(path)[0] or "application/octet-stream"
             if not data or data.lstrip()[:20].lower().startswith((b"<html", b"<!doctype")):
                 raise ValueError("Expected attachment, received empty bytes or HTML")
             if mime == "application/pdf" and not data.startswith(b"%PDF-"):
@@ -124,7 +136,7 @@ def capture_act(doc, captures):
                           "capture_path": str(captures.path(target).relative_to(captures.directory.parent))})
         except Exception as exc:
             failures.append({"source_url": target, "error": str(exc)})
-    return {"id": doc["id"], "source_url": url, "source_sha256": doc["capture"]["sha256"],
+    return {"resolver_version": ATTACHMENT_VERSION, "id": doc["id"], "source_url": url, "source_sha256": doc["capture"]["sha256"],
             "attachments": items, "failures": failures}
 
 
@@ -179,12 +191,14 @@ def main():
         receipt = args.state / "attachments" / key[:2] / (key + ".json")
         if receipt.is_file():
             previous = json.loads(receipt.read_text())
-            if previous["source_sha256"] == doc["capture"]["sha256"] and not previous["failures"]:
+            if (previous.get("resolver_version") == ATTACHMENT_VERSION
+                    and previous["source_sha256"] == doc["capture"]["sha256"] and not previous["failures"]):
                 continue
         try:
             result = capture_act(doc, captures)
         except Exception as exc:
-            result = {"id": doc["id"], "source_url": doc["source_url"], "source_sha256": doc["capture"]["sha256"],
+            result = {"resolver_version": ATTACHMENT_VERSION, "id": doc["id"], "source_url": doc["source_url"],
+                      "source_sha256": doc["capture"]["sha256"],
                       "attachments": [], "failures": [{"source_url": doc["source_url"], "error": str(exc)}]}
         receipt.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode="w", dir=receipt.parent, delete=False) as temp:

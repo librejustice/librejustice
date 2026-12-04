@@ -357,3 +357,14 @@ def test_resume_reprocesses_old_pdf_without_transcription_provenance():
                (ROW["id"], json.dumps(ROW), "full_text", zlib.compress(json.dumps(old).encode())))
     acquire._audit_saved_pdf_boundaries(db)
     assert db.execute("SELECT status,body FROM acts").fetchone() == ("pending", None)
+
+
+def test_archive_explicit_annex_without_known_extension_and_office_mime(tmp_path):
+    from overlay.ingest.parsers.sp_municipal import attachments, full_text
+    html = b'<a href="/leis/test/anexo/abc/tabela.docx">Anexo I</a><a href="/leis/test/anexo/abc/original.unknown">Anexo II</a>'
+    captures = full_text.Captures(tmp_path / "captures", lambda url: html if url == SOURCE else b"PK\x03\x04document")
+    doc = {**ROW, "capture": {"sha256": hashlib.sha256(html).hexdigest()}}
+    result = attachments.capture_act(doc, captures)
+    assert not result["failures"]
+    assert [a["media_type"] for a in result["attachments"]] == [
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"]
