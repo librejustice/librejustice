@@ -102,3 +102,14 @@ def test_durable_body_retries_respect_cooldown_and_resume_without_reloading():
             db.execute("UPDATE body_retries SET retry_at=0")
         assert acquire(root, db, fetch=lambda _: b"<html>recovered</html>") == {"captured": 1}
         assert not db.execute("SELECT id FROM body_retries").fetchall()
+
+
+def test_discovery_can_finish_before_any_annex_download(tmp_path):
+    from overlay.ingest.parsers.sp_estadual import assets
+    url = "https://www.al.sp.gov.br/repositorio/legislacao/ato.html"
+    record = {"content": [{"idNorma": "1", "urlIntegraListaPesquisa": url}], "number": 0, "totalPages": 1, "totalElements": 1}
+    db = discover(tmp_path, lambda _: json.dumps(record).encode())
+    acquire(tmp_path, db, fetch=lambda _: b'<body><h1>Ato</h1><img src="anexo.png"></body>')
+    assets.process(tmp_path, workers=2, stage="discover")
+    assert db.execute("SELECT url FROM source_assets").fetchone() == (url.replace("ato.html", "anexo.png"),)
+    assert db.execute("SELECT COUNT(*) FROM archives").fetchone() == (0,)

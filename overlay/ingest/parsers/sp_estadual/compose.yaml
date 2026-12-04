@@ -15,10 +15,14 @@ services:
   acquire:
     <<: *worker
     command: [python, -m, overlay.ingest.parsers.sp_estadual.acquire, /data, --workers, "12", --follow]
+  discover:
+    <<: *worker
+    depends_on: [acquire]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.assets, /data, --stage, discover, --workers, "4", --follow]
   annexes:
     <<: *worker
     depends_on: [acquire]
-    command: [python, -m, overlay.ingest.parsers.sp_estadual.assets, /data, --stage, archive, --workers, "8", --follow]
+    command: [python, -m, overlay.ingest.parsers.sp_estadual.assets, /data, --stage, download, --workers, "8", --follow]
   transcribe:
     <<: *worker
     depends_on: [acquire]

@@ -74,8 +74,8 @@ command atomically materializes the same enrichment outside the shared ingester.
 To keep workers running across restarts, set `ALESP_ARCHIVE` to an absolute
 persistent host directory, then use `docker compose -f compose.yaml up -d --build`
 from this directory. The image contains its source. The ledger uses the named
-volume `jl-alesp-ledger`. The archive and Portuguese OCR services run independently.
-A third worker recovers otherwise unlinked budget laws from the official Finance
+volume `jl-alesp-ledger`. Separate services discover annex links, archive original attachments and transcribe them in Portuguese.
+Another worker recovers otherwise unlinked budget laws from the official Finance
 Secretariat catalog and verifies each statute's number and signature date.
 
 Use `docker compose -f compose.yaml exec annexes python -m overlay.ingest.parsers.sp_estadual.status /data`

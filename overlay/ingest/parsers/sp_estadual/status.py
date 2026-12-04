@@ -26,6 +26,10 @@ def report(root):
                 JOIN archives c ON c.url=a.url AND c.sha=a.sha WHERE a.text IS NOT NULL
             """, (TRANSCRIPTION_REVISION,)).fetchone()[0] if "transcription_revision" in tables else 0)
             result["transcription_errors"] = dict(db.execute("SELECT error,COUNT(*) FROM assets WHERE error IS NOT NULL GROUP BY error"))
+            result["acts_examined_for_attachments"] = (db.execute("""
+                SELECT COUNT(*) FROM acts a JOIN ordered_asset_scan s ON s.id=a.id AND s.sha=a.sha
+                JOIN asset_scan_revision v ON v.id=a.id AND v.revision=? WHERE a.state='captured'
+            """, (SCAN_REVISION,)).fetchone()[0] if "asset_scan_revision" in tables else 0)
             result["acts_with_all_discovered_files"] = (db.execute("""
                 SELECT COUNT(*) FROM acts a JOIN ordered_asset_scan s ON s.id=a.id AND s.sha=a.sha
                 JOIN asset_scan_revision v ON v.id=a.id AND v.revision=?

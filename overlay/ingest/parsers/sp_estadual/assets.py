@@ -119,15 +119,22 @@ def schema(db):
     """)
 
 
-def discover_assets(db, root):
+def discover_assets(db, root, pool=None):
     rows = db.execute("""SELECT a.id,a.sha,a.url FROM acts a LEFT JOIN ordered_asset_scan s ON s.id=a.id
         LEFT JOIN asset_scan_revision v ON v.id=a.id
         WHERE a.state='captured' AND (s.sha IS NULL OR s.sha!=a.sha OR v.revision IS NULL OR v.revision!=?)
         ORDER BY a.rowid LIMIT 128""", (SCAN_REVISION,)).fetchall()
-    for id_, sha, source in rows:
-        with gzip.open(root / "blobs" / sha[:2] / (sha + ".gz")) as f:
-            urls = asset_urls(f.read(), source)
-        with db:
+    def read_source(row):
+        id_, sha, source = row
+        with gzip.open(root / "blobs" / sha[:2] / (sha + ".gz")) as blob:
+            prefix = blob.read(5)
+            urls = [] if prefix == b"%PDF-" else asset_urls(prefix + blob.read(), source)
+        return id_, sha, urls
+
+    # Do all filesystem reads before acquiring the write lock shared with other workers.
+    completed = list(pool.map(read_source, rows) if pool else map(read_source, rows))
+    with db:
+        for id_, sha, urls in completed:
             db.execute("DELETE FROM source_assets WHERE id=?", (id_,))
             db.executemany("INSERT INTO source_assets VALUES(?,?,?)",
                            [(id_, i, url) for i, url in enumerate(urls)])
@@ -161,8 +168,9 @@ def process(root, workers=2, follow=False, stage="all"):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while True:
             active = 0
-            if stage in ("all", "archive"):
-                active += discover_assets(db, root)
+            if stage in ("all", "archive", "discover"):
+                active += discover_assets(db, root, pool)
+            if stage in ("all", "archive", "download"):
                 urls = [row[0] for row in db.execute("""SELECT DISTINCT r.url FROM source_assets r
                     LEFT JOIN archives a ON a.url=r.url LEFT JOIN asset_retries t ON t.url=r.url AND t.stage='archive'
                     WHERE a.url IS NULL OR (a.sha IS NULL AND t.retry_at<=unixepoch()) LIMIT ?""", (workers * 4,))]
@@ -212,7 +220,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("directory", type=Path)
     cli.add_argument("--workers", type=int, default=2, choices=range(1, 17))
-    cli.add_argument("--stage", choices=["all", "archive", "transcribe"], default="all")
+    cli.add_argument("--stage", choices=["all", "archive", "discover", "download", "transcribe"], default="all")
     cli.add_argument("--follow", action="store_true")
     args = cli.parse_args()
     process(args.directory, args.workers, args.follow, args.stage)
