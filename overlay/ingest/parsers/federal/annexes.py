@@ -232,6 +232,8 @@ def main():
                     if "page" in asset:
                         article["source_page"] = asset["page"]
                         article["source_box_points"] = asset["box_points"]
+                    if "image_region" in asset:
+                        article["source_image_region"] = asset["image_region"]
                     if "page_spans" in asset:
                         article["source_page_spans"] = asset["page_spans"]
                     doc["articles"].append(article)

@@ -161,5 +161,91 @@
         ]
       }
     ]
+  },
+  "urn:lex:br:federal:decreto:1988-07-05;96276": {
+    "parent_sha256": "ba111ec8b67ce4e76de15f59b3c5572ded1f6fa1ab508264a5a7f1724950a099",
+    "source_url": "https://www2.camara.leg.br/legin/fed/decret/1988/decreto-96277-5-julho-1988-446733-anexo-pe.pdf",
+    "sha256": "82c7b80c2b7190f90768c02a951e6f45e7e28b6cde87794cc0866eee452b7dc3",
+    "resolved_labels": [
+      {
+        "reason": "publisher_placeholder",
+        "label": "<<TABELAS>>"
+      },
+      {
+        "reason": "referenced_annex_absent_after_signature",
+        "label": "Anexo I deste Decreto"
+      }
+    ],
+    "regions": [
+      {
+        "label": "Anexo I",
+        "reviewed_table": "96276-I",
+        "pixel_box": [
+          550,
+          1270,
+          2590,
+          875
+        ],
+        "pixel_dimensions": [
+          3487,
+          4536
+        ],
+        "page": 1,
+        "printed_page": 12417
+      }
+    ]
+  },
+  "urn:lex:br:federal:decreto:1988-07-05;96277": {
+    "parent_sha256": "874c173502d9e76d5f214b2394297093ec945d690c20e00a921bd497d5abfed1",
+    "source_url": "https://www2.camara.leg.br/legin/fed/decret/1988/decreto-96277-5-julho-1988-446733-anexo-pe.pdf",
+    "sha256": "82c7b80c2b7190f90768c02a951e6f45e7e28b6cde87794cc0866eee452b7dc3",
+    "resolved_labels": [
+      {
+        "reason": "publisher_placeholder",
+        "label": "<<TABELA>>"
+      },
+      {
+        "reason": "referenced_annex_absent_after_signature",
+        "label": "Anexo I deste Decreto"
+      },
+      {
+        "reason": "referenced_annex_absent_after_signature",
+        "label": "Anexo II deste Decreto"
+      }
+    ],
+    "regions": [
+      {
+        "label": "Anexo I",
+        "reviewed_table": "96277-I",
+        "pixel_box": [
+          545,
+          2740,
+          2580,
+          706
+        ],
+        "pixel_dimensions": [
+          3487,
+          4536
+        ],
+        "page": 1,
+        "printed_page": 12417
+      },
+      {
+        "label": "Anexo II",
+        "reviewed_table": "96277-II",
+        "pixel_box": [
+          540,
+          3448,
+          2580,
+          705
+        ],
+        "pixel_dimensions": [
+          3487,
+          4536
+        ],
+        "page": 1,
+        "printed_page": 12417
+      }
+    ]
   }
 }
