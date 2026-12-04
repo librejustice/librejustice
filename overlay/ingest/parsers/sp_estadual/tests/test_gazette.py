@@ -73,3 +73,48 @@ def test_publisher_multi_edition_results_archive_each_candidate_in_display_order
     assert result[0][0]["selector_sha"] == result[1][0]["selector_sha"]
     assert result[0][0]["sha"] != result[1][0]["sha"]
     assert get_publications(tmp_path, base+"default.aspx", lambda _: 1/0) == result
+
+
+def test_retry_after_a_later_candidate_fails_reuses_earlier_download(tmp_path):
+    import pytest
+    from overlay.ingest.parsers.sp_estadual.gazette_pages import get_publications
+    base = "https://dobuscadireta.imprensaoficial.com.br/"
+    first, second = (base + "pdf/RenderizadorPDF.aspx?ClipID=" + key for key in "ab")
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        if url == second and calls.count(second) == 1:
+            raise TimeoutError("timed out")
+        if url in (first, second):
+            return b"%PDF-record"
+        return (f'<tr><td>Primeira</td><td><iframe src="{first}"></iframe></td></tr>'
+                f'<tr><td>Segunda</td><td><iframe src="{second}"></iframe></td></tr>').encode()
+    with pytest.raises(TimeoutError):
+        get_publications(tmp_path, base, fetch)
+    result = get_publications(tmp_path, base, fetch)
+    assert len(result) == 2 and calls.count(first) == 1 and calls.count(second) == 2
+
+
+def test_inspect_all_candidate_pages_without_attributing_either_to_the_act(tmp_path):
+    import hashlib
+    import json
+    import sqlite3
+    from overlay.ingest.parsers.sp_estadual.inspect_act import inspect
+    from overlay.ingest.parsers.sp_estadual.acquire import atomic_gzip
+    docs = []
+    for n in range(2):
+        raw = f"%PDF-original-{n}".encode()
+        sha = hashlib.sha256(raw).hexdigest()
+        atomic_gzip(tmp_path / "blobs" / sha[:2] / (sha + ".gz"), raw)
+        docs.append({"sha": sha, "pdf_url": f"https://www.imprensaoficial.com.br/{n}", "fetched": "2026-12-03",
+                     "sequence": n, "edition": str(n), "viewer_url": "https://dobuscadireta.imprensaoficial.com.br/"})
+    with sqlite3.connect(tmp_path / "acquisition.sqlite") as db:
+        db.execute("CREATE TABLE acts(state,listing,url,sha,fetched,id)")
+        db.execute("INSERT INTO acts VALUES('no_link','{}',NULL,NULL,NULL,'101')")
+        db.execute("CREATE TABLE gazette_candidates(id,sources)")
+        db.execute("INSERT INTO gazette_candidates VALUES('101',?)", (json.dumps(docs),))
+    report = inspect(tmp_path, "101", tmp_path / "proof")
+    assert report["coverage"] == "gazette_page_candidates"
+    assert not report["all_source_files_archived"]
+    assert [row["scope"] for row in report["files"]] == ["gazette_candidate_page"] * 2
+    assert (tmp_path / "proof/0001.pdf").read_bytes() == b"%PDF-original-1"

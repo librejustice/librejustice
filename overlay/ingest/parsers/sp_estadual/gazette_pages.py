@@ -75,12 +75,21 @@ def get_publications(root, url, fetch=fetch_bytes):
         raise ValueError("gazette_page_has_no_pdf")
     result = []
     for sequence, (edition, link) in enumerate(page.links):
-        raw = fetch(link)
-        if not raw.startswith(b"%PDF-"):
-            raise ValueError("gazette_response_is_not_pdf")
-        sha = hashlib.sha256(raw).hexdigest()
-        atomic_gzip(root / "blobs" / sha[:2] / (sha + ".gz"), raw)
-        item = {"viewer_url": url, "pdf_url": link, "sha": sha, "fetched": datetime.now(timezone.utc).isoformat(),
+        link_id = hashlib.sha256(link.encode()).hexdigest()
+        receipt = root / "gazette" / "downloads" / link_id[:2] / (link_id + ".json.gz")
+        if receipt.exists():
+            saved = json.loads(gzip.decompress(receipt.read_bytes()))
+            sha, fetched = saved["sha"], saved["fetched"]
+            raw = gzip.decompress((root / "blobs" / sha[:2] / (sha + ".gz")).read_bytes())
+        else:
+            raw = fetch(link)
+            if not raw.startswith(b"%PDF-"):
+                raise ValueError("gazette_response_is_not_pdf")
+            sha = hashlib.sha256(raw).hexdigest()
+            fetched = datetime.now(timezone.utc).isoformat()
+            atomic_gzip(root / "blobs" / sha[:2] / (sha + ".gz"), raw)
+            atomic_gzip(receipt, json.dumps({"url": link, "sha": sha, "fetched": fetched}).encode())
+        item = {"viewer_url": url, "pdf_url": link, "sha": sha, "fetched": fetched,
                 "viewer_sha": hashlib.sha256(landing).hexdigest(), "edition": edition, "sequence": sequence}
         if selector_url:
             item.update(selector_url=selector_url, selector_sha=selector_sha)
@@ -96,5 +105,5 @@ def candidate_files(db, act_id):
     return [{"url": item["pdf_url"], "sha256": item["sha"], "retrieved_at": item["fetched"],
              "media_type": "application/pdf", "file": f"blobs/{item['sha'][:2]}/{item['sha']}.gz",
              "sequence": item["sequence"], "edition": item["edition"], "viewer_url": item["viewer_url"],
-             "selector_url": item.get("selector_url"), "scope": "gazette_candidate_page"}
+             "selector_url": item.get("selector_url"), "scope": "gazette_candidate_page", "status": "archived_candidate"}
             for item in json.loads(row[0])]

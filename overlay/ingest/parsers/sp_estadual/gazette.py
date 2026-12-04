@@ -10,7 +10,7 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-from .acquire import database_path
+from .acquire import TRANSIENT_ERROR, database_path
 from .normalize import fold
 from .gazette_pages import get_publications
 
@@ -71,20 +71,22 @@ def extract_from_gazette(raw, record):
     return None
 
 
-def recover(root, follow=False):
+def recover(root, follow=False, act_id=None):
     db = sqlite3.connect(database_path(root), timeout=60)
     db.execute("""CREATE TABLE IF NOT EXISTS gazette_records(
         id TEXT PRIMARY KEY, viewer_url TEXT, url TEXT, sha TEXT, fetched TEXT, excerpt TEXT, status TEXT)""")
     db.execute("CREATE TABLE IF NOT EXISTS gazette_revision(id TEXT PRIMARY KEY, revision INTEGER)")
     db.execute("CREATE TABLE IF NOT EXISTS gazette_candidates(id TEXT PRIMARY KEY, sources TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS gazette_retries(id TEXT PRIMARY KEY, attempts INTEGER, retry_at INTEGER)")
     while True:
-        rows = db.execute("""SELECT a.id,a.listing,g.sha FROM acts a LEFT JOIN gazette_records g ON g.id=a.id
+        rows = db.execute("""SELECT a.id,a.listing,g.sha,g.url,g.fetched FROM acts a LEFT JOIN gazette_records g ON g.id=a.id
             LEFT JOIN gazette_revision v ON v.id=a.id
-            WHERE (a.state IN ('no_link','unavailable') AND (g.id IS NULL OR
+            LEFT JOIN gazette_retries t ON t.id=a.id
+            WHERE (? IS NULL OR a.id=?) AND ((a.state IN ('no_link','unavailable') AND (g.id IS NULL OR t.retry_at<=unixepoch() OR
                   (g.status IN ('gazette_page_only','gazette_page_has_no_pdf') AND coalesce(v.revision,0)<?)))
-               OR (g.status='verified_segment' AND a.state='captured' AND a.sha=g.sha AND coalesce(v.revision,0)<?)
-            ORDER BY a.rowid LIMIT 64""", (GAZETTE_REVISION, GAZETTE_REVISION)).fetchall()
-        for id_, listing, previous_sha in rows:
+               OR (g.status='verified_segment' AND a.state='captured' AND a.sha=g.sha AND coalesce(v.revision,0)<?))
+            ORDER BY a.rowid LIMIT 64""", (act_id, act_id, GAZETTE_REVISION, GAZETTE_REVISION)).fetchall()
+        for id_, listing, previous_sha, previous_url, previous_date in rows:
             record = json.loads(listing)
             viewer = record.get("urlPublicacaoDO") or ""
             if urlsplit(viewer).hostname != "dobuscadireta.imprensaoficial.com.br":
@@ -92,7 +94,8 @@ def recover(root, follow=False):
                 with db:
                     db.execute("INSERT OR REPLACE INTO gazette_records VALUES(?,?,?,?,?,?,?)", continue_row)
                 continue
-            source, candidates, excerpt = {}, [], None
+            source = {"sha": previous_sha, "pdf_url": previous_url, "fetched": previous_date}
+            candidates, excerpt = [], None
             try:
                 pages = get_publications(root, viewer)
                 candidates = [item for item, _ in pages]
@@ -108,6 +111,12 @@ def recover(root, follow=False):
             except (OSError, ValueError, http.client.HTTPException, subprocess.TimeoutExpired) as exc:
                 status = str(exc)
             with db:
+                if TRANSIENT_ERROR.search(status):
+                    db.execute("""INSERT INTO gazette_retries VALUES(?,1,unixepoch()+60)
+                        ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,
+                            retry_at=unixepoch()+min(86400,60*(1<<min(attempts,11)))""", (id_,))
+                else:
+                    db.execute("DELETE FROM gazette_retries WHERE id=?", (id_,))
                 if len(candidates) > 1:
                     db.execute("INSERT OR REPLACE INTO gazette_candidates VALUES(?,?)", (id_, json.dumps(candidates)))
                 db.execute("INSERT OR REPLACE INTO gazette_records VALUES(?,?,?,?,?,?,?)",
@@ -130,5 +139,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("directory", type=Path)
     cli.add_argument("--follow", action="store_true")
+    cli.add_argument("--act-id", help="Process one official idNorma")
     args = cli.parse_args()
-    recover(args.directory, args.follow)
+    recover(args.directory, args.follow, args.act_id)
