@@ -30,3 +30,19 @@ Ingests Brazilian Securities and Exchange Commission (CVM) normative acts (`juri
 Run `make -C overlay ingest SOURCE=cvm`. The target installs pypdf in its uv environment. The category landing pages highlight selected acts. The manifest queries the legislation search with all status filters and checks the number of distinct result rows against the published total for each category. A short result set fails discovery. Four workers fetch act records in inventory order.
 
 Set `JL_CACHE_DIR` to a persistent directory to reuse complete wrappers and attachments for 24 hours. Search indexes are fetched anew on each run. The parser tries whole-act attachments, prioritizing consolidated text, then DOCX, HTML and PDF. It retains the wrapper's identity and status and hashes the bytes supplying the articles. An attachment with an explicit operative decision can supply full text with an empty article list. A wrapper without extractable statutory text goes in the metadata bucket. An attachment retrieval failure with no successful full-text alternative goes in the failed bucket. Legacy binary Word files and image-only scans have no text extractor in this parser.
+
+### Publicações e anexos separados
+
+Com Poppler instalado, os comandos abaixo arquivam os PDFs vinculados pela CVM e
+auditam as publicações do inventário. O diretório de cache contém as páginas e
+os arquivos primários já adquiridos. Use um diretório de saída para cada geração.
+
+```sh
+python -m overlay.ingest.parsers.cvm.archive_annexes "$INVENTARIO" "$CACHE" "$ANEXOS"
+python -m overlay.ingest.parsers.cvm.annexes "$INVENTARIO" "$CACHE" "$SAIDA/reports/cvm-annexes.jsonl" --archive "$ANEXOS" --report-template "$RELATORIO_CVM"
+```
+
+Cada recibo identifica o ato e o arquivo primário pelo SHA-256. O manifesto dos
+anexos guarda a página da CVM, o vínculo publicado, o PDF original e o hash do
+texto extraído. Imagens, gráficos, notas e anexos ainda sem conciliação com
+o texto apresentado pelo leitor ficam pendentes no relatório.
