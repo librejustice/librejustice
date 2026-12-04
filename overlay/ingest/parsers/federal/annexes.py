@@ -68,7 +68,7 @@ def blob(archive, data):
 def official(url):
     parts = urlsplit(url)
     host = parts.hostname or ""
-    return parts.scheme == "https" and host.endswith((".gov.br", ".leg.br"))
+    return parts.scheme == "https" and host.endswith((".gov.br", ".leg.br", ".jus.br", ".mp.br"))
 
 
 def inspect(doc, cache, archive, fetch):
@@ -232,6 +232,8 @@ def main():
                     if "page" in asset:
                         article["source_page"] = asset["page"]
                         article["source_box_points"] = asset["box_points"]
+                    if "page_spans" in asset:
+                        article["source_page_spans"] = asset["page_spans"]
                     doc["articles"].append(article)
                     doc["text"] += "\n\n" + text
             out.write(json.dumps(doc, ensure_ascii=False) + "\n")

@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from .gazette_columns import extract as extract_columns
+
 
 def supplement(doc, archive, gaps, assets, fetch, blob, digest):
     registry = Path(__file__).with_name("reviewed") / "gazettes.json"
@@ -18,6 +20,12 @@ def supplement(doc, archive, gaps, assets, fetch, blob, digest):
             raise ValueError("reviewed_gazette_digest_changed")
         evidence = blob(archive, raw)
         for region in item["regions"]:
+            if "spans" in region:
+                text = extract_columns(path, region)
+                assets.append(dict(evidence, source_url=item["source_url"], role="gazette_annex",
+                                   media_type="application/pdf", label=region["label"], page_spans=region["spans"],
+                                   transcriptions=[blob(archive, text.encode())]))
+                continue
             x, y, width, height = map(str, region["box"])
             page = str(item["page"])
             output = subprocess.run(["pdftotext", "-layout", "-r", "72", "-f", page, "-l", page,
@@ -39,5 +47,6 @@ def supplement(doc, archive, gaps, assets, fetch, blob, digest):
             assets.append(fragment)
             gaps[:] = [g for g in gaps if g != {"reason":"referenced_annex_absent_after_signature",
                                                 "label":region["label"]}]
+        gaps[:] = [gap for gap in gaps if gap not in item.get("resolved_labels", [])]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         gaps.append({"reason": str(error), "source_url": item["source_url"]})

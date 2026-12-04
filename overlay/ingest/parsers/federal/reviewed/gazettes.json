@@ -5,8 +5,161 @@
     "sha256": "602b53300a477279d6565c89daab4caab50d5b7b4b6b1376aa790ed402954c27",
     "page": 23,
     "regions": [
-      {"label":"Anexo I a este Decreto", "box":[416,74,356,139], "required":["SUPLEMENTAÇÃO","0083 009W 0001","Compensação Previdenciária - Nacional","500.000.000"]},
-      {"label":"Anexo II a este Decreto", "box":[416,220,356,170], "required":["CANCELAMENTO","0083 0136 0001","Auxílio Doença Acidentário e Auxílio Reclusão","500.000.000"]}
+      {
+        "label": "Anexo I a este Decreto",
+        "box": [
+          416,
+          74,
+          356,
+          139
+        ],
+        "required": [
+          "SUPLEMENTAÇÃO",
+          "0083 009W 0001",
+          "Compensação Previdenciária - Nacional",
+          "500.000.000"
+        ]
+      },
+      {
+        "label": "Anexo II a este Decreto",
+        "box": [
+          416,
+          220,
+          356,
+          170
+        ],
+        "required": [
+          "CANCELAMENTO",
+          "0083 0136 0001",
+          "Auxílio Doença Acidentário e Auxílio Reclusão",
+          "500.000.000"
+        ]
+      }
+    ]
+  },
+  "urn:lex:br:federal:decreto:2014-11-03;seq-sf-2": {
+    "parent_sha256": "f5d97f19f74e35f59c3dcbc03b19ab6e84dc73782a1a59ceb87aa3fcb2c69344",
+    "source_url": "https://transparencia.mpf.mp.br/conteudo/diarios-e-boletins/diario-oficial-da-uniao-1/2014/dou1_2014_11_04.pdf",
+    "sha256": "029abe2067f56bac37ab31b757373b3c531339388409d9418a5d1da03e1c1899",
+    "resolved_labels": [
+      {
+        "reason": "publisher_placeholder",
+        "label": "<<TABELA>>"
+      }
+    ],
+    "regions": [
+      {
+        "label": "Anexo I",
+        "heading": "SUPLEMENTAÇÃO",
+        "tables": 311,
+        "total": 11272700674,
+        "spans": [
+          [
+            9,
+            9,
+            [
+              [
+                417,
+                784,
+                359,
+                88
+              ]
+            ]
+          ],
+          [
+            10,
+            64,
+            [
+              [
+                48,
+                72,
+                360,
+                800
+              ],
+              [
+                417,
+                72,
+                359,
+                800
+              ]
+            ]
+          ],
+          [
+            65,
+            65,
+            [
+              [
+                48,
+                72,
+                360,
+                800
+              ],
+              [
+                417,
+                72,
+                359,
+                675
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Anexo II",
+        "heading": "CANCELAMENTO",
+        "tables": 187,
+        "total": 11270376674,
+        "spans": [
+          [
+            65,
+            65,
+            [
+              [
+                417,
+                753,
+                359,
+                119
+              ]
+            ]
+          ],
+          [
+            66,
+            84,
+            [
+              [
+                48,
+                72,
+                360,
+                800
+              ],
+              [
+                417,
+                72,
+                359,
+                800
+              ]
+            ]
+          ],
+          [
+            85,
+            85,
+            [
+              [
+                48,
+                72,
+                360,
+                800
+              ],
+              [
+                417,
+                72,
+                359,
+                228
+              ]
+            ]
+          ]
+        ]
+      }
     ]
   }
 }
