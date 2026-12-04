@@ -431,3 +431,17 @@ def test_longer_subject_uses_specific_particulars_from_printed_act():
     body = "Dispõe sobre permuta de imóvel. Art. 1º Na Rua Coronel Lisboa por outro na Rua José Maria Lisboa."
     assert _printed_subject_witness(short, long, body)
     assert not _printed_subject_witness(short, long, body.replace("José Maria", "Afonso"))
+
+
+def test_signed_closing_and_catalogue_resolve_damaged_heading_year_only():
+    from overlay.ingest.parsers.sp_municipal.full_text import pdf_document
+    raw = ("LEI Nº 13.392 DE 17 DE JULHO DE 2007\nArt. 1º Fica instituído o exemplo.\n"
+           "Prefeitura Municipal de São Paulo, 17 de julho de 2002,\nO Prefeito,\nAssinatura.")
+    catalogue = {"catalogue_url": "https://www.saopaulo.sp.leg.br/exemplo"}
+    doc = pdf_document(ROW, MANIFEST, [raw], SOURCE, b"%PDF-", catalogue=catalogue)
+    assert doc["printed_signature"]["whole_page_heading_date"] == "2007-07-17"
+    assert doc["printed_signature"]["date"] == "2002-07-17"
+    with pytest.raises(ValueError, match="identity"):
+        pdf_document(ROW, MANIFEST, [raw.replace("13.392", "13.391")], SOURCE, b"%PDF-", catalogue=catalogue)
+    with pytest.raises(ValueError, match="identity"):
+        pdf_document(ROW, MANIFEST, [raw], SOURCE, b"%PDF-")
