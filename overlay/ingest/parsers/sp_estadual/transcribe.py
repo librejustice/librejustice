@@ -41,26 +41,54 @@ def ocr_pass(image, psm):
             "words": len(scores), "segmentation_mode": psm, "tsv": tsv}
 
 
+def ink_accounted_for(image, tsv):
+    """Require every source mark to lie inside a recognized word box."""
+    try:
+        from PIL import Image, ImageChops, ImageDraw
+        with Image.open(image) as source:
+            channels = source.convert("RGB").split()
+            grey = ImageChops.darker(ImageChops.darker(channels[0], channels[1]), channels[2])
+            # Off-white scan backgrounds are common. Require all visually distinct ink.
+            remaining = grey.point(lambda value: 255 if value < 235 else 0)
+    except (ImportError, OSError, ValueError):
+        return False
+    draw = ImageDraw.Draw(remaining)
+    for word in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+        if word.get("level") != "5" or not (word.get("text") or "").strip():
+            continue
+        x, y, w, h = (int(word[field]) for field in ("left", "top", "width", "height"))
+        if w > 0 and h > 0:
+            draw.rectangle((x - 1, y - 1, x + w, y + h), fill=0)
+    return remaining.getbbox() is None
+
+
 def ocr(image):
     if not shutil.which("tesseract"):
         raise ValueError("ocr_engine_unavailable")
     first = ocr_pass(image, 3)
     numbers = re.findall(r"\d[\d.,]*", first["text"])
-    if first["words"] >= 4 and first["confidence"] >= 90 and not numbers:
-        return first["text"]
     alternate = ocr_pass(image, 6)
     numeric_agreement = numbers == re.findall(r"\d[\d.,]*", alternate["text"])
     best = max((first, alternate), key=lambda p: (p["words"] >= 4, p["confidence"]))
-    if best["words"] >= 4 and best["confidence"] >= 90 and numeric_agreement:
+    if (min(p["words"] for p in (first, alternate)) >= 4
+            and min(p["confidence"] for p in (first, alternate)) >= 90 and numeric_agreement
+            and first["text"].split() == alternate["text"].split()
+            and all(ink_accounted_for(image, p["tsv"]) for p in (first, alternate))):
         return best["text"]
     raise TranscriptionReview({"language": "por", "passes": [first, alternate]})
 
 
-def extract(raw):
+def extract(raw, *, defer_pdf_ocr=False):
     """Return text and an extraction method; never skip an unreadable page."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         if not raw.startswith(b"%PDF-"):
+            from .budget_grid import read
+            grid = read(raw)
+            if grid is not None:
+                if grid["unknown_cells"]:
+                    raise TranscriptionReview({"language": "por", "budget_grid": grid, "passes": []})
+                return grid["text"], "publisher_budget_grid"
             image = root / "scan"
             image.write_bytes(raw)
             return ocr(image), "ocr_por"
@@ -93,6 +121,8 @@ def extract(raw):
                 raise ValueError("unreadable_pdf") from exc
         if not pages:
             raise ValueError("empty_pdf")
+        if defer_pdf_ocr and (raster_pages or any(not page.strip() for page in pages)):
+            raise ValueError("pdf_awaiting_transcription")
         method = "pdf_text"
         for i, page in enumerate(pages, 1):
             if i not in raster_pages and page.strip():

@@ -17,7 +17,7 @@ def reader_version():
     code = Path(__file__).parent
     digest = hashlib.sha256()
     for name in ("normalize.py", "alesp.py", "acquire.py", "assets.py", "transcribe.py",
-                 "office.py", "gazette.py", "result_cache.py"):
+                 "office.py", "gazette.py", "budget_grid.py", "budget-glyphs.json", "result_cache.py"):
         path = code / name
         if path.exists():
             digest.update(name.encode())
@@ -63,6 +63,6 @@ def read(path):
 
 
 def store(path, result, state):
-    if path and ("unavailable" not in state and "timed out" not in state):
+    if path and state != "pdf_awaiting_transcription" and "unavailable" not in state and "timed out" not in state:
         atomic_gzip(path, json.dumps([result, state], ensure_ascii=False, separators=(",", ":")).encode())
     return result, state

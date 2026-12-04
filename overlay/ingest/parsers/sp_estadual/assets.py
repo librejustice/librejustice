@@ -21,7 +21,7 @@ from .transcribe import extract, TranscriptionReview
 
 
 SCAN_REVISION = 4
-TRANSCRIPTION_REVISION = 2
+TRANSCRIPTION_REVISION = 4
 
 
 def asset_urls(raw, source):
