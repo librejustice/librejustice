@@ -113,3 +113,13 @@ def test_discovery_can_finish_before_any_annex_download(tmp_path):
     assets.process(tmp_path, workers=2, stage="discover")
     assert db.execute("SELECT url FROM source_assets").fetchone() == (url.replace("ato.html", "anexo.png"),)
     assert db.execute("SELECT COUNT(*) FROM archives").fetchone() == (0,)
+
+
+def test_old_empty_response_is_retried_after_the_publisher_restores_the_body(tmp_path):
+    url = "https://www.al.sp.gov.br/repositorio/legislacao/lei.html"
+    record = {"content": [{"idNorma": "1", "urlIntegraListaPesquisa": url}],
+              "number": 0, "totalPages": 1, "totalElements": 1}
+    db = discover(tmp_path, lambda _: json.dumps(record).encode())
+    with db:
+        db.execute("UPDATE acts SET state='error',error='Empty or oversized source response'")
+    assert acquire(tmp_path, db, fetch=lambda _: b"<html>restored</html>") == {"captured": 1}

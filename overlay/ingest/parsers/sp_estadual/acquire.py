@@ -19,7 +19,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 API = "https://baleg-api-prd.al.sp.gov.br"
 MAX_BYTES = 128 * 1024 * 1024
-TRANSIENT_ERROR = re.compile(r"timed out|temporar|connection|remote end|HTTP Error (?:429|5\d\d)|reset|incomplete", re.I)
+TRANSIENT_ERROR = re.compile(r"timed out|temporar|connection|remote end|HTTP Error (?:429|5\d\d)|reset|incomplete|empty (?:or oversized )?source response", re.I)
 
 
 _connections = threading.local()
@@ -55,8 +55,10 @@ def http_get(url, redirects=4):
             raise HTTPError(url, response.status, response.reason, response.headers, None)
         stream = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
         raw = stream.read(MAX_BYTES + 1)
-        if not raw or len(raw) > MAX_BYTES:
-            raise ValueError("Empty or oversized source response")
+        if not raw:
+            raise ConnectionError("Empty source response")
+        if len(raw) > MAX_BYTES:
+            raise ValueError("Oversized source response")
         return raw
     except Exception:
         conn.close()
