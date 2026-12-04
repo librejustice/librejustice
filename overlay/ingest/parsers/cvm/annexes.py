@@ -38,7 +38,7 @@ def annex_links(wrapper, source_url):
     return found
 
 
-def primary_gaps(source):
+def primary_gaps(source, published_text=None):
     if source.suffix.lower() == ".pdf":
         # Image objects can contain operative diagrams, signatures or letterhead.
         result = subprocess.run(["pdfimages", "-list", str(source)], check=True,
@@ -92,11 +92,26 @@ def primary_gaps(source):
             objects = {node.tag.rsplit("}", 1)[-1] for node in body.iter()}
             gaps = [{"reason": "word_body_object", "kind": kind}
                     for kind in sorted(objects & {"drawing", "pict", "object", "altChunk"})]
+            extracted = None
+            word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
             for part in ("word/footnotes.xml", "word/endnotes.xml"):
                 if part in zf.namelist():
                     tree = ElementTree.fromstring(zf.read(part))
                     if any(node.tag.endswith("}t") and (node.text or "").strip() for node in tree.iter()):
-                        gaps.append({"reason": "word_note_text_requires_reconciliation", "part": part})
+                        if published_text and extracted is None:
+                            extracted = cvm_sources.extract_text_from_docx_bytes(source.read_bytes())
+                        kind = "footnote" if part.endswith("/footnotes.xml") else "endnote"
+                        label = "nota de rodapé" if kind == "footnote" else "nota de fim"
+                        notes = [node for node in tree.findall(word + kind)
+                                 if any((text.text or "").strip() for text in node.iter(word + "t"))]
+                        covered = bool(notes) and extracted == published_text and all(
+                            f"[{label} {node.get(word + 'id')}: " in published_text for node in notes
+                        )
+                        if not covered:
+                            gaps.append({"reason": "word_note_text_requires_reconciliation", "part": part})
+                    if any(node.tag.rsplit("}", 1)[-1] in {"drawing", "pict", "object", "altChunk"}
+                           for node in tree.iter()):
+                        gaps.append({"reason": "word_note_object", "part": part})
             return gaps
     if source.suffix.lower() in {".htm", ".html"}:
         if re.search(rb"<(?:img|object|embed|iframe|svg)\b", source.read_bytes(), re.I):
@@ -111,7 +126,7 @@ def audit_doc(doc, cache, originals, attachments):
     key = hashlib.sha256(url.encode()).hexdigest()[:24]
     wrapper = cache / f"cvm_{key}.html"
     source = originals.get(digest)
-    gaps = primary_gaps(source) if source else [{"reason": "primary_bytes_missing"}]
+    gaps = primary_gaps(source, doc.get("text")) if source else [{"reason": "primary_bytes_missing"}]
     assets = []
     receipt = dict(id=doc["id"], publication_sha256=digest, assets=assets, gaps=gaps)
     if wrapper.is_file():

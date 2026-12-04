@@ -25,3 +25,13 @@ def test_referenced_note_stays_with_article(kind, label):
 def test_missing_note_is_reported():
     with pytest.raises(IncompleteInventoryError, match="footnote reference 2"):
         extract_text_from_docx_bytes(document("footnote", 2))
+
+
+def test_archive_audit_requires_note_in_published_text(tmp_path):
+    from overlay.ingest.parsers.cvm.annexes import primary_gaps
+
+    source = tmp_path / "act.docx"
+    data = document("footnote", 1)
+    source.write_bytes(data)
+    assert primary_gaps(source, "Art. 1.")[0]["reason"] == "word_note_text_requires_reconciliation"
+    assert primary_gaps(source, extract_text_from_docx_bytes(data)) == []
