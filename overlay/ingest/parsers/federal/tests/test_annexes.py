@@ -47,3 +47,12 @@ def test_detects_annex_referred_to_before_signature(tmp_path):
     receipt = audit(tmp_path, "", text)
     assert receipt["status"] == "unresolved"
     assert receipt["gaps"][0]["reason"] == "referenced_annex_absent_after_signature"
+
+
+def test_remote_material_is_pinned_for_offline_replay(tmp_path):
+    html = '<a href="https://www2.camara.leg.br/mapa.pdf">Mapa</a>'
+    first = audit(tmp_path, html, "Art. 1.")
+    ref, = (tmp_path / "references").glob("*.json")
+    assert ref.exists()
+    again = audit(tmp_path, html, "Art. 1.")
+    assert first == again

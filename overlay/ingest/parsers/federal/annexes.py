@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 import re
 import subprocess
 from .annex_text import extract
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.request import urlopen
 from xml.etree import ElementTree
 
@@ -108,9 +108,28 @@ def inspect(doc, cache, archive, fetch):
                 data = base64.b64decode(re.sub(r"\s", "", encoded), validate=True)
                 media = header[5:].split(";")[0]
             else:
+                parts = urlsplit(link)
+                if parts.scheme == "http" and parts.hostname in {"www2.camara.leg.br", "legis.senado.leg.br"}:
+                    link = urlunsplit(parts._replace(scheme="https"))
+                    item["source_url"] = link
                 if not official(link):
                     raise ValueError("unsupported_source")
-                data, media = fetch(link)
+                # The parent fingerprint scopes retries to the same published edition.
+                key = digest((doc["capture"]["sha256"] + "\n" + link).encode())
+                reference = archive / "references" / (key + ".json")
+                if reference.is_file():
+                    cached = json.loads(reference.read_text())
+                    data = (archive / cached["capture_path"]).read_bytes()
+                    if cached["source_url"] != link or digest(data) != cached["sha256"]:
+                        raise ValueError("linked_capture_digest_mismatch")
+                    media = cached["media_type"]
+                else:
+                    data, media = fetch(link)
+                    reference.parent.mkdir(parents=True, exist_ok=True)
+                    ref_data = dict(source_url=link, media_type=media, **blob(archive, data))
+                    with NamedTemporaryFile(dir=reference.parent, mode="w", delete=False) as handle:
+                        json.dump(ref_data, handle)
+                    Path(handle.name).replace(reference)
             if digest(data) in {SEAL, "3b55666043cb13efec43565bf2815ca8e64de431f96564f09ae4d6ec65eb43f2"}:
                 continue
             item.update(blob(archive, data), media_type=media)
