@@ -166,3 +166,11 @@ def test_deferred_pdf_outcome_cannot_poison_a_verified_normalization_cache(tmp_p
     key = tmp_path / "result.gz"
     result_cache.store(key, {"availability": "metadata_only"}, "pdf_awaiting_transcription")
     assert not key.exists()
+
+
+def test_signed_caption_split_across_markup_keeps_its_exact_number_and_date():
+    page = ('<html><body><div><span>LEI Nº 21,</span> <span>DE 1 DE FEVEREIRO</span> '
+            '<span>DE 2026</span></div><p>Artigo 1.º - Fica instituído o programa de preservação ambiental.</p></body></html>')
+    assert run(page)["availability"] == "full_text"
+    with pytest.raises(ValueError):
+        run(page.replace("Nº 21", "Nº 25"))

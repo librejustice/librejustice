@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from .acquire import database_path, linked_ficha
 from .alesp import parse_act_html
 from . import result_cache
+from .assembly_titles import unique_registrations, registered_caption
 
 
 def fold(text):
@@ -90,6 +91,7 @@ class ActBody(HTMLParser):
         super().__init__()
         self.inside_body = False
         self.first_visible = True
+        self.caption_fragments = []
         self.prose = []
         self.unlinked_text = []
         self.in_prose = False
@@ -108,7 +110,7 @@ class ActBody(HTMLParser):
         attr = dict(attrs)
         if tag == "body":
             self.inside_body = True
-        if not self.started and (tag == "h1" or (tag == "p" and "titulo" in attr.get("class", "").lower().split())):
+        if not self.started and (tag == "h1" or (tag == "p" and {"titulo", "tituloato", "atos"}.intersection(attr.get("class", "").lower().split()))):
             self.heading_tag = tag
             self.in_heading = self.started = True
         if tag in {"script", "style"}:
@@ -148,13 +150,19 @@ class ActBody(HTMLParser):
 
     def handle_data(self, data):
         if self.inside_body and not self.started and not self.skip and data.strip():
-            if self.first_visible and re.fullmatch(
-                r"(?:decreto(?:-lei)?|lei(?: complementar)?|resolucao|ato|decisao)\b.{2,100}\bde \d{4}[.;]?",
-                fold(data)
-            ):
-                self.started = True
-                self.heading.append(data)
-                return
+            if self.first_visible:
+                caption = " ".join([*self.caption_fragments, data.strip()])
+                folded = fold(caption)
+                if re.fullmatch(r"(?:decreto(?:-lei)?|lei|resolucao|ato|decisao)\b.{2,105}\b\d{4}[.;]?", folded):
+                    self.started = True
+                    self.heading.append(caption)
+                    return
+                if len(self.caption_fragments) < 3 and re.fullmatch(
+                    r"(?:decreto(?:[- ]lei| legislativo)?|lei(?: complementar)?|resolucao)\s+"
+                    r"n[.o° ]*\d[.\d-]*,?(?:\s+de\s+\d{1,2}\s+de\s+[a-z]+)?", folded
+                ):
+                    self.caption_fragments.append(data.strip())
+                    return
             self.first_visible = False
         if self.started and not self.skip:
             if self.anchor:
@@ -169,7 +177,7 @@ class ActBody(HTMLParser):
                     self.unlinked_text.append(data)
 
 
-def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None, catalog_subject=None):
+def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_number=None, catalog_subject=None, registered=False):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("source_digest_mismatch")
     method = "html"
@@ -194,6 +202,8 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
         ficha = linked_ficha(raw)
         printed = " ".join(body.heading)
         signed_identity = title_match(printed, base["doc_type"], catalog_number or base["number"], base["date"])
+        if not signed_identity and registered:
+            signed_identity = registered_caption(base, printed, "".join(body.unlinked_text), url)
         if not signed_identity and catalog_subject:
             signed_identity = unnumbered_identity(base, printed, "".join(body.body), catalog_subject)
         if (not body.complete or not body.heading or
@@ -236,7 +246,7 @@ def normalize(base, raw, url, digest, fetched, *, attachment_text=None, catalog_
                         "role": "consolidated_text" if consolidated else "original_text"}}
 
 
-def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=None):
+def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=None, registrations=None):
     if doc.get("availability") == "full_text":
         return doc, "previously_verified"
     row = db.execute("SELECT state,url,sha,fetched,listing FROM acts WHERE id=?",
@@ -264,6 +274,7 @@ def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=Non
     catalog = json.loads(listing or "{}")
     catalog_number = None
     catalog_subject = (unique_subjects or {}).get(doc["id_norma"]) if catalog.get("urlIntegraListaPesquisa") == url else None
+    registered = (doc["id_norma"] in (registrations or ()) and catalog.get("urlIntegraListaPesquisa") == url)
     suffix = str(catalog.get("dsComplementoNorma") or "").strip()
     if (base_number := doc["number"]) != "0" and re.fullmatch("[A-Za-z]+", suffix):
         if catalog.get("urlIntegraListaPesquisa") == url and str(catalog.get("nuNorma")) == base_number:
@@ -281,12 +292,12 @@ def recover(db, root, doc, *, has_assets, has_gazette=False, unique_subjects=Non
         if [source["url"] for source in sources] != asset_urls(raw, url):
             # A stale scan cannot cover newly discovered or reordered annexes.
             supplement, sources = None, []
-    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement, (catalog_number, catalog_subject))
+    cached = result_cache.cache_path(doc, url, digest, stamp, sources, supplement, (catalog_number, catalog_subject, registered))
     previous = result_cache.read(cached)
     if previous is not None:
         return previous
     try:
-        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement, catalog_number=catalog_number, catalog_subject=catalog_subject)
+        result = normalize(doc, raw, url, digest, stamp, attachment_text=supplement, catalog_number=catalog_number, catalog_subject=catalog_subject, registered=registered)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         doc = {**doc, "official_body_capture": {"url": url, "sha256": digest, "retrieved_at": stamp,
                                                    "file": f"blobs/{digest[:2]}/{digest}.gz",
@@ -307,8 +318,9 @@ def enriched(root, documents):
         db.execute("BEGIN")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         unique_subjects = unique_unnumbered_subjects(db)
+        registrations = unique_registrations(db)
         for doc in documents:
-            updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables, unique_subjects=unique_subjects)
+            updated, state = recover(db, root, doc, has_assets="archives" in tables, has_gazette="gazette_records" in tables, unique_subjects=unique_subjects, registrations=registrations)
             if state not in ("verified", "previously_verified"):
                 updated = {**updated, "acquisition_status": state}
             yield updated, state
