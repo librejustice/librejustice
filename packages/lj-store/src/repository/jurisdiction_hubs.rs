@@ -128,13 +128,15 @@ impl DecisionRepository<'_> {
         let n = self
             .conn
             .execute(
-                "
+                &format!(
+                    "
                 WITH fresh AS (
                     SELECT jurisdiction_code,
                            extract(year FROM date_lecture)::int AS year,
                            count(*) AS decision_count
                     FROM decisions
-                    WHERE deleted_at IS NULL AND kind = 'decision'
+                    WHERE deleted_at IS NULL AND kind = 'decision' AND jurisdiction_code IS NOT NULL
+                      AND {served}
                     GROUP BY 1, 2
                 ), stale AS (
                     DELETE FROM jurisdiction_year_counts c
@@ -151,6 +153,8 @@ impl DecisionRepository<'_> {
                 WHERE jurisdiction_year_counts.decision_count
                       <> excluded.decision_count
                 ",
+                    served = crate::held::served_in("seat_paths", crate::held::HELD_SEATS)
+                ),
                 &[],
             )
             .await?;
@@ -210,9 +214,10 @@ impl DecisionRepository<'_> {
                      WHERE {court} \
                        AND d.date_lecture >= make_date($2, 1, 1) \
                        AND d.date_lecture < make_date($2 + 1, 1, 1) \
-                       AND d.deleted_at IS NULL AND d.kind = 'decision' \
+                       AND d.deleted_at IS NULL AND d.kind = 'decision' AND {served} \
                      ORDER BY d.date_lecture DESC, d.id \
                      LIMIT $3 OFFSET $4",
+                    served = crate::held::served("d.seat_paths"),
                     summary = super::pick::summary("d", "$5"),
                     summary_lang = super::pick::summary_lang("d", "$5"),
                 ),
@@ -243,14 +248,17 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT extract(month FROM date_lecture)::int AS month, count(*), \
-                        max(date_lecture)::text \
-                 FROM decisions \
-                 WHERE jurisdiction_code = ANY($1) \
-                   AND date_lecture >= make_date($2, 1, 1) \
-                   AND date_lecture < make_date($2 + 1, 1, 1) \
-                   AND deleted_at IS NULL AND kind = 'decision' \
-                 GROUP BY 1 ORDER BY 1 DESC",
+                &format!(
+                    "SELECT extract(month FROM date_lecture)::int AS month, count(*), \
+                            max(date_lecture)::text \
+                     FROM decisions \
+                     WHERE jurisdiction_code = ANY($1) \
+                       AND date_lecture >= make_date($2, 1, 1) \
+                       AND date_lecture < make_date($2 + 1, 1, 1) \
+                       AND deleted_at IS NULL AND kind = 'decision' AND {served} \
+                     GROUP BY 1 ORDER BY 1 DESC",
+                    served = crate::held::served("seat_paths")
+                ),
                 &[&codes, &year],
             )
             .await?;

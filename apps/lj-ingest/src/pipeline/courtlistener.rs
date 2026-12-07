@@ -135,7 +135,7 @@ fn range(cluster: u64) -> u32 {
 /// Stages `snapshot` under `courtlistener/<snapshot>/`, a `limit` trial under `<snapshot>-limit<n>/`.
 pub async fn stage_courtlistener(snapshot: String, phase: Phase, limit: Option<u64>) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.cache()?;
     let base = match limit {
         Some(n) => format!("courtlistener/{snapshot}-limit{n}"),
         None => format!("courtlistener/{snapshot}"),

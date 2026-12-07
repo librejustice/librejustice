@@ -1,25 +1,36 @@
-//! The bucket: the files no query reads, kept in S3-compatible object storage. Every object is
+//! The buckets: the files no query reads, kept in S3-compatible object storage. The archive keeps
+//! what was read from a source, the cache what its source serves again. Every object is
 //! compressed: a format that compresses itself as it came, anything else by zstd under `.zst`.
 
+use std::path::Path as FsPath;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures::TryStreamExt;
 use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::path::Path;
-use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
+use object_store::signer::{SignedUrlOptions, Signer};
+use object_store::{ObjectStore, ObjectStoreExt, PutPayload, WriteMultipart};
 use percent_encoding::percent_decode_str;
+use quick_xml::events::Event;
+use quick_xml::Reader;
+use reqwest::Method;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub use object_store::{Error, Result};
 
 pub mod key;
 
-/// Where the bucket is, and the key that opens it.
+/// Where the buckets are, and the key that opens them.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub endpoint: String,
     pub region: String,
-    pub bucket: String,
+    /// The files as their sources served them, and what was read from them.
+    pub archive: String,
+    /// What a source serves again: stagings, rollback rows, bulk stocks.
+    pub cache: String,
     pub access_key_id: String,
     pub secret_access_key: String,
 }
@@ -27,19 +38,32 @@ pub struct Config {
 #[derive(Clone)]
 pub struct Bucket {
     store: Arc<AmazonS3>,
+    http: reqwest::Client,
 }
 
+/// A part of a file put by [`Bucket::put_file`]: S3 takes 10,000 parts at most, 640 GB.
+const PART: usize = 64 << 20;
+
 impl Bucket {
-    pub fn new(config: &Config) -> Result<Self> {
+    pub fn archive(config: &Config) -> Result<Self> {
+        Self::open(config, &config.archive)
+    }
+
+    pub fn cache(config: &Config) -> Result<Self> {
+        Self::open(config, &config.cache)
+    }
+
+    fn open(config: &Config, bucket: &str) -> Result<Self> {
         let store = AmazonS3Builder::new()
             .with_endpoint(&config.endpoint)
             .with_region(&config.region)
-            .with_bucket_name(&config.bucket)
+            .with_bucket_name(bucket)
             .with_access_key_id(&config.access_key_id)
             .with_secret_access_key(&config.secret_access_key)
             .build()?;
         Ok(Self {
             store: Arc::new(store),
+            http: reqwest::Client::new(),
         })
     }
 
@@ -131,13 +155,157 @@ impl Bucket {
         zstd::decode_all(&*packed).map(Some).map_err(io)
     }
 
-    /// Deletes the object at `key`, if there is one.
+    /// Deletes the object at `key`, if there is one. A versioned bucket keeps its versions.
     pub async fn delete(&self, key: &str) -> Result<()> {
         match self.store.delete(&Path::from(key)).await {
             Ok(()) | Err(Error::NotFound { .. }) => Ok(()),
             Err(e) => Err(e),
         }
     }
+
+    /// Deletes every version of the object at `key`, the current one and those a versioned
+    /// bucket keeps, and the markers of its deletes.
+    pub async fn delete_every_version(&self, key: &str) -> Result<()> {
+        let list = SignedUrlOptions::default().with_query([("versions", ""), ("prefix", key)]);
+        let xml = self
+            .signed(Method::GET, &Path::default(), &list)
+            .await?
+            .text()
+            .await;
+        let listing = parse_versions(&xml.map_err(http)?)?;
+        if listing.truncated {
+            return Err(refused(format!(
+                "{key}: more versions than one listing holds"
+            )));
+        }
+        let path = Path::from(key);
+        for (_, version) in listing.versions.iter().filter(|(k, _)| k == key) {
+            let one = SignedUrlOptions::default().with_query([("versionId", version.as_str())]);
+            self.signed(Method::DELETE, &path, &one).await?;
+        }
+        Ok(())
+    }
+
+    async fn signed(
+        &self,
+        method: Method,
+        path: &Path,
+        options: &SignedUrlOptions,
+    ) -> Result<reqwest::Response> {
+        let url = self
+            .store
+            .signed_url_opts(method.clone(), path, Duration::from_secs(300), options)
+            .await?;
+        self.http
+            .request(method, url)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(http)
+    }
+
+    /// Puts the file at `path`, read in parts, which [`compressed`] must hold.
+    pub async fn put_file(&self, key: &str, path: &FsPath) -> Result<()> {
+        let mut file = tokio::fs::File::open(path).await.map_err(io)?;
+        let mut head = [0u8; 8];
+        let n = file.read(&mut head).await.map_err(io)?;
+        if !compressed(&head[..n]) {
+            return Err(refused(format!(
+                "{key}: {} is neither zstd nor a format that compresses itself",
+                path.display()
+            )));
+        }
+        let upload = self.store.put_multipart(&Path::from(key)).await?;
+        let mut writer = WriteMultipart::new_with_chunk_size(upload, PART);
+        writer.write(&head[..n]);
+        let mut buf = vec![0u8; 8 << 20];
+        loop {
+            let n = file.read(&mut buf).await.map_err(io)?;
+            if n == 0 {
+                break;
+            }
+            writer.wait_for_capacity(4).await?;
+            writer.write(&buf[..n]);
+        }
+        writer.finish().await.map(drop)
+    }
+
+    /// Writes the object at `key` to `path`, through a file beside it renamed once whole; `false`
+    /// when there is none.
+    pub async fn get_file(&self, key: &str, path: &FsPath) -> Result<bool> {
+        let object = match self.store.get(&Path::from(key)).await {
+            Ok(object) => object,
+            Err(Error::NotFound { .. }) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let part = path.with_extension("part");
+        let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
+        let mut stream = object.into_stream();
+        while let Some(chunk) = stream.try_next().await? {
+            file.write_all(&chunk).await.map_err(io)?;
+        }
+        file.sync_all().await.map_err(io)?;
+        tokio::fs::rename(&part, path).await.map_err(io)?;
+        Ok(true)
+    }
+
+    /// The size of the object at `key`, `None` when there is none.
+    pub async fn size(&self, key: &str) -> Result<Option<u64>> {
+        match self.store.head(&Path::from(key)).await {
+            Ok(meta) => Ok(Some(meta.size)),
+            Err(Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+struct Versions {
+    /// Each version and delete marker, as its key and its id.
+    versions: Vec<(String, String)>,
+    truncated: bool,
+}
+
+fn parse_versions(xml: &str) -> Result<Versions> {
+    let mut reader = Reader::from_str(xml);
+    let (mut versions, mut truncated) = (Vec::new(), false);
+    let (mut field, mut key, mut id) = (Vec::new(), String::new(), String::new());
+    loop {
+        match reader
+            .read_event()
+            .map_err(|e| refused(format!("versions listing: {e}")))?
+        {
+            Event::Start(e) => field = e.local_name().as_ref().to_vec(),
+            Event::Text(t) => {
+                let text = t
+                    .decode()
+                    .map_err(|e| refused(format!("versions listing: {e}")))?;
+                match field.as_slice() {
+                    b"Key" => key.push_str(&text),
+                    b"VersionId" => id.push_str(&text),
+                    b"IsTruncated" => truncated = text.trim() == "true",
+                    _ => {}
+                }
+            }
+            Event::GeneralRef(r) if field.as_slice() == b"Key" => {
+                let entity = format!("&{};", String::from_utf8_lossy(r.as_ref()));
+                let text = quick_xml::escape::unescape(&entity)
+                    .map_err(|e| refused(format!("versions listing: {e}")))?;
+                key.push_str(&text);
+            }
+            Event::End(e) => {
+                if matches!(e.local_name().as_ref(), b"Version" | b"DeleteMarker") {
+                    versions.push((std::mem::take(&mut key), std::mem::take(&mut id)));
+                }
+                field.clear();
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    Ok(Versions {
+        versions,
+        truncated,
+    })
 }
 
 const ZST: &str = ".zst";
@@ -164,6 +332,13 @@ fn refused(why: String) -> Error {
     }
 }
 
+fn http(e: reqwest::Error) -> Error {
+    Error::Generic {
+        store: "lj-bucket",
+        source: Box::new(e),
+    }
+}
+
 fn io(e: std::io::Error) -> Error {
     Error::Generic {
         store: "lj-bucket",
@@ -173,7 +348,28 @@ fn io(e: std::io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::compressed;
+    use super::{compressed, parse_versions};
+
+    #[test]
+    fn a_versions_listing_gives_each_version_and_delete_marker_by_its_key() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Name>librejustice</Name><Prefix>amf/a&amp;b.pdf</Prefix><IsTruncated>false</IsTruncated>
+  <Version><Key>amf/a&amp;b.pdf</Key><VersionId>v2</VersionId><IsLatest>false</IsLatest><Owner><ID>o</ID></Owner></Version>
+  <DeleteMarker><Key>amf/a&amp;b.pdf</Key><VersionId>m1</VersionId><IsLatest>true</IsLatest></DeleteMarker>
+  <Version><Key>amf/a&amp;b.pdf.ocr.json.zst</Key><VersionId>null</VersionId></Version>
+</ListVersionsResult>"#;
+        let listing = parse_versions(xml).unwrap();
+        assert!(!listing.truncated);
+        assert_eq!(
+            listing.versions,
+            [
+                ("amf/a&b.pdf".to_string(), "v2".to_string()),
+                ("amf/a&b.pdf".to_string(), "m1".to_string()),
+                ("amf/a&b.pdf.ocr.json.zst".to_string(), "null".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn the_formats_the_bucket_holds_are_compressed_and_text_a_word_97_file_or_a_tar_is_not() {

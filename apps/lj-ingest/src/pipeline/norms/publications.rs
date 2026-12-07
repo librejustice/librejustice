@@ -1,6 +1,8 @@
 //! The journal publications of the acts a consolidation is read for: the RO acts of a Swiss
 //! federal act, the Moniteur publication of a Belgian act Justel lists.
 
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use lj_sources::fedlex::CompilationAct;
@@ -14,6 +16,17 @@ pub(super) const RO: Edition = Edition {
     status: "authentic",
 };
 const ERRATUM: [&str; 2] = ["6", "13"];
+
+/// The first publication of each text, rows and facts apart: a batch upserts each text once.
+pub(super) fn first_per_text(
+    publications: impl IntoIterator<Item = (PublicationRow, Value)>,
+) -> (Vec<PublicationRow>, Vec<Value>) {
+    let mut seen = HashSet::new();
+    publications
+        .into_iter()
+        .filter(|(row, _)| seen.insert(row.text_uid.clone()))
+        .unzip()
+}
 
 /// The visit an act's RO acts are kept under.
 pub(super) fn compilation_item(key: &str) -> String {

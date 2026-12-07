@@ -119,6 +119,12 @@ pub fn jurisdiction_ref(
             "cada".to_string(),
             Some("Commission d'accès aux documents administratifs".to_string()),
         ),
+        "ARCOM" | "CRE" | "ARCEP" | "ART" | "ACPR" | "ANJ" | "CNESER" | "CSE" => {
+            let court = lj_parse::journal_ruling::COURTS
+                .iter()
+                .find(|c| Some(c.label) == jurisdiction_name)?;
+            (court.code.to_string(), Some(court.label.to_string()))
+        }
         "CCOMPTES" | "CAF" | "CRTC" | "CDBF" => {
             let court = lj_parse::financial_court_of(jurisdiction_type, jurisdiction_name?)?;
             (court.code, Some(court.label))

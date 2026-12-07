@@ -3,10 +3,14 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
+use pgvector::Vector;
 
-use super::referential::ARTICLE_RRF_K;
+use super::referential::{ARTICLE_RRF_K, NORM_VECTOR_PROBES};
 use super::DecisionRepository;
 use crate::error::Result;
+
+/// Pieces the passages' vector leg reads before it keeps one per passage, as the norms' leg.
+const PASSAGE_VECTOR_FETCH: i64 = 300;
 
 pub struct ParliamentDossierRow {
     pub uid: String,
@@ -731,13 +735,36 @@ impl DecisionRepository<'_> {
         }))
     }
 
-    /// The passages `query` finds in their text or heading, best first, `limit` of them at most, a
-    /// heading with no text of its own left out.
+    /// The passages `query` finds in their text or heading, fused by RRF with those nearest its
+    /// vector `query_vec`, best first, `limit` at most, a heading with no text of its own left out.
     pub async fn search_parliament_passages(
         &self,
         query: &str,
+        query_vec: Option<&[f32]>,
         limit: i64,
     ) -> Result<Vec<ParliamentPassageHit>> {
+        let served = "JOIN parliament_passage p ON p.id = l.id
+                      JOIN parliament_document d ON d.uid = p.document_uid
+                      WHERE d.slug IS NOT NULL AND p.text <> ''";
+        let (nearest, nearest_ranks) = match query_vec {
+            Some(_) => (
+                format!(
+                    ",
+                 pieces AS (
+                     SELECT v.passage_id AS id,
+                            v.embedding <=> quantize_to_rabitq4($3::vector)::rabitq4(512) AS distance
+                     FROM parliament_passage_vector v
+                     ORDER BY distance LIMIT {PASSAGE_VECTOR_FETCH}),
+                 nearest AS (
+                     SELECT l.id, row_number() OVER (ORDER BY l.distance, l.id) AS r
+                     FROM (SELECT id, min(distance) AS distance FROM pieces GROUP BY id) l
+                     {served}
+                     ORDER BY r LIMIT $2)"
+                ),
+                " UNION ALL SELECT id, r FROM nearest",
+            ),
+            None => (String::new(), ""),
+        };
         let sql = format!(
             "WITH top AS (
                      SELECT p.id, paradedb.score(p.id) AS score
@@ -746,19 +773,46 @@ impl DecisionRepository<'_> {
                          paradedb.match('text', $1),
                          paradedb.match('heading', $1)])
                      ORDER BY paradedb.score(p.id) DESC
+                     LIMIT $2),
+                 lexical AS (
+                     SELECT l.id, row_number() OVER (ORDER BY l.score DESC, l.id) AS r
+                     FROM top l
+                     {served}){nearest},
+                 fused AS (
+                     SELECT id, sum(1.0 / ({ARTICLE_RRF_K} + r))::float4 AS score
+                     FROM (SELECT id, r FROM lexical{nearest_ranks}) l
+                     GROUP BY id
+                     ORDER BY score DESC, id
                      LIMIT $2)
-                 SELECT d.slug, d.chamber, d.kind, d.number, d.session, d.legislature, d.title,
-                        p.rank, p.label, p.heading, p.text, p.dated,
-                        (1.0 / ({ARTICLE_RRF_K} + row_number() OVER (ORDER BY top.score DESC, p.id)))::float4,
-                        x.title
-                 FROM top
-                 JOIN parliament_passage p ON p.id = top.id
-                 JOIN parliament_document d ON d.uid = p.document_uid
-                 LEFT JOIN parliament_dossier x ON x.uid = d.dossier_uid
-                 WHERE d.slug IS NOT NULL AND p.text <> ''
-                 ORDER BY top.score DESC, p.id"
+             SELECT d.slug, d.chamber, d.kind, d.number, d.session, d.legislature, d.title,
+                    p.rank, p.label, p.heading, p.text, p.dated, f.score, x.title
+             FROM fused f
+             JOIN parliament_passage p ON p.id = f.id
+             JOIN parliament_document d ON d.uid = p.document_uid
+             LEFT JOIN parliament_dossier x ON x.uid = d.dossier_uid
+             ORDER BY f.score DESC, p.id"
         );
-        let rows = self.conn.query(&sql, &[&query, &limit]).await?;
+        let rows = match query_vec {
+            None => self.conn.query(&sql, &[&query, &limit]).await?,
+            Some(v) => {
+                let v = Vector::from(v.to_vec());
+                self.conn
+                    .batch_execute(&format!(
+                        "BEGIN; SET LOCAL vchordrq.probes = {NORM_VECTOR_PROBES}"
+                    ))
+                    .await?;
+                match self.conn.query(&sql, &[&query, &limit, &v]).await {
+                    Ok(rows) => {
+                        self.conn.batch_execute("COMMIT").await?;
+                        rows
+                    }
+                    Err(e) => {
+                        let _ = self.conn.batch_execute("ROLLBACK").await;
+                        return Err(e.into());
+                    }
+                }
+            }
+        };
         Ok(rows
             .iter()
             .map(|r| ParliamentPassageHit {

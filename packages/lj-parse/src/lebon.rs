@@ -236,6 +236,8 @@ struct Tail {
     formation: Option<String>,
     numbers: Vec<String>,
     name: Option<String>,
+    /// A name of short words, `Gy`, `Le Do`, the text alone tells from an OCR fragment.
+    short: Option<String>,
 }
 
 /// The part of the volume a view belongs to, read from its running head.
@@ -295,7 +297,7 @@ pub fn lebon_decisions(views: &[LebonView], year: i16) -> Vec<LebonDecision> {
         starts.push(flat.len());
         if current != Part::Comptes {
             if year < 1848 {
-                flat.push_str(&old_era_text(&v.text));
+                flat.push_str(&old_era_text(&v.text, year));
             } else {
                 flat.push_str(&v.text);
             }
@@ -388,7 +390,11 @@ pub fn lebon_decisions(views: &[LebonView], year: i16) -> Vec<LebonDecision> {
                     _ => h.tail.numbers.iter().map(|n| court.docket(n)).collect(),
                 },
                 formation: h.tail.formation.clone().filter(|_| court == LebonCourt::Ce),
-                name: h.tail.name.clone(),
+                name: h
+                    .tail
+                    .name
+                    .clone()
+                    .or_else(|| h.tail.short.as_deref().and_then(|s| named_in_text(body, s))),
                 abstract_text: NEXT_CASE
                     .replace(flat[opens[i]..h.start].trim(), "")
                     .into_owned(),
@@ -399,6 +405,20 @@ pub fn lebon_decisions(views: &[LebonView], year: i16) -> Vec<LebonDecision> {
             }
         })
         .collect()
+}
+
+/// A head of short words, `Gy`, `Le Do`, `Or th`, names the party the text calls by them after a
+/// civility, `le sieur Gy`, `le sieur Henri Orth`, in the text's spelling.
+fn named_in_text(body: &str, short: &str) -> Option<String> {
+    let words: Vec<String> = short.split_whitespace().map(regex::escape).collect();
+    let called = Regex::new(&format!(
+        r"(?i:\b(?:sieurs?|dames?|demoiselles?|veuve))\s+(?:\p{{Lu}}\p{{Ll}}+\s+)?({})(?:[^\p{{L}}]|$)",
+        words.join(r"\s*")
+    ))
+    .expect("regex");
+    called
+        .captures(body)
+        .map(|c| c[1].split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// Where the next decision opens in `gap`: after the last bracketed dispositive or 1848's counsel
@@ -538,6 +558,8 @@ fn tail(rest: &str) -> Option<Tail> {
         LazyLock::new(|| Regex::new(r"^[\dS]{1,3}(?:[.,]\s?[\dS]{3})+").expect("regex"));
     static AGAINST: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?:^|[\s,])c\.?\s*$").expect("regex"));
+    static SHORT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\p{Lu}\p{Ll}?(?:\s\p{L}{1,2})*$").expect("regex"));
     static SPENT_DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"(?i)^(?:{MONTH}\s*)?1[89]\S{{2}}$")).expect("regex")
     });
@@ -549,16 +571,15 @@ fn tail(rest: &str) -> Option<Tail> {
             continue;
         }
         if t.name.is_none() && t.numbers.is_empty() {
-            match bench(&s) {
-                Some((Bench::Chamber, _)) => return None,
-                Some((Bench::Formation(f), used)) => {
-                    t.formation = t.formation.or(f);
-                    s = trim(&s[used..]);
-                    if s.is_empty() {
-                        continue;
-                    }
+            while let Some((read, used)) = bench(&s) {
+                match read {
+                    Bench::Chamber => return None,
+                    Bench::Formation(f) => t.formation = t.formation.or(f),
                 }
-                None => {}
+                s = trim(&s[used..]);
+            }
+            if s.is_empty() {
+                continue;
             }
         }
         if t.numbers.is_empty() {
@@ -595,7 +616,12 @@ fn tail(rest: &str) -> Option<Tail> {
             .find_iter(&s)
             .map(|m| m.start())
             .find(|&i| !AGAINST.is_match(&s[..i]));
-        t.name = name(&s[..bench_at.unwrap_or(s.len())]);
+        let n = name(&s[..bench_at.unwrap_or(s.len())]);
+        if lebon_names_a_party(&n) {
+            t.name = Some(n.chars().take(300).collect());
+        } else if t.short.is_none() && SHORT.is_match(&n) {
+            t.short = Some(n);
+        }
         if t.name.is_some() || bench_at.is_some() {
             break;
         }
@@ -605,7 +631,7 @@ fn tail(rest: &str) -> Option<Tail> {
 
 /// The parties' name on one line, less the damaged numbers or year before it and a trailing note
 /// call.
-fn name(raw: &str) -> Option<String> {
+fn name(raw: &str) -> String {
     static YEAR: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^1[89][\dSsiIlO]{1,2}\.?").expect("regex"));
     static LEAD: LazyLock<Regex> =
@@ -626,8 +652,45 @@ fn name(raw: &str) -> Option<String> {
         }
         None => n,
     };
-    let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
-    (n.chars().filter(|c| c.is_alphabetic()).count() >= 2).then(|| n.chars().take(300).collect())
+    n.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a head's name holds a word of a party's name: three letters or more, and not a formation's the OCR damaged past `bench` (`lr" s-sect. spéc`, `Seçt. spéç`,
+/// `spéchle`) nor a fragment (`AU`, `El`). As the head writes them, an initialism (`S. N. C. F`)
+/// and an election with its place (`El. de Fa`, `El. d'Ax`) name a party too.
+fn lebon_names_a_party(name: &str) -> bool {
+    static FORMATION_WORD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:s[eéo][ce][tl]\S*|section|cont|contentieux|temp|temporaire|sp[ée][ce]|sp[ée]cia[il]e?s?|ass|assembl[ée]e|pl[ée]n|pl[ée]ni[èe]re|publ|publique|r[ée]unies|chambre)$")
+            .expect("regex")
+    });
+    // The OCR glues letters to an accented `spéc`, where a party's `Spec` carries none: `Specque`.
+    static GLUED_SPEC: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^sp[éè]\p{L}").expect("regex"));
+    // `Sous` alone is a party's name, the sieur Sous.
+    static SUBSECTION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bsous\W*s[eéo][ce][tl]").expect("regex"));
+    static INITIALISM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\p{Lu}\.(?:\s?\p{Lu}\.){1,}\s?\p{Lu}\.?$").expect("regex"));
+    static ELECTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[EÉ]l\.\s*(?:de\s+la\s+|de\s+l['’]|de\s+|du\s+|des\s+|d['’])\p{Lu}[\p{L}'’ -]*\p{L}$")
+            .expect("regex")
+    });
+    let glued: Vec<String> = name
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| GLUED_SPEC.is_match(w))
+        .map(lj_fold::fold)
+        .collect();
+    let folded = lj_fold::fold(name);
+    SUBSECTION
+        .replace_all(&folded, " ")
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| {
+            w.chars().count() >= 3 && !FORMATION_WORD.is_match(w) && !glued.iter().any(|g| g == w)
+        })
+        // `C. S. C. P.`, the pensions commission, read `G. S. C. P` by the OCR too.
+        || (INITIALISM.is_match(name)
+            && folded.chars().any(|c| c.is_alphabetic() && !"csgpi".contains(c)))
+        || ELECTION.is_match(name)
 }
 
 enum Bench {
@@ -680,6 +743,11 @@ fn bench(s: &str) -> Option<(Bench, usize)> {
         Regex::new(r"(?i)^(?:\d{1,2}\s*\S{0,3}\s*)?(?:s(?:ous)?\.?\s*-?\s*)?s[eéo][ce][tl]\S*\s+(?:temp\S*(?:\s+(?:du\s+)?cont\S*)?|sp[ée][ce]\S*(?:\s+pl[ée]n\S*)?(?:,?\s+si[ée]geant\s+en\s+s[ée]ance\s+publique)?)")
             .expect("regex")
     });
+    // What a formation carries after it: `Sect. Cont.`, `1re s.-sect. temp.`, `Sect. spéc.`.
+    static QUALIFIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:du\s+)?(?:cont(?:entieux)?|temp(?:oraire)?|sp[ée]c(?:iale)?|pl[ée]n(?:i[èe]re)?|publ(?:ique)?)\b")
+            .expect("regex")
+    });
     let formation = |m: regex::Match<'_>, f: Option<String>| Some((Bench::Formation(f), m.end()));
     if let Some(m) = TEMPORARY.find(s) {
         return formation(m, None);
@@ -711,13 +779,18 @@ fn bench(s: &str) -> Option<(Bench, usize)> {
         let f = format!("{} sous-section", ordinal(&c[1]));
         return formation(c.get(0).expect("match"), Some(f));
     }
-    UNREAD.find(s).and_then(|m| formation(m, None))
+    UNREAD
+        .find(s)
+        .or_else(|| QUALIFIER.find(s))
+        .and_then(|m| formation(m, None))
 }
 
 /// Before 1848 the Recueil sets old-style figures, which the OCR reads as letters: `48g4`, `3o`,
 /// `i5`, `1S21`, `Io,544`. A word holding a digit and only such letters is read back as figures,
 /// and the marks the OCR strews around a head's dashes, `-^-`, `\u{2014}:`, `- \u{2014}`, are dropped.
-fn old_era_text(text: &str) -> String {
+/// A year after a month and past the volume's next one takes back the 3 its 5 stands for, when that
+/// brings it within the volume: `19 juillet 1853` in the volume of 1836.
+fn old_era_text(text: &str, year: i16) -> String {
     static FIGURES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
             r"\b[\doOilIgyî]*\d[\doOilIgyî]*\b|\b1S\d\d\b|\b(?P<day>[oilIgy]{{1,2}})(?P<month>\s*{MONTH})|\((?P<thousands>[oOilIî]{{1,2}})(?P<rest>[,.]\s?\d)"
@@ -748,8 +821,35 @@ fn old_era_text(text: &str) -> String {
             _ => figures(&c[0]),
         }
     });
+    static DATED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"(?i)\b(?P<m>{MONTH}\s+)(?P<y>18\d\d)\b")).expect("regex")
+    });
     let read = DOUBLE_OPEN.replace_all(&read, "(");
-    DASH_NOISE.replace_all(&read, "\u{2014}").into_owned()
+    let read = DASH_NOISE.replace_all(&read, "\u{2014}");
+    DATED
+        .replace_all(&read, |c: &regex::Captures<'_>| {
+            let printed = &c["y"];
+            let back = |at: &[usize]| {
+                at.iter().all(|&i| printed.as_bytes()[i] == b'5').then(|| {
+                    let mut y = printed.to_string();
+                    for &i in at {
+                        y.replace_range(i..=i, "3");
+                    }
+                    y
+                })
+            };
+            let within = |y: &str| y.parse::<i16>().is_ok_and(|y| y <= year + 1);
+            let read_back = if within(printed) {
+                None
+            } else {
+                [&[2][..], &[3], &[2, 3]]
+                    .into_iter()
+                    .filter_map(back)
+                    .find(|y| within(y))
+            };
+            format!("{}{}", &c["m"], read_back.as_deref().unwrap_or(printed))
+        })
+        .into_owned()
 }
 
 fn split_numbers(raw: &str) -> Vec<String> {
@@ -1181,6 +1281,149 @@ mod tests {
     }
 
     #[test]
+    fn a_qualified_or_damaged_formation_and_a_fragment_are_no_name() {
+        let views = vec![view(
+            "5",
+            "",
+            "(13 févr.\u{2014} Sect. Cont. \u{2014} 24,617. El. de Cayenne (Guyane).- MM. de Tinguy du Pouët, rapp.) Vu.\n\
+             (11 janv. \u{2014} lre s.-sect. temp. \u{2014} 20,519 et 20,520. Ville de Lyon c. Sieur Mourdon. \u{2014} MM. Basset, rapp.) Vu.\n\
+             (17 févr. -- Sect.spéc, \u{2014} 90.071, Elections du canton de Groisilles. \u{2014} MM.Hua, rapp.) Vu.\n\
+             (7 janv.-Sect. temp. 2° s.-sect. \u{2014} 97,826. Compagnie de Lyon. -MM. Delesseux, rapp.) Vu.\n\
+             (3 juill. -^ 8e s.-sect. \u{2014} Sieur X... \u{2014} MM. Ripert, rapp.) Vu.\n\
+             (25,495. \u{2014} 18 mai. \u{2014} AU. \u{2014} M. Lemarié, rapp.) Vu.\n\
+             (51,540.-9 mai. Sous.-MM. Roussigné, rap.; Ch. Robert, c. du g.) Vu.\n\
+             (4 mars. \u{2014} Sous-seet. spéc. \u{2014} Cont. \u{2014} M. Basset, rapp.) Vu.",
+        )];
+        let got: Vec<_> = lebon_decisions(&views, 1848)
+            .into_iter()
+            .map(|d| (d.date, d.numbers.join(","), d.formation, d.name))
+            .collect();
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(
+            got,
+            [
+                (
+                    "1848-02-13".into(),
+                    "24617".into(),
+                    s("Section"),
+                    s("El. de Cayenne (Guyane)")
+                ),
+                (
+                    "1848-01-11".into(),
+                    "20519,20520".into(),
+                    s("1re sous-section"),
+                    s("Ville de Lyon c. Sieur Mourdon")
+                ),
+                (
+                    "1848-02-17".into(),
+                    "90071".into(),
+                    s("Section"),
+                    s("Elections du canton de Groisilles")
+                ),
+                (
+                    "1848-01-07".into(),
+                    "97826".into(),
+                    s("2e sous-section"),
+                    s("Compagnie de Lyon")
+                ),
+                ("1848-07-03".into(), "".into(), None, s("Sieur X")),
+                ("1848-05-18".into(), "25495".into(), None, None),
+                ("1848-05-09".into(), "51540".into(), None, s("Sous")),
+                ("1848-03-04".into(), "".into(), None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_accent_the_ocr_misread_names_a_party_under_the_rule_its_plain_letters_do() {
+        let names = [
+            "cont",
+            "lr s sect spec",
+            "e et 8 e s sect reunies",
+            "l sous sect spec",
+            "mi",
+            "Seçt. spéç",
+            "du Cônt",
+            "e sôus-seel",
+            "sous",
+            "tery",
+            "el de cayenne guyane",
+        ];
+        assert_eq!(
+            names.map(lebon_names_a_party),
+            [false, false, false, false, false, false, false, false, true, true, true]
+        );
+    }
+
+    #[test]
+    fn an_initialism_an_election_and_a_name_opening_on_spec_name_a_party_but_a_glued_spec_or_the_pensions_commission_does_not(
+    ) {
+        let names = [
+            "Specque",
+            "Spechhalm",
+            "S. N. C. F",
+            "El. de Fa",
+            "El. d'Ax",
+        ];
+        let no_names = [
+            "lr» s-sect. spéchle",
+            "Sect. spéc. Cont",
+            "C. S. G. P",
+            "Ç.S.C.P",
+            "El. de la Ta&Ze",
+            "El. de Lo?my",
+            "El. de I",
+            "Gy",
+        ];
+        assert!(names.into_iter().all(lebon_names_a_party));
+        assert!(!no_names.into_iter().any(lebon_names_a_party));
+    }
+
+    #[test]
+    fn a_head_of_short_words_names_the_party_the_text_calls_by_them_and_an_ocr_fragment_no_one() {
+        let named = |year: i16, head: &str| {
+            let views = vec![view("1", "", &format!("{head} (Rejet).\n"))];
+            lebon_decisions(&views, year)
+                .into_iter()
+                .map(|d| d.name)
+                .collect::<Vec<_>>()
+        };
+        let s = |n: &str| vec![Some(n.to_string())];
+        assert_eq!(
+            named(1854, "(25,167. \u{2014} 9 mars. \u{2014} Gy. \u{2014} M. Marbeau, rapp. \u{2014} M. deForcade, c. du g.) Le sieur Gy est propri\u{e9}taire, dans la commune de Joinville."),
+            s("Gy")
+        );
+        assert_eq!(
+            named(1854, "(25,797.-51 mai.\u{2014}Le Do. \u{2014}M. Lcmari\u{e9}, rapp.\u{2014} M. du Martroy, c.dug.) Vu la requ\u{ea}te du sieur Le Do, enregistr\u{e9}e au secr\u{e9}tariat."),
+            s("Le Do")
+        );
+        assert_eq!(
+            named(1851, "(20,823. \u{2014} 4 janvier 1851.\u{2014} Or th.) Le sieur Henri Orth, adjudicataire de la fourniture des mat\u{e9}riaux."),
+            s("Orth")
+        );
+        assert_eq!(
+            named(1919, "(5 nov. \u{2014} 49.631. 49.632. Specque. \u{2014} MM. Porche, rapp.; Riperl, c. du g.). Vu la requ\u{ea}te pr\u{e9}sent\u{e9}e pour le sieur Specque, entrepreneur de peinture."),
+            s("Specque")
+        );
+        assert_eq!(
+            named(1942, "(15 juin. \u{2014} 8e s.-sect. \u{2014} 65.145. S. N. C. F. MM. Mottin, rapp.; Letourneur, c. du g.). VU LA REQUETE pr\u{e9}sent\u{e9}e par la Soci\u{e9}t\u{e9} nationale des Chemins de fer fran\u{e7}ais."),
+            s("S. N. C. F")
+        );
+        assert_eq!(
+            named(1889, "(71,684.-8 juin. El. de Fa.-MM. Roume, rap.; Le Vavasseur de Pr\u{e9}court, c. du g.) (Recours des sieurs Moulis et autres ; Aude ; \u{e9}lections du 6 mai 1888)."),
+            s("El. de Fa")
+        );
+        for (year, head) in [
+            (1883, "(58,132.-5 janvier. Mi-MM. Simon, rap.; Le Vavasseur de Pr\u{e9}court, c. du g.) (Recours du sieur Asti\u{e9} contre un arr\u{ea}t\u{e9} du 23 d\u{e9}c. 1880)."),
+            (1894, "(71,952.-15 juin. Go)'Ce'.-MM. Wurtz, rap.; Jagerschmidt, c. du g.) Vu LA REQU\u{ca}TE pour le sieur Gorce, entrepreneur de travaux publics."),
+            (1865, "(35,338.-9 f\u{e9}vrier. Or\u{ab}.-MM. Le Roy, rap.; L'H\u{f4}pital, c. du g.) Vu LA REQU\u{ca}TE pour le sieur Cri\u{e9}, tendant \u{e0} ce qu'il nous plaise."),
+            (1872, "(44,746.-26 f\u{e9}vrier. El. de la Ta&Ze.-MM. Marguerie, rap.; David, c. du g.) Vu LA REQU\u{ca}TE pr\u{e9}sent\u{e9}e par le sieur Bois."),
+        ] {
+            assert_eq!(named(year, head), vec![None], "{head}");
+        }
+    }
+
+    #[test]
     fn the_old_style_figures_of_the_1820s_are_read_back_from_the_letters_the_ocr_gives() {
         let views = vec![view(
             "41",
@@ -1394,6 +1637,37 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_year_past_its_volume_takes_back_the_3_its_old_style_figure_was_read_as_a_5() {
+        let views = vec![view(
+            "26",
+            "",
+            "PENSIONS. \u{2014} MILITAIRES.\n\
+             (11,550. \u{2014} 8 janvier 1856. \u{2014} Barjon c. le ministre de la guerre.)\n\
+             LOUIS-PHILIPPE, etc., Vu l'article 55 de la loi du 11 avril 1851 ; Vu notre ordonnance du 19 juillet 1853 ; \
+             Vu les lettres des 9, 29 et 30 d\u{e9}cembre 1854 et du 2 mars 1855, la loi du 1er mai 1845 \
+             et le d\u{e9}cret du 22 janvier 1806 ; Art. 1er. La requ\u{ea}te est rejet\u{e9}e.",
+        )];
+        let ds = lebon_decisions(&views, 1836);
+        assert_eq!(ds[0].date, "1836-01-08");
+        assert!(ds[0].text.contains(
+            "loi du 11 avril 1831 ; Vu notre ordonnance du 19 juillet 1833 ; \
+             Vu les lettres des 9, 29 et 30 d\u{e9}cembre 1834 et du 2 mars 1835, la loi du 1er mai 1845 \
+             et le d\u{e9}cret du 22 janvier 1806"
+        ));
+        let early = vec![view(
+            "41",
+            "",
+            "COMPTABLE.\n(1855. \u{2014} 22 janvier 1825. \u{2014} Peytavin c. Peytavin.) Vu la requ\u{ea}te du 2 mars 1825 ;... (Rejet).",
+        )];
+        let ds = lebon_decisions(&early, 1822);
+        assert_eq!(
+            (ds[0].date.as_str(), ds[0].numbers.join(",")),
+            ("1823-01-22", "1855".to_string())
+        );
+        assert!(ds[0].text.contains("du 2 mars 1823"));
     }
 
     #[test]

@@ -113,6 +113,21 @@ static DATE_RENVOI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b\d{1,2}(?:er)?\s+[a-zàâäéèêëîïôöùûüç]+\s+\d{4}\b").unwrap()
 });
 
+static JADE_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b\d{1,2}(?:er)?\s+[a-zàâäéèêëîïôöùûüç]+\s+\d{4}\b|\b(?:1[89]|20)\d{2}-\d{2}-\d{2}\b",
+    )
+    .unwrap()
+});
+
+static JADE_BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\[|]RJ\d+\]|,,|<br/>").unwrap());
+
+static OTHER_COURT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:CE|CAA|TA|CA)\b|Conseil d'[ÉE]tat|Cour administrative|Tribunal administratif|Cour d'appel")
+        .unwrap()
+});
+
 static NUMEROS_RENVOI: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)n[°o]s?\s*((?:\d[\d\s.\-]*)+)").unwrap());
 
@@ -137,20 +152,23 @@ fn est_civilite(mot: &str) -> bool {
 
 /// Les analyses du Conseil d'État renvoient aussi hors de son propre ordre. Une
 /// formation reconnue (Section, Assemblée, chambres) ou rien du tout vaut `ce`.
-fn juridiction_du_prefixe(avant: &str) -> &'static str {
-    let p = fold(avant);
+/// The court written before a renvoi's day, `None` when none is.
+fn written_court(before: &str) -> Option<&'static str> {
+    let p = fold(before);
     if p.contains("tribunal des conflits") || p.contains("tc,") || p.contains(" tc ") {
-        "tc"
+        Some("tc")
     } else if p.contains("cedh") || p.contains("cour edh") {
-        "cedh"
+        Some("cedh")
     } else if p.contains("cjue") || p.contains("cjce") {
-        "cjue"
+        Some("cjue")
     } else if p.contains("cons. const") || p.contains("conseil constitutionnel") {
-        "constit"
+        Some("constit")
     } else if p.contains("cass.") || p.contains("cour de cassation") {
-        "cc"
+        Some("cc")
+    } else if OTHER_COURT.is_match(before) {
+        Some("ce")
     } else {
-        "ce"
+        None
     }
 }
 
@@ -216,42 +234,68 @@ pub fn normalise_nom(brut: &str) -> Option<String> {
 pub fn parse_renvoi(renvoi: &str) -> Vec<RenvoiCandidat> {
     let mut out: Vec<RenvoiCandidat> = Vec::new();
     for frag in renvoi.split(';') {
-        let Some(m) = DATE_RENVOI.find(frag) else {
+        let Some((written, mut cand)) = candidate(frag, &DATE_RENVOI) else {
             continue;
         };
-        let Some(date) = parse_date_fr(m.as_str()) else {
-            continue;
-        };
-        let reste = &frag[m.end()..];
-        let nom_brut = reste
-            .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
-            .split(',')
-            .next()
-            .unwrap_or_default();
-        let nom = normalise_nom(nom_brut);
-        let dockets = NUMEROS_RENVOI
-            .captures(reste)
-            .map(|c| {
-                c[1].split(|ch: char| !ch.is_ascii_digit())
-                    .filter(|n| n.len() >= 3)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if nom.is_none() && dockets.is_empty() {
-            continue;
-        }
-        let cand = RenvoiCandidat {
-            juridiction: juridiction_du_prefixe(&frag[..m.start()]).to_string(),
-            nom,
-            date_iso: date.to_string(),
-            dockets,
-        };
+        cand.juridiction = written.unwrap_or("ce").to_string();
         if !out.contains(&cand) {
             out.push(cand);
         }
     }
     out
+}
+
+/// A JADE analysis note, `CITATION_JP`, its renvois cut at `[RJn]`, `,,` and `<br/>`. A day
+/// written without a court takes the previous renvoi's, and the first one `court`'s.
+pub fn parse_jade_note(note: &str, court: &str) -> Vec<RenvoiCandidat> {
+    let mut out: Vec<RenvoiCandidat> = Vec::new();
+    for block in JADE_BLOCK.split(note) {
+        let mut unwritten = court;
+        for frag in block.split(';') {
+            let Some((written, mut cand)) = candidate(frag, &JADE_DATE) else {
+                continue;
+            };
+            unwritten = written.unwrap_or(unwritten);
+            cand.juridiction = unwritten.to_string();
+            if !out.contains(&cand) {
+                out.push(cand);
+            }
+        }
+    }
+    out
+}
+
+/// A renvoi's first day, the name after it and its numbers, with the court written
+/// before the day, if any; `juridiction` is left to the caller.
+fn candidate(frag: &str, day: &Regex) -> Option<(Option<&'static str>, RenvoiCandidat)> {
+    let m = day.find(frag)?;
+    let date = parse_date_fr(m.as_str())?;
+    let reste = &frag[m.end()..];
+    let nom_brut = reste
+        .trim_start_matches(|c: char| c == ',' || c.is_whitespace())
+        .split(',')
+        .next()
+        .unwrap_or_default();
+    let nom = normalise_nom(nom_brut);
+    let dockets = NUMEROS_RENVOI
+        .captures(reste)
+        .map(|c| {
+            c[1].split(|ch: char| !ch.is_ascii_digit())
+                .filter(|n| n.len() >= 3)
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if nom.is_none() && dockets.is_empty() {
+        return None;
+    }
+    let cand = RenvoiCandidat {
+        juridiction: String::new(),
+        nom,
+        date_iso: date.to_string(),
+        dockets,
+    };
+    Some((written_court(&frag[..m.start()]), cand))
 }
 
 /// Surnoms de loi d'un corps de décision, au format « la loi n° 85-677 du
@@ -432,6 +476,56 @@ mod tests {
         assert_eq!(
             case_name_key("Département de Tarn-et-Garonne"),
             "departement de tarn et garonne"
+        );
+    }
+
+    #[test]
+    fn a_jade_note_cuts_at_its_renvois_and_reads_the_unwritten_court_as_the_last_written() {
+        let r = parse_jade_note(
+            "[RJ1] Cf. TC, 29 décembre 2004, Mme Durand c/ Centre hospitalier régional de \
+             Metz-Thionville, n° 3435, p. 524.,,[RJ2] Rappr., pour le service de distribution \
+             d'eau potable, 21 mars 2005, Mme Albert-Scott c/ Commune de Tournefort, n° 3413 ; \
+             CE, 8 février 1989, Leparoux, n° 77771 ; 23 février 1979, Gourdain, n° 04987.",
+            "tc",
+        );
+        let read: Vec<(&str, &str, Option<&str>)> = r
+            .iter()
+            .map(|c| {
+                (
+                    c.juridiction.as_str(),
+                    c.date_iso.as_str(),
+                    c.nom.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (
+                    "tc",
+                    "2004-12-29",
+                    Some("Durand c/ Centre hospitalier régional de Metz-Thionville")
+                ),
+                (
+                    "tc",
+                    "2005-03-21",
+                    Some("Albert-Scott c/ Commune de Tournefort")
+                ),
+                ("ce", "1989-02-08", Some("Leparoux")),
+                ("ce", "1979-02-23", Some("Gourdain")),
+            ]
+        );
+        let old = parse_jade_note(
+            "1. Cf., avec une solution d'espèce contraire, T.C. 1989-10-23, Nabo c/ Chambre de \
+             commerce et d'industrie de la Guyane, n° 2582, pour un pompier<br/>",
+            "tc",
+        );
+        assert_eq!(old[0].juridiction, "tc");
+        assert_eq!(old[0].date_iso, "1989-10-23");
+        assert_eq!(old[0].dockets, ["2582"]);
+        assert_eq!(
+            parse_renvoi("Cf. 21 mars 2005, Albert-Scott, n° 3413")[0].juridiction,
+            "ce"
         );
     }
 

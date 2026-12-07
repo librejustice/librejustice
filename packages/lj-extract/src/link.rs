@@ -134,6 +134,8 @@ pub enum Forum {
     /// A court of another legal order than France's, at its place: it applies the law of that
     /// place and of the places above it, never a French text. With the decision's date.
     Foreign(Place, Option<Date>),
+    /// A French court overseas, at its place: the place's own texts come before France's.
+    Territory(Place),
 }
 
 /// A place of the `geo:` vocabulary without its prefix, `CH-VD`, `BE`, `OHADA`.
@@ -440,23 +442,25 @@ impl LinkSnapshot {
             article_sets.entry(uid).or_default().insert(num_key);
         }
 
-        // Texte vivant par title_key : max VIGUEUR, ex æquo → skip. Clés pliées
-        // (`fold`) : le vocabulaire cité et le catalogue divergent sur les
-        // apostrophes typographiques.
-        let mut best: HashMap<String, (usize, i64, bool)> = HashMap::new();
+        // The text a folded title key names: the most articles in force, a territory's after the State's; a tie names none.
+        let mut best: HashMap<String, (usize, (bool, i64), bool)> = HashMap::new();
         for (i, t) in texts.iter().enumerate() {
             let key = fold(&t.title_key);
             if !title_names_text(&key) || is_rectificatif(&fold(&t.title)) {
                 continue;
             }
+            let rank = (
+                !matches!(t.jurisdiction.as_deref(), Some("PF" | "NC")),
+                t.n_vigueur,
+            );
             match best.get_mut(&key) {
                 None => {
-                    best.insert(key, (i, t.n_vigueur, false));
+                    best.insert(key, (i, rank, false));
                 }
                 Some(cur) => {
-                    if t.n_vigueur > cur.1 {
-                        *cur = (i, t.n_vigueur, false);
-                    } else if t.n_vigueur == cur.1 {
+                    if rank > cur.1 {
+                        *cur = (i, rank, false);
+                    } else if rank == cur.1 {
                         cur.2 = true;
                     }
                 }
@@ -1117,6 +1121,42 @@ impl LinkSnapshot {
         }
     }
 
+    /// The text of its place a French court there names: a délibération, an arrêté or a loi du
+    /// pays by its number, a code of the place unless the article cited carries a prefix it lacks.
+    /// `Some(None)` for a numbered délibération, arrêté or loi du pays the place does not carry.
+    fn territory_text(
+        &self,
+        place: &str,
+        instrument: &str,
+        folded: &str,
+        date: Option<Date>,
+        article_key: Option<&str>,
+    ) -> Option<Option<&str>> {
+        let raw = fold(instrument);
+        if let Some((nature, num)) = cited_act_number(&raw) {
+            let found = || self.numbered_at(place, nature, &num, date).flatten();
+            return match nature {
+                _ if territory_act(nature, &raw) => Some(found()),
+                "loi" if date.is_some() => found().map(Some),
+                _ => None,
+            };
+        }
+        let country = place.split('-').next().unwrap_or(place);
+        home_families(folded, country).iter().find_map(|family| {
+            match self.home_text(place, family, article_key) {
+                HomeText::Found(uid) => article_key
+                    .is_none_or(|ak| {
+                        let key = lj_norm::article_key::article_key(ak);
+                        key.starts_with(|c: char| c.is_ascii_digit())
+                            || key.starts_with("lp")
+                            || self.articles.get(uid).is_some_and(|s| s.contains(&key))
+                    })
+                    .then_some(Some(uid)),
+                _ => None,
+            }
+        })
+    }
+
     fn edge_known(&self, place: &str, num: &str) -> bool {
         let edge = number_edge(num);
         territory_chain(place)
@@ -1385,6 +1425,7 @@ pub fn link_citation(
         &KeyAnalysis::new(text_key),
         article_key,
         owner_place,
+        None,
     )
 }
 
@@ -1395,6 +1436,37 @@ pub fn link_citation_analyzed(
     analysis: &KeyAnalysis,
     article_key: Option<&str>,
     owner_place: Option<&str>,
+    territory: Option<&str>,
+) -> LinkTarget {
+    let target = link_analyzed(
+        snap,
+        instrument,
+        analysis,
+        article_key,
+        owner_place,
+        territory,
+    );
+    // A loi du pays article is a territory's, never the State's nor another country's.
+    let loi_du_pays =
+        article_key.is_some_and(|ak| lj_norm::article_key::article_key(ak).starts_with("lp"));
+    if loi_du_pays
+        && target
+            .ref_text_uid
+            .as_deref()
+            .is_some_and(|uid| !uid.starts_with("FR-"))
+    {
+        return LinkTarget::default();
+    }
+    target
+}
+
+fn link_analyzed(
+    snap: &LinkSnapshot,
+    instrument: &str,
+    analysis: &KeyAnalysis,
+    article_key: Option<&str>,
+    owner_place: Option<&str>,
+    territory: Option<&str>,
 ) -> LinkTarget {
     let tk = &analysis.lower;
     let folded = &analysis.folded;
@@ -1410,6 +1482,20 @@ pub fn link_citation_analyzed(
                 ref_num_key: num,
             };
         }
+    }
+    if let Some(found) = territory.and_then(|place| {
+        snap.territory_text(
+            place,
+            instrument,
+            folded,
+            analysis.sig.act_date,
+            article_key,
+        )
+    }) {
+        return LinkTarget {
+            ref_text_uid: found.map(str::to_string),
+            ref_num_key: found.and_then(|uid| snap.num_key_for(uid, article_key)),
+        };
     }
     if let Some(uid) = owner_place
         .and_then(|place| snap.place_numbered(place, instrument, folded, analysis.sig.act_date))
@@ -1484,7 +1570,13 @@ pub fn link_citation_analyzed(
         article_key,
         home == HomeText::Abstain,
         owner_place,
-    );
+    )
+    .filter(|uid| {
+        owner_place.is_some()
+            || sig.jurisdiction.is_some()
+            || snap.is_french(uid)
+            || snap.supranational.contains(uid)
+    });
     match uid {
         Some(uid) => {
             let num = snap.num_key_for(&uid, article_key);
@@ -1505,6 +1597,7 @@ pub fn link_citation_analyzed(
                 &KeyAnalysis::new(&stripped),
                 article_key,
                 owner_place,
+                territory,
             ),
             None => LinkTarget::default(),
         },
@@ -1585,7 +1678,8 @@ fn linked_text_uid(
     // 3. Acte daté par numéro — prime sur le titre (les frères d'une même date
     // collapsent sur le même title_key, le numéro tranche).
     let dated_shape = RE_DATED_ACT_SHAPE.is_match(folded);
-    let raw = dated_shape.then(|| fold(instrument));
+    let national_number = owner_place.is_none() && RE_NATIONAL_NUMBER.is_match(folded);
+    let raw = (dated_shape || national_number).then(|| fold(instrument));
     let head_num = raw.as_deref().and_then(head_act_num);
     // Composantes d'identité opposables — seulement sous le for d'un texte
     // étranger. Le numéro cité est lu en graphie LIBRE : les numérotations non
@@ -1864,6 +1958,17 @@ fn head_act_num_loose(folded: &str) -> Option<String> {
         .map(|c| c[1].to_string())
 }
 
+/// A délibération, an arrêté or a loi du pays cited by its number.
+pub(crate) fn territory_act_number(instrument: &str) -> Option<(&'static str, String)> {
+    let raw = fold(instrument);
+    cited_act_number(&raw).filter(|(nature, _)| territory_act(nature, &raw))
+}
+
+fn territory_act(nature: &str, folded: &str) -> bool {
+    matches!(nature, "deliberation" | "arrete")
+        || nature == "loi" && RE_LOI_DU_PAYS.is_match(folded)
+}
+
 /// The nature and [`act_number_key`] of an act cited by its number at the head of a folded
 /// string: « loi organique n° 92-25 du 30 mai 1992 », « ordonnance n° 60.048 ».
 fn cited_act_number(folded: &str) -> Option<(&'static str, String)> {
@@ -2128,6 +2233,12 @@ fn digit_core(num_key: &str) -> String {
 
 static RE_DATED_ACT_SHAPE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:decret|loi|arrete|ordonnance|decision|deliberation|circulaire)(?: organique)?(?: du pays)? du \d").unwrap()
+});
+static RE_LOI_DU_PAYS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bloi d[eu] pays\b").unwrap());
+/// A State's law, ordinance or decree named by its number alone: « la loi organique n° 99-209 ».
+static RE_NATIONAL_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:loi|decret|ordonnance)(?: organique)? n[o°]? ?\d{2,4}-\d+$").unwrap()
 });
 static RE_HEAD_ACT_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:le |la |les |l' ?|du |de la |de l' ?)?\s*(?:decret|loi|arrete|ordonnance|decision|deliberation|circulaire)[^0-9]{0,40}n[o°]? ?(\d{2,4}-\d+)").unwrap()
@@ -2756,7 +2867,7 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(t.ref_text_uid.as_deref(), Some("BJ/LOI-2017-42"));
+        assert_eq!(t.ref_text_uid, None);
 
         let s = LinkSnapshot::build(
             vec![

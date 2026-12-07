@@ -35,7 +35,7 @@ pub async fn sync_consiliaweb(full: bool) -> Result<()> {
     let ocr = Ocr::from_pool(&repo).await?;
     let scans = Scans {
         ocr: ocr.as_ref(),
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         cache: settings.state_dir.join("consiliaweb").join("ocr"),
         read: Cell::new(0),
     };
@@ -98,7 +98,7 @@ pub async fn sync_consiliaweb(full: bool) -> Result<()> {
 /// a scan's text from Mistral's answer kept in the bucket. An opinion resting on another source's
 /// judgment leaves it, for the next full pass to file apart.
 pub async fn rewrite_consiliaweb() -> Result<()> {
-    let bucket = Settings::from_env()?.bucket()?;
+    let bucket = Settings::from_env()?.archive()?;
     let answers: HashSet<String> = bucket.keys("consiliaweb/").await?.into_iter().collect();
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;

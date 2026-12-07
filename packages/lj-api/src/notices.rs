@@ -46,6 +46,7 @@ async fn raa(state: &AppState, id: i64) -> Result<PublicationNotice> {
         articles: Vec::new(),
         body: row.body,
         norm: None,
+        decisions: Vec::new(),
         fields: Vec::new(),
         entity: None,
         // A recueil gathers acts naming their addressees, and is not cut act by act.
@@ -88,6 +89,7 @@ async fn acte(state: &AppState, id: i64) -> Result<PublicationNotice> {
         articles: Vec::new(),
         body: row.body,
         norm: None,
+        decisions: Vec::new(),
         fields: Vec::new(),
         entity: None,
         individual: false,
@@ -162,6 +164,26 @@ async fn publication(state: &AppState, journal: &str, text_uid: &str) -> Result<
             .starts_with("JORFTEXT")
             .then(|| format!("https://www.legifrance.gouv.fr/jorf/id/{text_uid}"))
     });
+    let decisions = DecisionRepository::new(&conn)
+        .printed_decisions(text_uid)
+        .await?
+        .into_iter()
+        .map(|d| {
+            let jurisdiction_type = lj_dtos::JurisdictionType::from_code(&d.jurisdiction_type)
+                .ok_or_else(|| {
+                    ApiError::Internal(format!("jurisdiction_type {:?}", d.jurisdiction_type))
+                })?;
+            Ok(LinkedTextRef {
+                href: Some(lj_dtos::decision_path(
+                    jurisdiction_type,
+                    d.jurisdiction_code.as_deref(),
+                    &d.public_id,
+                )),
+                label: d.court,
+                date: d.date,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(PublicationNotice {
         uid: format!("{}:{}", row.journal_code.to_lowercase(), row.text_uid),
         jurisdiction: lj_norm::applicability::journal_place(&row.journal_code).to_string(),
@@ -172,6 +194,7 @@ async fn publication(state: &AppState, journal: &str, text_uid: &str) -> Result<
             .cloned()
             .collect(),
         publication,
+        decisions,
         norm: row
             .norm
             .filter(|_| !protected)

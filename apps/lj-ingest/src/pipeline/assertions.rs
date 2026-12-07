@@ -3,6 +3,7 @@
 //! the compiler left.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use chrono::NaiveDate;
@@ -31,6 +32,7 @@ pub struct CompileOptions {
     pub days: i32,
     pub text_uid: Option<String>,
     pub dry_run: bool,
+    pub stop_after: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -388,6 +390,7 @@ fn coverage_rules() -> Vec<CoverageRuleWrite> {
 }
 
 pub async fn assertions_compile(opts: CompileOptions) -> Result<()> {
+    let stop_at = opts.stop_after.map(|after| Instant::now() + after);
     let settings = Settings::from_env()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
@@ -431,7 +434,14 @@ pub async fn assertions_compile(opts: CompileOptions) -> Result<()> {
     );
 
     let mut logged = 0;
-    for chunk in candidates.chunks(BATCH) {
+    for (i, chunk) in candidates.chunks(BATCH).enumerate() {
+        if stop_at.is_some_and(|at| Instant::now() >= at) {
+            tracing::warn!(
+                left = candidates.len() - i * BATCH,
+                "assertions: texts with an article left to the next run"
+            );
+            break;
+        }
         let uids: Vec<String> = chunk.iter().map(|c| c.text_uid.clone()).collect();
         let known = repo.compile_fingerprints(&uids).await?;
         let mut keys_by_text: HashMap<String, Vec<VersionKeyRow>> = HashMap::new();

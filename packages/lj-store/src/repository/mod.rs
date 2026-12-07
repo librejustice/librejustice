@@ -22,6 +22,7 @@ mod chunks;
 mod citations;
 mod cluster;
 mod company_agreements;
+pub use chunks::{vector_arm, COMMON_VECTOR_PROBES};
 pub use company_agreements::CompanyAgreementRow;
 mod conclusions;
 mod corpus_counts;
@@ -40,6 +41,7 @@ pub use inpi::{InpiDeedFilter, InpiDeedHit, InpiDeedRow};
 mod instrument_move;
 mod journal;
 mod journal_move;
+mod journal_rulings;
 mod jurisdiction_hubs;
 mod language_texts;
 mod legal_links;
@@ -56,6 +58,7 @@ mod parliament;
 mod parliament_vectors;
 mod parties;
 pub mod pick;
+mod publication_passages;
 mod quantum;
 mod raa;
 mod referential;
@@ -117,11 +120,13 @@ pub use journal::{
     TreatyCutCandidate,
 };
 pub use journal_move::{JournalMoveCandidate, JournalMoveCounts};
+pub use journal_rulings::{JournalActKey, JournalActRead, PrintedDecision};
 pub use language_texts::{ArticleLanguageText, ArticleLanguageWrite};
 pub use legal_toc::TocEdges;
 pub use links::{CedhCandidateRow, CedhVisit, DecisionLinkWriteItem, PendingCedhLink};
 pub use local_act::{
     LocalActFeed, LocalActFeedRow, LocalActListed, LocalActLock, LocalActQueued, LocalActRead,
+    LocalActScanned,
 };
 pub use local_act_search::{LocalActFilter, LocalActHitRow, LocalActNotice};
 pub use norm_passages::{NormPassageInput, NormPassageWrite, NormQueued, NormVectors};
@@ -133,6 +138,9 @@ pub use parliament::{
 };
 pub use parliament_vectors::{ParliamentQueued, ParliamentVectorInput, ParliamentVectorWrite};
 pub use parties::DecisionActorWriteItem;
+pub use publication_passages::{
+    IssueRead, IssueToEmbed, PublicationAct, PublicationPassage, PublicationPassageWrite,
+};
 pub use quantum::{QuantumObservationRow, QuantumPointRow, QuantumWriteItem};
 pub use raa::{
     RaaFilter, RaaHitRow, RaaListedRow, RaaNotice, RaaQueued, RaaRead, RaaScanned, RaaStored,

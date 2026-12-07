@@ -114,15 +114,25 @@ pub struct PacedClient {
 
 impl PacedClient {
     pub fn new(proxy: &str, publisher: &'static str) -> Result<Self> {
-        Self::build(proxy, publisher, false)
+        Self::build(proxy, publisher, false, true)
     }
 
     /// A client that keeps the cookies its publisher sets, for a search held in a session.
     pub fn with_cookies(proxy: &str, publisher: &'static str) -> Result<Self> {
-        Self::build(proxy, publisher, true)
+        Self::build(proxy, publisher, true, true)
     }
 
-    fn build(proxy: &str, publisher: &'static str, cookies: bool) -> Result<Self> {
+    /// A client opening a connection per request, for a publisher that drops the one it kept open.
+    pub fn without_keep_alive(proxy: &str, publisher: &'static str) -> Result<Self> {
+        Self::build(proxy, publisher, false, false)
+    }
+
+    fn build(
+        proxy: &str,
+        publisher: &'static str,
+        cookies: bool,
+        keep_alive: bool,
+    ) -> Result<Self> {
         if proxy.is_empty() {
             return Err(SourceError::Invalid(
                 "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
@@ -132,6 +142,7 @@ impl PacedClient {
             .user_agent(USER_AGENT)
             .proxy(reqwest::Proxy::all(proxy)?)
             .cookie_store(cookies)
+            .pool_max_idle_per_host(if keep_alive { usize::MAX } else { 0 })
             .redirect(redirects())
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(120))
@@ -209,10 +220,10 @@ impl PacedClient {
         Ok((status, response.bytes().await?.to_vec()))
     }
 
-    /// A 403, a 429, a 5xx or a failed or stalled connection pauses then retries, three times or
-    /// until a pause no longer fits before [`GIVE_UP_BY`]; then a 403, a 429 or a
-    /// [`Refusal::on_transport`] is [`SourceError::Refused`], a 5xx [`SourceError::Invalid`],
-    /// another connection failure its error.
+    /// A 403, a 429, a 5xx, a failed or stalled connection or an answer cut short pauses then
+    /// retries, three times or until a pause no longer fits before [`GIVE_UP_BY`]; then a 403, a
+    /// 429 or a [`Refusal::on_transport`] is [`SourceError::Refused`], a 5xx
+    /// [`SourceError::Invalid`], another connection failure its error.
     pub async fn send(&self, request: impl Fn() -> reqwest::RequestBuilder) -> Result<Vec<u8>> {
         self.exchange(request, |body| body, None, None).await
     }
@@ -284,7 +295,20 @@ impl PacedClient {
                 return Ok(moved(location.to_owned()));
             }
             match (status, pause) {
-                (200 | 206, _) => return Ok(found(response.bytes().await?.to_vec())),
+                (200 | 206, _) => match (response.bytes().await, pause) {
+                    (Ok(body), _) => return Ok(found(body.to_vec())),
+                    (Err(e), Some(&secs)) if fits(secs) => {
+                        tracing::warn!(
+                            publisher = self.publisher,
+                            attempt,
+                            pause_s = secs,
+                            error = %e,
+                            "publisher dropped its answer, pausing"
+                        );
+                        tokio::time::sleep(Duration::from_secs(secs)).await;
+                    }
+                    (Err(e), _) => return Err(e.into()),
+                },
                 (403 | 429 | 500..=599, Some(&secs)) if fits(secs) => {
                     tracing::warn!(
                         publisher = self.publisher,

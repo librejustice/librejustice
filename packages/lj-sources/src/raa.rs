@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 
 use crate::error::{Result, SourceError};
+use crate::fetch_service::FetchService;
 use crate::hal::USER_AGENT;
 use crate::publisher::{PacedClient, Refusal};
 
@@ -38,19 +39,16 @@ pub enum Fetched {
     Refused(Refusal),
 }
 
-/// Hosts read through the page gateway.
-const GATEWAY_HOSTS: &[&str] = &["www.prefecturedepolice.interieur.gouv.fr"];
-
 pub struct RaaClient {
     attrap: PacedClient,
     http: reqwest::Client,
     local: reqwest::Client,
-    page_gateway: Option<String>,
+    fetch_service: FetchService,
 }
 
 impl RaaClient {
-    /// Every request leaves through `proxy`, the gated hosts' through `page_gateway`.
-    pub fn new(proxy: &str, page_gateway: Option<String>) -> Result<Self> {
+    /// Every request leaves through `proxy`, the served hosts' through `fetch_service`.
+    pub fn new(proxy: &str, fetch_service: FetchService) -> Result<Self> {
         let client = || {
             reqwest::Client::builder()
                 .user_agent(USER_AGENT)
@@ -61,7 +59,7 @@ impl RaaClient {
             attrap: PacedClient::new(proxy, "attrap")?,
             http: client().proxy(reqwest::Proxy::all(proxy)?).build()?,
             local: client().no_proxy().build()?,
-            page_gateway,
+            fetch_service,
         })
     }
 
@@ -101,19 +99,13 @@ impl RaaClient {
     }
 
     pub async fn fetch(&self, url: &str) -> Result<Fetched> {
-        let gated = reqwest::Url::parse(url)
-            .map_err(|e| SourceError::Invalid(format!("raa {url}: {e}")))?
-            .host_str()
-            .is_some_and(|h| GATEWAY_HOSTS.contains(&h));
-        let response = if gated {
-            let Some(gateway) = &self.page_gateway else {
-                return Err(SourceError::Invalid(
-                    "LIBREJUSTICE_PAGE_GATEWAY is empty".into(),
-                ));
-            };
+        let served = self.fetch_service.serves(
+            &reqwest::Url::parse(url)
+                .map_err(|e| SourceError::Invalid(format!("raa {url}: {e}")))?,
+        );
+        let response = if served {
             self.local
-                .get(format!("{gateway}/fetch"))
-                .query(&[("url", url)])
+                .get(self.fetch_service.request(url)?)
                 .send()
                 .await?
         } else {
@@ -138,7 +130,7 @@ impl RaaClient {
             }
             // Some prefectures answer 401 for the nominative recueils they take down.
             401 | 404 | 410 => Ok(Fetched::Gone),
-            403 | 429 | 503 if !gated => Ok(Fetched::Refused(Refusal::Status(status))),
+            403 | 429 | 503 if !served => Ok(Fetched::Refused(Refusal::Status(status))),
             _ => Err(SourceError::Invalid(format!("raa {url}: status {status}"))),
         }
     }

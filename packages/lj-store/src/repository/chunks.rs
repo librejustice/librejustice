@@ -11,6 +11,21 @@ use lj_core::decision::Decision;
 use pgvector::Vector;
 use tokio_postgres::types::ToSql;
 
+/// The probes a search without a seat scans `chunks_vec` with, by `vchordrq.probes`.
+pub const COMMON_VECTOR_PROBES: u32 = 20;
+
+/// One scope seat's nearest passages, ordered by the caller's `distance`
+/// column: the seat goes in as a literal, so the planner proves the partial
+/// predicate of its index.
+pub fn vector_arm(seat: &str, columns: &str, clauses: &str, limit: &str) -> String {
+    let seat = format!("'{}'", seat.replace('\'', "''"));
+    format!(
+        "(SELECT {columns} FROM decision_chunks c \
+          WHERE c.scope_seat = {seat} AND c.embedding IS NOT NULL{clauses} \
+          ORDER BY distance LIMIT {limit})"
+    )
+}
+
 impl DecisionRepository<'_> {
     /// DELETE existant + multi-row INSERT. Renvoie le nb de chunks insérés.
     /// Initialise les colonnes dénormalisées de pre-filter par recopie de la ligne
@@ -51,11 +66,12 @@ impl DecisionRepository<'_> {
             (SELECT legal_instruments FROM decisions WHERE id=(SELECT did FROM did_cte)),\
             (SELECT legal_article_composite FROM decisions WHERE id=(SELECT did FROM did_cte)),\
             (SELECT kind FROM decisions WHERE id=(SELECT did FROM did_cte)),\
-            (SELECT scope_seat(seat_paths) FROM decisions WHERE id=(SELECT did FROM did_cte))";
+            (SELECT scope_seat(seat_paths) FROM decisions WHERE id=(SELECT did FROM did_cte)),\
+            (SELECT seat_paths FROM decisions WHERE id=(SELECT did FROM did_cte))";
 
         let cols = "decision_id, chunk_index, jurisdiction_type, char_start, char_end, \
                     embedding, publication_codes, date_lecture, \
-                    legal_instruments, legal_article_composite, kind, scope_seat, zones";
+                    legal_instruments, legal_article_composite, kind, scope_seat, seat_paths, zones";
 
         // Positional params: $1 = decision_id (CTE), then 7 per chunk.
         let mut params: Vec<Box<dyn ToSql + Sync>> = Vec::with_capacity(1 + chunks.len() * 7);
@@ -100,15 +116,11 @@ impl DecisionRepository<'_> {
         Ok(chunks.len())
     }
 
-    /// The next `batch` passages after `after_id`, those whose `scope_seat` is not
-    /// their decision's rewritten: the last id read and the rows written,
-    /// `None` past the last passage.
-    #[tracing::instrument(name = "db.fill_chunk_scope_seat", skip(self), fields(db.system = "postgresql"))]
-    pub async fn fill_chunk_scope_seat(
-        &self,
-        after_id: i64,
-        batch: i64,
-    ) -> Result<Option<(i64, u64)>> {
+    /// The next `batch` passages after `after_id`, those whose `scope_seat` or
+    /// `seat_paths` is not their decision's rewritten: the last id read and the
+    /// rows written, `None` past the last passage.
+    #[tracing::instrument(name = "db.fill_chunk_seats", skip(self), fields(db.system = "postgresql"))]
+    pub async fn fill_chunk_seats(&self, after_id: i64, batch: i64) -> Result<Option<(i64, u64)>> {
         let last: Option<i64> = self
             .conn
             .query_one(
@@ -123,9 +135,11 @@ impl DecisionRepository<'_> {
         let written = self
             .conn
             .execute(
-                "UPDATE decision_chunks c SET scope_seat = scope_seat(d.seat_paths) FROM decisions d \
+                "UPDATE decision_chunks c \
+                 SET scope_seat = scope_seat(d.seat_paths), seat_paths = d.seat_paths FROM decisions d \
                  WHERE c.id > $1 AND c.id <= $2 AND d.id = c.decision_id \
-                   AND c.scope_seat IS DISTINCT FROM scope_seat(d.seat_paths)",
+                   AND (c.scope_seat IS DISTINCT FROM scope_seat(d.seat_paths) \
+                     OR c.seat_paths IS DISTINCT FROM d.seat_paths)",
                 &[&after_id, &last],
             )
             .await?;

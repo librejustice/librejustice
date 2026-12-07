@@ -51,7 +51,7 @@ pub(super) fn iso_date(raw: Option<&str>) -> Option<NaiveDate> {
 /// the bucket, its summary kept on its French text.
 pub async fn page_cjue_conclusions(dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool = super::europe::europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     conn.batch_execute("SET statement_timeout = 0")
@@ -181,7 +181,7 @@ pub async fn conclusions_authors() -> Result<()> {
 /// ArianeWeb bundle names them, `limit` at most: PDF and text to the bucket, a row each.
 pub async fn sync_ce_conclusions(limit: Option<usize>) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = lj_sources::ariane::CrpClient::new(&settings.egress_proxy)?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;

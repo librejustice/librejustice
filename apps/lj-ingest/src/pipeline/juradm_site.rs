@@ -31,7 +31,7 @@ use super::{
 pub async fn sync_juradm_site(full: bool, courts: &[String], minutes: Option<u64>) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = settings.paths().juradm_site();
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JuradmClient::new(&settings.egress_proxy)?;
     let courts: Vec<&JuradmCourt> = if courts.is_empty() {
         JURADM_COURTS.iter().collect()

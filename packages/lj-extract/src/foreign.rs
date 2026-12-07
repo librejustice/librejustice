@@ -475,8 +475,38 @@ pub(crate) fn apply(
             }),
         }
     }
+    keep_applied(out, chars, snap, place, date);
+    for c in out.iter_mut() {
+        let Some(uid) = c.target.ref_text_uid.as_deref() else {
+            continue;
+        };
+        if names_version(&c.instrument) {
+            continue;
+        }
+        c.target = match lj_norm::text_successions::version_on(uid, date) {
+            Some(read) if read == uid => continue,
+            Some(read) if snap.foreign_territory(read).is_some() => LinkTarget {
+                ref_text_uid: Some(read.to_string()),
+                ref_num_key: snap.num_key_for(read, c.article_key.as_deref()),
+            },
+            _ => LinkTarget::default(),
+        };
+    }
+}
+
+/// Drops every target that the law at `place` does not apply on `on`, unless the citation
+/// names that text's country, cites a respondent state's act by its number and date, or says
+/// the text was made applicable there.
+pub fn keep_applied(
+    out: &mut [CompiledCitation],
+    chars: &[char],
+    snap: &LinkSnapshot,
+    place: &str,
+    on: Option<Date>,
+) {
     let respondents = respondents(place, chars);
     let union = crate::link::reads_union_numbers(place);
+    let french = on.is_some_and(|d| under_french_law(place, d));
     for c in out.iter_mut() {
         if !union
             && c.target
@@ -505,6 +535,9 @@ pub(crate) fn apply(
         let Some(uid) = c.target.ref_text_uid.as_deref() else {
             continue;
         };
+        if (french && snap.is_french(uid)) || made_applicable(chars, c.char_start, c.char_end) {
+            continue;
+        }
         let named = crate::link::KeyAnalysis::new(&c.text_key)
             .signals()
             .jurisdiction
@@ -516,22 +549,57 @@ pub(crate) fn apply(
             c.target = LinkTarget::default();
         }
     }
-    for c in out.iter_mut() {
-        let Some(uid) = c.target.ref_text_uid.as_deref() else {
-            continue;
-        };
-        if names_version(&c.instrument) {
-            continue;
-        }
-        c.target = match lj_norm::text_successions::version_on(uid, date) {
-            Some(read) if read == uid => continue,
-            Some(read) if snap.foreign_territory(read).is_some() => LinkTarget {
-                ref_text_uid: Some(read.to_string()),
-                ref_num_key: snap.num_key_for(read, c.article_key.as_deref()),
-            },
-            _ => LinkTarget::default(),
-        };
-    }
+}
+
+static RE_MADE_APPLICABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\brendue?s? applicables?\b").unwrap());
+
+/// The sentence holding a citation says its text was made applicable at the place.
+fn made_applicable(chars: &[char], s: usize, e: usize) -> bool {
+    let stop = |c: &char| matches!(c, '.' | ';' | '\n');
+    let from = s.saturating_sub(300);
+    let to = (e + 300).min(chars.len());
+    let start = chars[from..s]
+        .iter()
+        .rposition(stop)
+        .map_or(from, |i| from + i + 1);
+    let end = chars[e..to].iter().position(stop).map_or(to, |i| e + i);
+    RE_MADE_APPLICABLE.is_match(&lj_fold::fold(
+        &chars[start..end].iter().collect::<String>(),
+    ))
+}
+
+/// The day each place left French law, for the colonies and territories French texts governed
+/// directly. A protectorate kept its own legislation, which a French text entered only when
+/// made applicable there.
+const FRENCH_UNTIL: &[(&str, Date)] = &[
+    ("BF", Date::constant(1960, 8, 5)),
+    ("BJ", Date::constant(1960, 8, 1)),
+    ("CF", Date::constant(1960, 8, 13)),
+    ("CG", Date::constant(1960, 8, 15)),
+    ("CI", Date::constant(1960, 8, 7)),
+    ("CM", Date::constant(1960, 1, 1)),
+    ("DJ", Date::constant(1977, 6, 27)),
+    // Law 62-157 kept French legislation in force until ordinance 73-29 repealed it.
+    ("DZ", Date::constant(1975, 7, 5)),
+    ("GA", Date::constant(1960, 8, 17)),
+    ("GN", Date::constant(1958, 10, 2)),
+    ("KM", Date::constant(1975, 7, 6)),
+    ("MG", Date::constant(1960, 6, 26)),
+    ("ML", Date::constant(1960, 6, 20)),
+    ("MR", Date::constant(1960, 11, 28)),
+    ("NE", Date::constant(1960, 8, 3)),
+    ("SN", Date::constant(1960, 6, 20)),
+    ("TD", Date::constant(1960, 8, 11)),
+    ("TG", Date::constant(1960, 4, 27)),
+];
+
+/// Whether French law governed `place` on `on`.
+pub fn under_french_law(place: &str, on: Date) -> bool {
+    let country = place.split('-').next().unwrap_or(place);
+    FRENCH_UNTIL
+        .iter()
+        .any(|(p, until)| *p == country && on < *until)
 }
 
 /// A French law named by its title, « loi sur les étrangers », which carries no number or date
@@ -775,6 +843,29 @@ pub(crate) fn foreign_cases(chars: &[char], place: &str) -> Vec<CompiledCase> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_made_applicable_is_read_in_its_own_sentence() {
+        let text = "Les articles 6 et 10 de la loi du 7 mars 1925, tels qu'ils ont été rendus applicables au Maroc par le dahir. Article 2. La loi du 1er juillet 1901 s'applique.";
+        let chars: Vec<char> = text.chars().collect();
+        let at = |w: &str| {
+            let s = text.find(w).unwrap();
+            let s = text[..s].chars().count();
+            (s, s + w.chars().count())
+        };
+        let (s, e) = at("loi du 7 mars 1925");
+        assert!(made_applicable(&chars, s, e));
+        let (s, e) = at("loi du 1er juillet 1901");
+        assert!(!made_applicable(&chars, s, e));
+    }
+
+    #[test]
+    fn french_law_governs_a_colony_until_it_leaves_it() {
+        assert!(under_french_law("DJ", Date::constant(1936, 3, 17)));
+        assert!(!under_french_law("DJ", Date::constant(1977, 6, 27)));
+        assert!(under_french_law("DZ", Date::constant(1967, 12, 30)));
+        assert!(!under_french_law("MA", Date::constant(1949, 4, 21)));
+    }
 
     fn read(text: &str) -> Vec<(String, Option<String>)> {
         let chars: Vec<char> = text.chars().collect();

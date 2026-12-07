@@ -190,6 +190,68 @@ pub fn cut_norm(
     cut(None).or_else(|_| cut(Some(&ChunkerParams::wide())))
 }
 
+/// What separates two acts printed under one heading, where a cut costs least.
+const ACT_SEPARATOR: &str = "\n\n\n";
+
+/// A passage of acts printed under one heading, and the span `[start, end)` in chars it covers
+/// of each act, by the act's index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActsPassage {
+    pub chunk: Chunk,
+    pub spans: Vec<(usize, usize, usize)>,
+}
+
+/// Cuts `acts`, printed in that order under one heading, into passages of `tokens` behind
+/// `header`, a cut falling between two acts where it can and in an act longer than a passage
+/// as a decision's does. An act holds no blank line run longer than one.
+pub fn acts_passages(
+    header: &str,
+    acts: &[&str],
+    tokens: usize,
+    tokenizer: Option<&Tokenizer>,
+) -> Result<Vec<ActsPassage>> {
+    let prefix = embedding_prefix(header, None);
+    let mut text = String::new();
+    let mut bounds = Vec::with_capacity(acts.len());
+    let mut at = 0usize;
+    for (i, act) in acts.iter().enumerate() {
+        if i > 0 {
+            text.push_str(ACT_SEPARATOR);
+            at += ACT_SEPARATOR.len();
+        }
+        let len = act.chars().count();
+        text.push_str(act);
+        bounds.push((at, at + len));
+        at += len;
+    }
+    let mut params = ChunkerParams::default();
+    params
+        .sep_penalties
+        .push((ACT_SEPARATOR.to_string(), -20.0));
+    let chunks = match tokenizer {
+        Some(tokenizer) => chunk_bpe(&text, &prefix, tokens, tokenizer, Some(&params))?,
+        None => chunk_char(&text, "fr", &prefix, tokens, Some(&params))?,
+    };
+    Ok(chunks
+        .into_iter()
+        .map(|chunk| {
+            let spans = bounds
+                .iter()
+                .enumerate()
+                .filter(|(_, (start, end))| chunk.char_start < *end && *start < chunk.char_end)
+                .map(|(i, (start, end))| {
+                    (
+                        i,
+                        chunk.char_start.max(*start) - start,
+                        chunk.char_end.min(*end) - start,
+                    )
+                })
+                .collect();
+            ActsPassage { chunk, spans }
+        })
+        .collect())
+}
+
 /// A chunk ready to embed. Its embedding text is assembled on demand, never
 /// stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -709,6 +771,36 @@ fn assemble(prefix: &str, prep: &Prepared, cuts: &[usize]) -> Vec<Chunk> {
 mod tests {
     use super::*;
     use serde::Deserialize;
+
+    #[test]
+    fn acts_pack_into_passages_cut_between_them() {
+        let short = ["Décret 1\n\nArticle 1\nUn.", "Décret 2\n\nArticle 1\nDeux."];
+        let one = acts_passages("JO\nDécrets", &short, DEFAULT_CHUNK_TOKENS, None).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(
+            one[0].spans,
+            [
+                (0, 0, short[0].chars().count()),
+                (1, 0, short[1].chars().count())
+            ]
+        );
+        assert!(one[0]
+            .chunk
+            .embedding_text()
+            .starts_with("JO\nDécrets\n\nDécret 1"));
+
+        let act = "Le ministre arrête. ".repeat(40);
+        let len = act.chars().count();
+        let cut = acts_passages("JO", &[act.as_str(); 6], 600, None).unwrap();
+        assert_eq!(cut.len(), 3);
+        for passage in &cut {
+            assert_eq!(passage.spans.len(), 2);
+            assert!(passage
+                .spans
+                .iter()
+                .all(|&(_, start, end)| (start, end) == (0, len)));
+        }
+    }
 
     #[test]
     fn an_article_is_one_passage_and_a_body_with_spaces_alone_is_cut() {

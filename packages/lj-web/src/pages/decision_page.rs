@@ -382,7 +382,8 @@ fn DecisionLoaded(
         <Meta property="og:image:width" content="1200" />
         <Meta property="og:image:height" content="630" />
         <Meta name="twitter:card" content="summary_large_image" />
-        {(!has_text).then(|| view! { <Meta name="robots" content="noindex" /> })}
+        {(!has_text || detail.unindexed)
+            .then(|| view! { <Meta name="robots" content="noindex" /> })}
         <crate::seo::Canonical href=url />
         <Script type_="application/ld+json">{jsonld}</Script>
         {breadcrumb_jsonld

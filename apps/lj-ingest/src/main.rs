@@ -8,6 +8,7 @@ mod citations_maintenance;
 mod config;
 mod credential;
 mod disposable_domains;
+mod drawn_pages;
 mod indexnow;
 mod indexnow_former;
 mod invariants;
@@ -151,6 +152,8 @@ enum CredentialAction {
             help = "Where the keys are spent, when not at the provider's own endpoint"
         )]
         url: Option<String>,
+        #[arg(long, help = "Calls each key holds at once")]
+        in_flight: Option<usize>,
     },
     #[command(about = "Fills the empty pools from the seed variables, leaves the others")]
     Seed,
@@ -164,21 +167,10 @@ enum CredentialAction {
         #[arg(long)]
         account: Option<String>,
     },
-    #[command(about = "Device login of an OpenAI account: shows a code, waits, files the tokens")]
-    Login,
-    #[command(about = "Refreshes the OAuth tokens expiring within two days")]
-    Refresh,
-    #[command(about = "Usage windows and reset credits of the OAuth credentials")]
-    Usage,
-    #[command(about = "Redeems a reset credit on one account")]
-    ResetCredit {
-        #[arg(help = "Tenant or fingerprint of the credential")]
-        label: String,
-        #[arg(long, help = "Redeems even while a window still has room")]
-        force: bool,
-    },
     #[command(about = "Removes a key from the pool")]
     Forget { fingerprint: String },
+    #[command(about = "Moves every key of a pool under another name")]
+    RenamePool { from: String, to: String },
     #[command(about = "Parks a key until the next monthly reset, or until `enable`")]
     Disable {
         fingerprint: String,
@@ -421,6 +413,20 @@ enum Command {
         #[arg(long = "stop-after", value_name = "SECS")]
         stop_after: Option<u64>,
     },
+    /// Cuts and embeds the JORF issues whose acts changed since their
+    /// passages were cut.
+    EmbedPublications {
+        /// Bounds the issues visited (default: all).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// On the local hosts alone, never on Cloudflare.
+        #[arg(long)]
+        stock: bool,
+        /// Starts no issue after this many seconds, writes those in flight and
+        /// ends with success.
+        #[arg(long = "stop-after", value_name = "SECS")]
+        stop_after: Option<u64>,
+    },
     /// Purge les liens de réversion (reverses).
     PurgeReverses,
     /// Withdraws a decision at its address: no ingest writes it back until the
@@ -461,10 +467,6 @@ enum Command {
         /// Credentials this run may spend, by tenant or fingerprint; every live one when absent.
         #[arg(long = "account")]
         accounts: Vec<String>,
-        /// `SEAT=PERCENT`: a luna seat, by tenant or fingerprint, fills each of its windows
-        /// up to this share only; one parked by hand serves under it.
-        #[arg(long = "seat-cap", value_parser = parse_seat_cap)]
-        seat_caps: Vec<(String, f64)>,
         /// Jurisdiction types the cited or tiered order takes, `CC` and `CE` for the
         /// supreme courts; every one when absent.
         #[arg(long = "jurisdiction")]
@@ -1151,13 +1153,19 @@ enum Command {
         #[arg(value_enum)]
         fonds: OcrFonds,
     },
-    /// Empties the pages of a fonds' kept OCR answers its scan leaves blank, the text the OCR wrote on them, and rewrites the fonds' text; only the pages whose answer looks invented are drawn again, and the circulaires' pages, whose PDFs stay at DILA, come from `--pages`.
-    OcrBlank {
+    /// Sets pages of a fonds' kept OCR answers and rewrites the fonds' text: the bulletins' and the recueils' pages their scan leaves blank are emptied, only those whose answer looks invented drawn again; the circulaires' pages, whose PDFs stay at DILA, come from `--pages`, each emptied or given a text.
+    OcrPages {
         #[arg(value_enum)]
         fonds: OcrFonds,
-        /// The circulaires' pages to empty, `<id> <page>` a line.
+        /// The circulaires' pages, `<id> <page>` a line to empty the page, `<id> <page> <file>` to set its text from the file.
         #[arg(long)]
         pages: Option<std::path::PathBuf>,
+        /// The engine that read the texts `--pages` gives, stamped on each page written.
+        #[arg(long)]
+        model: Option<String>,
+        /// The pages `--pages` gives complete their circulaires: each answer kept in pages is then kept whole.
+        #[arg(long)]
+        whole: bool,
         /// Counts, writes nothing.
         #[arg(long)]
         dry_run: bool,
@@ -1437,6 +1445,14 @@ enum Command {
         full: bool,
         #[arg(long)]
         limit: Option<usize>,
+    },
+    /// Sorts the JORF's and the bulletins' stock for their rulings, counted per issuer and kind;
+    /// `--apply` writes them out of the norms, `--restore` names a trace whose rules come back.
+    JournalRulings {
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        restore: Option<std::path::PathBuf>,
     },
     /// Takes the JO texts with neither body nor article that name their addressees
     /// out of the norms, each slug leading to its notice. Counts only, without `--apply`.
@@ -1787,10 +1803,12 @@ enum Command {
         #[arg(long, value_enum, default_value_t = pipeline::IngestMode::MissingHash)]
         mode: pipeline::IngestMode,
     },
-    /// The deeds companies filed at the INPI, the companies the decisions name most first: lists again the companies listed 30 days ago, then downloads into the bucket until `--calls` INPI calls are spent, each deed's row and text written to `inpi_deed`.
+    /// The deeds companies filed at the INPI, the companies the decisions name most first: lists again the companies listed 30 days ago, then downloads into the bucket until `--calls` INPI calls are spent or `--minutes` have passed, each deed's row and text written to `inpi_deed`.
     InpiDeeds {
         #[arg(long)]
         calls: u64,
+        #[arg(long)]
+        minutes: Option<u64>,
     },
     /// The deeds the INPI cache lists and the bucket holds, written to `inpi_deed` without an INPI call; a company whose stored deed has no row is listed again by the next `inpi-deeds`, after which this command reads its text.
     InpiDeedsIndex,
@@ -1828,6 +1846,26 @@ enum Command {
     SyncAcco {
         #[arg(long)]
         stock: bool,
+        /// A file of documents, one a line as the archives name them under `bureautique/`, read again although their agreement is unchanged, after a change to how a file is read, from the archives holding one, brought back from the cache bucket; nothing is fetched from the DILA.
+        #[arg(long)]
+        reread: Option<std::path::PathBuf>,
+        /// Logs the archives `--reread` would bring back from the cache bucket, and stops.
+        #[arg(long, requires = "reread")]
+        dry_run: bool,
+    },
+    /// The company agreements whose file is images, listed in `ingest/acco/no-text.tsv`: the pages of their files that show a picture or its text, from the ACCO archives, laid out, drawn and read by the Mistral OCR, each answer kept in the bucket, and written as `sync-acco` writes them, those read to no text moved to `ingest/acco/ocr-empty.tsv`; with `--count`, those pages counted and nothing sent.
+    OcrAcco {
+        #[arg(long)]
+        count: bool,
+        /// Files sent to the OCR at most, for a trial run.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// The faces that lay the pages out, the redaction module's `redactor/fonts`.
+        #[arg(long)]
+        fonts: std::path::PathBuf,
+        /// Logs the archives the run would bring back from the cache bucket, and stops.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// The Code du travail numérique's own pages (answers by agreement, ministry sheets, information pages) as `FICHE_PRATIQUE` texts with their edges to the codes: the pages its sitemap dates anew since their visit, ten minutes of reading; all of them with `--full`.
     SyncCtn {
@@ -1849,13 +1887,23 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// The Recueil des arrêts du Conseil d'État of 1821 to 1954 from Gallica: each volume's `texte/<ark>.texteBrut.html` and `pagination/<ark>.pagination.xml` under `dir`, as `listing/volumes.json` lists them, cut into the Conseil d'État's and the Tribunal des conflits' decisions. A decision already written with the same text is skipped.
+    /// Merges each decision the Revue générale du droit alone holds into the decision a reviewed pairs file names beside it, `<keeper> <loser>` a line, when both share court, day and a docket key and the loser's text is held in the keeper's, or court and day alone on a `day <keeper> <loser>` line, and retires each post a `retire <source_uid> <holder>` line names, whose text is the holder's decision, until the post changes. A pair an earlier run merged has its keeper's fields fused again, so a run stopped before its end is replayed whole. Writes nothing without `--apply`.
+    MergeRgdTwins {
+        pairs: std::path::PathBuf,
+        /// Merges and retires; without it, logs each line and writes nothing.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// The Recueil des arrêts du Conseil d'État of 1821 to 1954 from Gallica: each volume's `texte/<ark>.texteBrut.html` and `pagination/<ark>.pagination.xml` under `dir`, as `listing/volumes.json` lists them, cut into the Conseil d'État's and the Tribunal des conflits' decisions. A decision already written with the same text is skipped. A record its view no longer cuts is renamed onto the new head that reads as its own, and keeps its decision and address, or else retired.
     LoadLebon {
         dir: std::path::PathBuf,
         /// These volumes alone.
         #[arg(long = "ark")]
         arks: Vec<String>,
-        /// Cuts and counts, writes the cut under `dir/cut/` and nothing to the base.
+        /// Puts each record an earlier reload retired back on its decision, the record that took its place moving onto it from its own decision, which leaves as an absorbed copy does; writes nothing else.
+        #[arg(long)]
+        restore: bool,
+        /// Cuts, reads the base and counts what the run would create, update, rename, retire or restore; writes the cut under `dir/cut/` and nothing to the base.
         #[arg(long)]
         dry_run: bool,
     },
@@ -2030,7 +2078,7 @@ enum Command {
         /// Which visited states are read again: those modified since, or every one not visited for six days too.
         #[arg(long, value_enum, default_value_t = pipeline::NormsScan::Daily)]
         scan: pipeline::NormsScan,
-        /// Reads only the acts with these keys, separated by commas, at their publisher (RS number at Fedlex, a Justel numac, `FR/121.1` for a canton, eJO post ids, CNLEGIS ids or uids, Adala file ids, a Beninese law's uid such as `BJ/LOI-2013-06`, a Justice Laws folder such as `C-46` or `DORS-2007-151`, an e-Laws key such as `92c06` or `900194`, a LégisQuébec or New Brunswick key such as `A-2.1-r2` or `2011-c23`, a BC Laws key such as `14015` or `36-2016`, an Alberta key such as `A-1.4` or `230-1999`, a Yukon key such as `2002-0133` or `R-1980-0303`, a Newfoundland and Labrador key such as `A-14` or `NLR-79-16`, a Manitoba key such as `A2` or `73-2015`, a BWB id such as `BWBR0005289` or `BWBV0001029`, a Tunisian code's slug such as `code-travail-tunisie-tn`), or every act under a key (`FR`).
+        /// Reads only the acts with these keys, separated by commas, at their publisher (RS number at Fedlex, a Justel numac, `FR/121.1` for a canton, eJO post ids, CNLEGIS ids or uids, Adala file ids, a Beninese law's uid such as `BJ/LOI-2013-06`, a Justice Laws folder such as `C-46` or `DORS-2007-151`, an e-Laws key such as `92c06` or `900194`, a LégisQuébec or New Brunswick key such as `A-2.1-r2` or `2011-c23`, a BC Laws key such as `14015` or `36-2016`, an Alberta key such as `A-1.4` or `230-1999`, a Yukon key such as `2002-0133` or `R-1980-0303`, a Newfoundland and Labrador key such as `A-14` or `NLR-79-16`, a Manitoba key such as `A2` or `73-2015`, a BWB id such as `BWBR0005289` or `BWBV0001029`, a Tunisian code's slug such as `code-travail-tunisie-tn`, a Lexpol id such as `181151` or a uid such as `FR-PF/LP-2020-34`), or every act under a key (`FR`).
         #[arg(long)]
         only: Option<String>,
         /// Lists at most this many texts at each publisher host.
@@ -2041,6 +2089,7 @@ enum Command {
         fresh: bool,
         /// Reads no act never visited once this many minutes have passed, and says how many each publisher has left: a first read carries over to the next run.
         /// For ca-mb and ca-nl, first reads the site's indexes, then the pages they list into the cache for this many minutes, those never kept first, then those kept longest ago; without it they load the cache alone.
+        /// For pf, first reads Lexpol's listing once a day, then into the cache for this many minutes the pages lacking a version it names, the latest version of each text in force, the texts' older versions, then the codes'; without it pf loads the cache alone.
         #[arg(long)]
         minutes: Option<u64>,
         /// Reads the states a run would read and rebuilds the texts it would write, and writes nothing but a Tunisian code's dataset, to `ingest/cache/justice-tn/`.
@@ -2049,6 +2098,9 @@ enum Command {
         /// Reads CNLEGIS's scans, and a Tunisian code's changed Arabic edition, by the OCR on the keys whose tenant starts with this; without it a scan is visited and not written, and a Tunisian code fails.
         #[arg(long)]
         ocr_tenant: Option<String>,
+        /// For pf and nc, seconds of pause after each batch of texts written.
+        #[arg(long)]
+        pace: Option<u64>,
     },
     /// The French decisions of the Belgian courts juportal.be publishes, each page fetched then loaded and kept; each run reads the portal's feeds since the last one.
     SyncJuportal {
@@ -2395,6 +2447,18 @@ enum ActesAction {
     },
     /// Looks up through the Recherche d'entreprises API the départements of the authorities whose acts no commune places, a région under each of its départements, writes each act's départements, and counts the acts per départements and nature.
     Place,
+    /// Reads the acts' scanned pages through the OCR pool, newest first, once the recueils' scans are read; a page's answer kept beside the PDF.
+    Ocr {
+        /// Reads every page of the acts listed in this file, one id a line, rather than the queue.
+        #[arg(long)]
+        ids: Option<std::path::PathBuf>,
+        /// Stops once this many pages are sent.
+        #[arg(long)]
+        pages: Option<usize>,
+        /// Stops after this many minutes.
+        #[arg(long)]
+        minutes: Option<u64>,
+    },
 }
 
 /// A state that takes a local authority's act out of the fetch queue.
@@ -2441,6 +2505,10 @@ enum AssertionsCommand {
         text_uid: Option<String>,
         #[arg(long)]
         dry_run: bool,
+        /// Starts no batch of texts with an article after this many seconds, then
+        /// compiles the texts without one and ends with success.
+        #[arg(long = "stop-after", value_name = "SECS")]
+        stop_after: Option<u64>,
     },
     /// The three-term control per unfolded place: overlap, gap, inversion, and
     /// the versions without a state. Reports, breaks nothing.
@@ -2473,9 +2541,9 @@ enum DbCommand {
         #[arg(long)]
         apply: bool,
     },
-    /// Writes each passage's scope seat from its decision, in id order, a vacuum every
-    /// `--vacuum-every` rows written so the next batches reuse the space; resumes from `--from-id`.
-    FillChunkScopeSeat {
+    /// Writes each passage's scope seat and seat paths from its decision, in id order, a vacuum
+    /// every `--vacuum-every` rows written so the next batches reuse the space; resumes from `--from-id`.
+    FillChunkSeats {
         #[arg(long, default_value_t = 0)]
         from_id: i64,
         #[arg(long, default_value_t = 10_000)]
@@ -2489,6 +2557,15 @@ enum DbCommand {
 }
 
 impl Command {
+    /// The run's own `--minutes`, after which no chunk starts.
+    fn chunk_minutes(&self) -> Option<u64> {
+        match self {
+            Command::Registries { minutes, .. } => *minutes,
+            Command::PartiesRejudge { minutes, .. } => Some(*minutes),
+            _ => None,
+        }
+    }
+
     fn label(&self) -> &'static str {
         match self {
             Command::Chain { .. } => "chain",
@@ -2512,6 +2589,7 @@ impl Command {
             Command::EmbedMissing { .. } => "embed-missing",
             Command::EmbedNorms { .. } => "embed-norms",
             Command::EmbedParliament { .. } => "embed-parliament",
+            Command::EmbedPublications { .. } => "embed-publications",
             Command::PurgeReverses => "purge-reverses",
             Command::Withdraw { .. } => "withdraw",
             Command::GenerateSummaries { .. } => "generate-summaries",
@@ -2576,7 +2654,7 @@ impl Command {
             Command::BucketCompress { .. } => "bucket-compress",
             Command::OcrPdf { .. } => "ocr-pdf",
             Command::OcrRebuild { .. } => "ocr-rebuild",
-            Command::OcrBlank { .. } => "ocr-blank",
+            Command::OcrPages { .. } => "ocr-pages",
             Command::SyncQuestions { .. } => "sync-questions",
             Command::SyncParliament { .. } => "sync-parliament",
             Command::SyncParliamentAmendments { .. } => "sync-parliament-amendments",
@@ -2621,6 +2699,7 @@ impl Command {
             Command::IngestEuCatalog { .. } => "ingest-eu-catalog",
             Command::SyncEuCatalog { .. } => "sync-eu-catalog",
             Command::EuBodies { .. } => "eu-bodies",
+            Command::JournalRulings { .. } => "journal-rulings",
             Command::MoveToJournal { .. } => "move-to-journal",
             Command::SyncEuJorf { .. } => "sync-eu-jorf",
             Command::MergeEuSwappedUids { .. } => "merge-eu-swapped-uids",
@@ -2670,10 +2749,12 @@ impl Command {
             Command::SyncCnilSite { .. } => "sync-cnil-site",
             Command::SyncCtn { .. } => "sync-ctn",
             Command::SyncAcco { .. } => "sync-acco",
+            Command::OcrAcco { .. } => "ocr-acco",
             Command::SyncComeu { .. } => "sync-comeu",
             Command::SyncAmf { .. } => "sync-amf",
             Command::SyncJuradmSite { .. } => "sync-juradm-site",
             Command::LoadRgd { .. } => "load-rgd",
+            Command::MergeRgdTwins { .. } => "merge-rgd-twins",
             Command::LoadLebon { .. } => "load-lebon",
             Command::SyncCcSite => "sync-cc-site",
             Command::SyncCcCommentaries { .. } => "sync-cc-commentaries",
@@ -2696,6 +2777,9 @@ impl Command {
             Command::Actes {
                 action: ActesAction::Place,
             } => "actes:place",
+            Command::Actes {
+                action: ActesAction::Ocr { .. },
+            } => "actes:ocr",
             Command::Gazette { .. } => "gazette",
             Command::SyncJuricaf { .. } => "sync-juricaf",
             Command::SyncEntscheidsuche { .. } => "sync-entscheidsuche",
@@ -2734,7 +2818,7 @@ impl Command {
             Command::Db(DbCommand::GcMcp) => "db:gc-mcp",
             Command::Db(DbCommand::Prewarm) => "db:prewarm",
             Command::Db(DbCommand::PurgeOrphanTombstones { .. }) => "db:purge-orphan-tombstones",
-            Command::Db(DbCommand::FillChunkScopeSeat { .. }) => "db:fill-chunk-scope-seat",
+            Command::Db(DbCommand::FillChunkSeats { .. }) => "db:fill-chunk-seats",
         }
     }
 }
@@ -2751,10 +2835,24 @@ async fn main() -> Result<()> {
     let result = match cli.command {
         Command::Chain { kind, plan: false } => chain::run(kind).await,
         Command::Chain { kind, plan: true } => chain::walk(kind).await,
-        command => run_with_watchdog(command, settings.watchdog_secs).await,
+        command => {
+            let watchdog_secs = direct_watchdog_secs(&command, settings.watchdog_secs);
+            run_with_watchdog(command, watchdog_secs).await
+        }
     };
     arm_teardown_sentinel();
     result
+}
+
+/// What a run with `--minutes` may take past them: the chunk under way, then the closing count.
+const PAST_MINUTES_SECS: u64 = 900;
+
+/// The setting, raised so a run's own `--minutes` ends it before the watchdog does; 0 stays off.
+fn direct_watchdog_secs(command: &Command, setting: u64) -> u64 {
+    match command.chunk_minutes() {
+        Some(minutes) if setting > 0 => setting.max(minutes * 60 + PAST_MINUTES_SECS),
+        _ => setting,
+    }
 }
 
 /// Délai accordé au teardown post-commande (flush télémétrie + drop du
@@ -2851,14 +2949,14 @@ fn install_panic_hook() {
 
 fn init_telemetry(log_level: &str, settings: &Settings) -> Result<TelemetryGuard> {
     let level = logging::resolve_level(Some(log_level));
-    // `rustls_platform_verifier` loggue en ERROR chaque certificat invalide : le
-    // recensement des profils d'acheteurs sonde des milliers de sites publics dont
-    // beaucoup ont un certificat qui ne couvre pas leur propre nom. Le niveau global
-    // est répété dans la chaîne de directives : la directive par défaut du builder ne
-    // s'applique que si la chaîne est vide.
+    // `rustls_platform_verifier` logs each invalid certificate of the thousands of buyer sites
+    // probed at ERROR, usvg warns on each glyph no face carries, 1.8 a page of the ACCO scans
+    // drawn for the OCR. The builder's default directive applies to an empty string alone.
     let filter = EnvFilter::builder()
         .with_default_directive(level.into())
-        .parse_lossy(format!("{level},rustls_platform_verifier=off"));
+        .parse_lossy(format!(
+            "{level},rustls_platform_verifier=off,usvg::text=error"
+        ));
 
     let otlp = match (
         settings.grafana_otlp_endpoint.clone(),
@@ -2936,6 +3034,7 @@ async fn dispatch(command: Command) -> Result<()> {
                 tenants,
                 account,
                 url,
+                in_flight,
             } => {
                 credential::import(
                     &provider,
@@ -2943,6 +3042,7 @@ async fn dispatch(command: Command) -> Result<()> {
                     tenants.as_deref(),
                     account.as_deref(),
                     url.as_deref(),
+                    in_flight,
                 )
                 .await
             }
@@ -2954,6 +3054,7 @@ async fn dispatch(command: Command) -> Result<()> {
                 account,
             } => credential::name(&fingerprint, tenant.as_deref(), account.as_deref()).await,
             CredentialAction::Forget { fingerprint } => credential::forget(&fingerprint).await,
+            CredentialAction::RenamePool { from, to } => credential::rename_pool(&from, &to).await,
             CredentialAction::Disable {
                 fingerprint,
                 status,
@@ -2962,12 +3063,6 @@ async fn dispatch(command: Command) -> Result<()> {
             CredentialAction::Enable { fingerprint } => credential::enable(&fingerprint).await,
             CredentialAction::Probe { provider, tenant } => {
                 credential::probe(&provider, &tenant).await
-            }
-            CredentialAction::Login => credential::login().await,
-            CredentialAction::Refresh => credential::refresh().await,
-            CredentialAction::Usage => credential::usage().await,
-            CredentialAction::ResetCredit { label, force } => {
-                credential::reset_credit(&label, force).await
             }
         },
         Command::Renvois => renvois::run().await,
@@ -3063,6 +3158,18 @@ async fn dispatch(command: Command) -> Result<()> {
             )
             .await
         }
+        Command::EmbedPublications {
+            limit,
+            stock,
+            stop_after,
+        } => {
+            pipeline::embed_publications(
+                limit,
+                stock,
+                stop_after.map(std::time::Duration::from_secs),
+            )
+            .await
+        }
         Command::PurgeReverses => cmd_purge_reverses().await,
         Command::Withdraw {
             public_id,
@@ -3077,7 +3184,6 @@ async fn dispatch(command: Command) -> Result<()> {
             reverse,
             models,
             accounts,
-            seat_caps,
             jurisdictions,
             named,
             langs,
@@ -3109,7 +3215,6 @@ async fn dispatch(command: Command) -> Result<()> {
                 order,
                 models,
                 accounts,
-                seat_caps,
                 langs,
                 reader,
                 stop_after.map(std::time::Duration::from_secs),
@@ -3409,14 +3514,19 @@ async fn dispatch(command: Command) -> Result<()> {
             OcrFonds::Bulletins => pipeline::rebuild_bulletins_ocr().await,
             OcrFonds::Raa => pipeline::rebuild_raa_ocr().await,
         },
-        Command::OcrBlank {
+        Command::OcrPages {
             fonds,
             pages,
+            model,
+            whole,
             dry_run,
         } => match fonds {
             OcrFonds::Circulaires => {
-                let list = pages.ok_or_else(|| anyhow!("ocr-blank circulaires takes --pages"))?;
-                pipeline::blank_circulaires_ocr(&list, dry_run).await
+                let list = pages.ok_or_else(|| anyhow!("ocr-pages circulaires takes --pages"))?;
+                pipeline::set_circulaires_ocr_pages(&list, model.as_deref(), whole, dry_run).await
+            }
+            _ if pages.is_some() || model.is_some() || whole => {
+                anyhow::bail!("--pages, --model and --whole are the circulaires' alone")
             }
             OcrFonds::Bulletins => pipeline::blank_bulletins_ocr(dry_run).await,
             OcrFonds::Raa => pipeline::blank_raa_ocr(dry_run).await,
@@ -3506,6 +3616,9 @@ async fn dispatch(command: Command) -> Result<()> {
             refresh,
             dry_run,
         } => pipeline::fill_eu_bodies(limit, refresh, dry_run).await,
+        Command::JournalRulings { apply, restore } => {
+            pipeline::journal_rulings(apply, restore.as_deref()).await
+        }
         Command::MoveToJournal {
             with_body,
             notices,
@@ -3588,7 +3701,7 @@ async fn dispatch(command: Command) -> Result<()> {
         Command::IngestCnda { mode, only } => pipeline::ingest_cnda(mode, only).await,
         Command::SyncCnda => pipeline::sync_cnda().await,
         Command::IngestDdd { mode } => pipeline::ingest_ddd(mode).await,
-        Command::InpiDeeds { calls } => pipeline::inpi_deeds(calls).await,
+        Command::InpiDeeds { calls, minutes } => pipeline::inpi_deeds(calls, minutes).await,
         Command::InpiDeedsIndex => pipeline::inpi_deeds_index().await,
         Command::SyncDdd { full } => pipeline::sync_ddd(full).await,
         Command::SyncAdlc { mode } => pipeline::sync_adlc(mode).await,
@@ -3596,7 +3709,17 @@ async fn dispatch(command: Command) -> Result<()> {
         Command::SyncCcomptes { full } => pipeline::sync_ccomptes(full).await,
         Command::SyncCnilSite { full, dry_run } => pipeline::sync_cnil_site(full, dry_run).await,
         Command::SyncCtn { full } => pipeline::sync_ctn(full).await,
-        Command::SyncAcco { stock } => pipeline::sync_acco(stock).await,
+        Command::SyncAcco {
+            stock,
+            reread,
+            dry_run,
+        } => pipeline::sync_acco(stock, reread, dry_run).await,
+        Command::OcrAcco {
+            count,
+            limit,
+            fonts,
+            dry_run,
+        } => pipeline::ocr_acco(count, limit, fonts, dry_run).await,
         Command::SyncComeu { full } => pipeline::sync_comeu(full).await,
         Command::SyncAmf { full } => pipeline::sync_amf(full).await,
         Command::SyncJuradmSite {
@@ -3605,9 +3728,13 @@ async fn dispatch(command: Command) -> Result<()> {
             minutes,
         } => pipeline::sync_juradm_site(full, &courts, minutes).await,
         Command::LoadRgd { dir, dry_run } => pipeline::load_rgd(&dir, dry_run).await,
-        Command::LoadLebon { dir, arks, dry_run } => {
-            pipeline::load_lebon(&dir, &arks, dry_run).await
-        }
+        Command::MergeRgdTwins { pairs, apply } => pipeline::merge_rgd_twins(&pairs, apply).await,
+        Command::LoadLebon {
+            dir,
+            arks,
+            restore,
+            dry_run,
+        } => pipeline::load_lebon(&dir, &arks, restore, dry_run).await,
         Command::SyncCcSite => pipeline::sync_cc_site().await,
         Command::SyncCcCommentaries { limit } => pipeline::sync_cc_commentaries(limit).await,
         Command::SyncConsiliaweb {
@@ -3654,6 +3781,11 @@ async fn dispatch(command: Command) -> Result<()> {
                 pipeline::requeue_actes(&host, state.column()).await
             }
             ActesAction::Place => pipeline::place_actes().await,
+            ActesAction::Ocr {
+                ids,
+                pages,
+                minutes,
+            } => pipeline::ocr_actes(ids.as_deref(), pages, minutes).await,
         },
         Command::Gazette {
             source,
@@ -3746,9 +3878,10 @@ async fn dispatch(command: Command) -> Result<()> {
             minutes,
             dry_run,
             ocr_tenant,
+            pace,
         } => {
             pipeline::sync_norms(
-                country, scan, only, limit, fresh, minutes, dry_run, ocr_tenant,
+                country, scan, only, limit, fresh, minutes, dry_run, ocr_tenant, pace,
             )
             .await
         }
@@ -3859,12 +3992,14 @@ async fn dispatch(command: Command) -> Result<()> {
             days,
             text_uid,
             dry_run,
+            stop_after,
         }) => {
             pipeline::assertions_compile(pipeline::CompileOptions {
                 full,
                 days,
                 text_uid,
                 dry_run,
+                stop_after: stop_after.map(std::time::Duration::from_secs),
             })
             .await
         }
@@ -4180,7 +4315,6 @@ async fn summary_pipeline_generate(
     order: summary::Order,
     models: Vec<summary::Model>,
     accounts: Vec<String>,
-    seat_caps: Vec<(String, f64)>,
     langs: Vec<String>,
     reader: Option<String>,
     stop_after: Option<std::time::Duration>,
@@ -4204,7 +4338,6 @@ async fn summary_pipeline_generate(
             &models
         },
         &accounts,
-        &seat_caps,
         &langs,
         reader.as_deref(),
         stop_after,
@@ -4225,19 +4358,6 @@ fn parse_attach(raw: &str) -> Result<(String, String), String> {
     raw.split_once('=')
         .map(|(slug, public_id)| (slug.to_owned(), public_id.to_owned()))
         .ok_or_else(|| format!("`{raw}`: SLUG=PUBLIC_ID expected"))
-}
-
-fn parse_seat_cap(raw: &str) -> Result<(String, f64), String> {
-    let (seat, percent) = raw
-        .split_once('=')
-        .ok_or_else(|| format!("`{raw}`: SEAT=PERCENT expected"))?;
-    let percent: f64 = percent
-        .parse()
-        .map_err(|_| format!("`{percent}` is not a percentage"))?;
-    if !(0.0..100.0).contains(&percent) {
-        return Err(format!("{percent} outside [0, 100)"));
-    }
-    Ok((seat.to_string(), percent))
 }
 
 async fn summary_pipeline_recollage(
@@ -4266,7 +4386,6 @@ async fn summary_pipeline_recollage(
         } else {
             &models
         },
-        &[],
         &[],
         &[],
         None,
@@ -4555,8 +4674,8 @@ async fn cmd_indexnow(since_hours: f64, max_urls: usize) -> Result<()> {
 /// pool's: a session `SET` overrides the startup `options`, finite so a runaway op is killed.
 const MAINTENANCE_STATEMENT_TIMEOUT: &str = "2h";
 
-/// `statement_timeout` of `db reindex-search`. Its seven `REINDEX CONCURRENTLY` wait on
-/// each other's snapshots and end together, at the pace of the largest.
+/// `statement_timeout` of each `REINDEX CONCURRENTLY` of `db reindex-search`. The seven tables'
+/// rebuilds wait on each other's snapshots and end together, at the pace of the largest.
 const REINDEX_STATEMENT_TIMEOUT: &str = "4h";
 
 /// Maintenance DB. Toutes ouvrent une connexion en `autocommit` et
@@ -4582,12 +4701,12 @@ async fn cmd_db(command: DbCommand) -> Result<()> {
         DbCommand::VacuumFull => db_vacuum_full(&pool).await,
         DbCommand::GcMcp => db_gc_mcp(&conn).await,
         DbCommand::Prewarm => db_prewarm(&conn).await,
-        DbCommand::FillChunkScopeSeat {
+        DbCommand::FillChunkSeats {
             from_id,
             batch,
             vacuum_every,
             max_secs,
-        } => db_fill_chunk_scope_seat(&conn, from_id, batch, vacuum_every, max_secs).await,
+        } => db_fill_chunk_seats(&conn, from_id, batch, vacuum_every, max_secs).await,
         DbCommand::PurgeOrphanTombstones { apply } => {
             db_purge_orphan_tombstones(&conn, apply).await
         }
@@ -4672,6 +4791,24 @@ async fn drop_invalid_indexes(conn: &lj_pg::db::Connection, table: &str) -> Resu
     Ok(())
 }
 
+/// The indexes of a table and of its TOAST table that `db reindex-search` rebuilds: all but
+/// the `vchordrq` ones.
+async fn rebuilt_indexes(conn: &lj_pg::db::Connection, table: &str) -> Result<Vec<String>> {
+    let rows = conn
+        .query(
+            "SELECT format('%I.%I', n.nspname, c.relname) FROM pg_class c \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_index i ON i.indexrelid = c.oid \
+             JOIN pg_am a ON a.oid = c.relam \
+             WHERE a.amname <> 'vchordrq' AND i.indrelid IN (to_regclass($1), \
+                   (SELECT reltoastrelid FROM pg_class WHERE oid = to_regclass($1))) \
+             ORDER BY c.oid",
+            &[&table],
+        )
+        .await?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
 /// `VACUUM` after a rebuild, with `ANALYZE` on a table carrying a VectorChord index: VectorChord
 /// 1.1.1 reports no heap tuples at build, so the rebuild writes 0 to the table's `reltuples`.
 async fn vacuum_after_rebuild(conn: &lj_pg::db::Connection, table: &str) -> Result<()> {
@@ -4734,24 +4871,25 @@ async fn cancel_blocking_transactions(conn: &lj_pg::db::Connection) -> Result<()
     Ok(())
 }
 
-/// Maintenance hebdomadaire des tables de recherche :
-/// `REINDEX TABLE CONCURRENTLY` puis `VACUUM`, table par table, en
-/// parallèle. Zéro indisponibilité.
+/// Weekly maintenance of the search tables, one connection per table in parallel, no
+/// exclusive lock: each index of the table and of its TOAST table but the `vchordrq` ones is
+/// rebuilt by `REINDEX INDEX CONCURRENTLY`, then the table gets a plain `VACUUM`.
 ///
-/// `REINDEX TABLE` et non `REINDEX INDEX` sur les seuls BM25 : les btrees
-/// bloatent tout autant. Le rebuild purge aussi les tombstones tantivy des
-/// index BM25, que la politique de merge par couches ne reprend jamais.
+/// The rebuild undoes the btrees' bloat and purges the tantivy tombstones of the BM25 indexes,
+/// which the layered merge policy never reclaims. A `vchordrq` index keeps the lists of its
+/// build and `VACUUM` removes its dead tuples: each rebuild scans the heap twice and waits on
+/// the other tables' rebuilds, which 48 of them on `decision_chunks` stretched past 9,000 s.
 ///
-/// Le `VACUUM` simple qui suit rend l'espace mort du heap réutilisable sur
-/// place et entretient la visibility map ; il ne rend rien à l'OS.
+/// The `VACUUM` makes the heap's dead space reusable in place and keeps the visibility map; it
+/// gives nothing back to the OS.
 ///
 /// Alongside, `VACUUM_TABLES` get a `VACUUM (ANALYZE)` alone, one after the other.
 ///
-/// `CONCURRENTLY` ne peut pas tourner dans un bloc transactionnel →
-/// `batch_execute` (protocole simple, hors transaction implicite des
-/// requêtes paramétrées). Un échec ne coûte que sa semaine : les index en
-/// place restent valides et servent, l'orphelin est nettoyé, et la chaîne
-/// remonte `chain_failed`. Pas de retry.
+/// A failure costs its week: the indexes in place stay valid and serve, the leftover is
+/// dropped, and the chain reports `chain_failed`. No retry.
+///
+/// It ends on a `warn!` for each scope seat holding decisions whose passages
+/// have no vector index of their own.
 async fn db_reindex_search(pool: &deadpool_postgres::Pool) -> Result<()> {
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     cancel_blocking_transactions(&conn).await?;
@@ -4775,14 +4913,20 @@ async fn db_reindex_search(pool: &deadpool_postgres::Pool) -> Result<()> {
             .await?;
             drop_invalid_indexes(&conn, table).await?;
 
-            println!("REINDEX TABLE CONCURRENTLY {table} … [no exclusive lock]");
+            let indexes = rebuilt_indexes(&conn, table).await?;
+            println!(
+                "REINDEX INDEX CONCURRENTLY: {} indexes of {table} … [no exclusive lock]",
+                indexes.len()
+            );
             let started = std::time::Instant::now();
-            let outcome = conn
-                .batch_execute(&format!("REINDEX TABLE CONCURRENTLY {table}"))
-                .await;
-            if let Err(e) = outcome {
-                drop_invalid_indexes(&conn, table).await?;
-                return Err(anyhow!("REINDEX {table} : {e}"));
+            for index in &indexes {
+                let outcome = conn
+                    .batch_execute(&format!("REINDEX INDEX CONCURRENTLY {index}"))
+                    .await;
+                if let Err(e) = outcome {
+                    drop_invalid_indexes(&conn, table).await?;
+                    return Err(anyhow!("REINDEX {index} : {e}"));
+                }
             }
             println!("REINDEX {table} done in {} s.", started.elapsed().as_secs());
 
@@ -4822,6 +4966,20 @@ async fn db_reindex_search(pool: &deadpool_postgres::Pool) -> Result<()> {
         failures.push(e.to_string());
     }
     sweeper.abort();
+    let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    let unindexed = lj_store::repository::DecisionRepository::new(&conn)
+        .unindexed_scope_seats()
+        .await?;
+    for (seat, decisions) in &unindexed {
+        tracing::warn!(
+            seat,
+            decisions,
+            "reindex-search: a scope seat has no vector index, its passages are outside every vector search"
+        );
+    }
+    if unindexed.is_empty() {
+        tracing::info!("reindex-search: every scope seat holding decisions has its vector index");
+    }
     if !failures.is_empty() {
         return Err(anyhow!(
             "reindex-search en échec — {}",
@@ -4908,7 +5066,7 @@ async fn db_vacuum_full(pool: &deadpool_postgres::Pool) -> Result<()> {
     Ok(())
 }
 
-async fn db_fill_chunk_scope_seat(
+async fn db_fill_chunk_seats(
     conn: &lj_pg::db::Connection,
     from_id: i64,
     batch: i64,
@@ -4919,10 +5077,10 @@ async fn db_fill_chunk_scope_seat(
     let started = std::time::Instant::now();
     let (mut after, mut written, mut since_vacuum) = (from_id, 0u64, 0u64);
     while started.elapsed().as_secs() < max_secs {
-        let Some((last, n)) = repo.fill_chunk_scope_seat(after, batch).await? else {
+        let Some((last, n)) = repo.fill_chunk_seats(after, batch).await? else {
             tracing::warn!(
                 written,
-                "fill-chunk-scope-seat: every passage carries its scope seat"
+                "fill-chunk-seats: every passage carries its decision's seats"
             );
             return Ok(());
         };
@@ -4932,14 +5090,14 @@ async fn db_fill_chunk_scope_seat(
         if since_vacuum >= vacuum_every {
             repo.vacuum_chunks().await?;
             since_vacuum = 0;
-            tracing::info!(after, written, "fill-chunk-scope-seat: vacuumed");
+            tracing::info!(after, written, "fill-chunk-seats: vacuumed");
         }
     }
     repo.vacuum_chunks().await?;
     tracing::warn!(
         after,
         written,
-        "fill-chunk-scope-seat: time budget spent, resume with --from-id {after}"
+        "fill-chunk-seats: time budget spent, resume with --from-id {after}"
     );
     Ok(())
 }

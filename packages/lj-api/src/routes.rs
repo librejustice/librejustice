@@ -1286,6 +1286,7 @@ async fn decision_public(
     headers: HeaderMap,
     Path(decision_id): Path<String>,
 ) -> Result<Response> {
+    let decision_id = crate::mcp::rest_decision_id(&state, &decision_id).await?;
     let detail = decisions::get_decision(&state, &decision_id, None).await?;
     api_read(
         &state,

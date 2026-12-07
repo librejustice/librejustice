@@ -7,13 +7,14 @@ use anyhow::{anyhow, bail, Result};
 
 use lj_bucket::{key, Bucket};
 use lj_parse::{
-    icj_case, icj_case_numbers, icj_listed, icj_names, icj_source_uid, parse_icj_decision, IcjCase,
-    IcjFile, IcjParsed,
+    clean_ocr_markdown, icj_case, icj_case_numbers, icj_listed, icj_names, icj_source_uid,
+    parse_icj_decision, IcjCase, IcjFile, IcjParsed,
 };
 use lj_sources::icj::IcjClient;
 use lj_store::repository::DecisionRepository;
 
 use crate::config::Settings;
+use crate::ocr::{self, Ocr};
 
 use super::batch::drain_batch;
 use super::europe::europe_pool;
@@ -24,6 +25,8 @@ use super::{
 };
 
 const BUCKET_PREFIX: &str = "icj/";
+/// Below this many characters a page on average, a PDF is a scan the OCR reads.
+const TEXT_LAYER_FLOOR_PER_PAGE: usize = 100;
 
 fn page_path(pages: &Path, number: u32, lang: &str) -> PathBuf {
     pages.join(format!("{number}.{lang}.html"))
@@ -97,6 +100,49 @@ async fn held_pdf(
     Ok(pdf.to_vec())
 }
 
+/// A PDF's text layer, else the OCR's reading of the scan, its answer kept in the bucket beside the
+/// file, its pages split by form feeds as `pdftotext` splits them. `None` when the scan waits for a
+/// key or the OCR failed.
+async fn pdf_text(
+    bucket: &Bucket,
+    ocr: Option<&Ocr>,
+    name: &str,
+    pdf: Vec<u8>,
+) -> Result<Option<String>> {
+    let layer = {
+        let pdf = pdf.clone();
+        tokio::task::spawn_blocking(move || lj_sources::pdf::pdftotext_extract(&pdf)).await??
+    };
+    let pages = layer.matches('\x0c').count().max(1);
+    if layer.chars().filter(|c| !c.is_whitespace()).count() >= pages * TEXT_LAYER_FLOOR_PER_PAGE {
+        return Ok(Some(layer));
+    }
+    let answer = key::ocr(&key::icj(name));
+    let pages = match ocr::kept::<Vec<serde_json::Value>>(bucket, &answer).await? {
+        Some(pages) => pages,
+        None => {
+            let Some(ocr) = ocr else {
+                tracing::warn!(file = name, "icj: a scan waits for a Mistral key");
+                return Ok(None);
+            };
+            match ocr.document_kept(bucket, &answer, &pdf, name).await {
+                Ok(reading) => reading.pages,
+                Err(e) => {
+                    tracing::warn!(file = name, error = %e, "icj: the OCR of a scan failed");
+                    return Ok(None);
+                }
+            }
+        }
+    };
+    Ok(Some(
+        pages
+            .iter()
+            .map(|page| clean_ocr_markdown(&ocr::markdown(page)))
+            .collect::<Vec<_>>()
+            .join("\x0c"),
+    ))
+}
+
 fn candidate(parsed: IcjParsed, checksum: String) -> Candidate {
     Candidate {
         decision_id: None,
@@ -121,6 +167,7 @@ struct Tally {
     unchanged: usize,
     read: usize,
     refused: usize,
+    scans_waiting: usize,
     wanted_decisions: BTreeSet<String>,
 }
 
@@ -154,7 +201,8 @@ pub async fn sync_icj(full: bool) -> Result<()> {
     };
 
     let local = staged.join("pdf");
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
+    let ocr = Ocr::from_pool(&repo).await?;
     let mut kept: HashSet<String> = bucket.keys(BUCKET_PREFIX).await?.into_iter().collect();
     let kept_before = kept.len();
     let visited_path = staged.join("visited.json");
@@ -196,14 +244,18 @@ pub async fn sync_icj(full: bool) -> Result<()> {
                 }
                 let mut bytes: Vec<u8> = Vec::new();
                 let mut texts: Vec<(&IcjFile, String)> = Vec::new();
+                let mut waiting = false;
                 for file in present {
                     let pdf = held_pdf(&bucket, &local, &mut kept, &file.name).await?;
                     bytes.extend_from_slice(&pdf);
-                    let text = tokio::task::spawn_blocking(move || {
-                        lj_sources::pdf::pdftotext_extract(&pdf)
-                    })
-                    .await??;
-                    texts.push((file, text));
+                    match pdf_text(&bucket, ocr.as_ref(), &file.name, pdf).await? {
+                        Some(text) => texts.push((file, text)),
+                        None => waiting = true,
+                    }
+                }
+                if waiting {
+                    tally.scans_waiting += 1;
+                    continue;
                 }
                 match parse_icj_decision(case, decision, lang, &texts) {
                     Ok(parsed) => {
@@ -243,6 +295,7 @@ pub async fn sync_icj(full: bool) -> Result<()> {
         unchanged = tally.unchanged,
         read = tally.read,
         refused = tally.refused,
+        scans_waiting = tally.scans_waiting,
         to_stage_decisions = tally.wanted_decisions.len(),
         to_stage_pdfs = wanted.len(),
         in_bucket = kept.len(),

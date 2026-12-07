@@ -422,35 +422,19 @@ impl Document {
     /// text of its first text box instead.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        let mut write = |paragraph: &Paragraph| {
-            if let Some(label) = &paragraph.label {
-                out.push_str(&label.text);
-                out.push(match label.suffix {
-                    LabelSuffix::Tab => '\t',
-                    _ => ' ',
-                });
-            }
-            let shown = |props: &RunProps| match props.export {
-                Export::Shown => !props.hidden || paragraph.hidden_section,
-                Export::Always => true,
-                Export::Never => false,
-            };
-            for inline in &paragraph.inlines {
-                match inline {
-                    Inline::Text(text) if shown(&text.props) => out.push_str(&text.text),
-                    Inline::Char(c, props) if shown(props) => out.push(*c),
-                    Inline::Note(note, props) if shown(props) => out.push_str(&note.label),
-                    Inline::Tab(_) => out.push('\t'),
-                    Inline::Break(Break::Line) => out.push('\n'),
-                    _ => {}
-                }
-            }
-            out.push('\n');
-        };
+        let mut write = |paragraph: &Paragraph| write_paragraph(&mut out, paragraph, false);
         match self.lone_text_box() {
             Some(story) => visit_blocks(story, &mut write),
             None => self.visit_paragraphs(&mut write),
         }
+        out
+    }
+
+    /// [`Self::text`], with the paragraphs of each frame and text box written before the paragraph
+    /// that anchors them: a Word file converted from a PDF can set every paragraph in a frame.
+    pub fn text_with_frames(&self) -> String {
+        let mut out = String::new();
+        self.visit_paragraphs(&mut |paragraph| write_paragraph(&mut out, paragraph, true));
         out
     }
 
@@ -526,6 +510,41 @@ impl Document {
             }
         }
     }
+}
+
+fn write_paragraph(out: &mut String, paragraph: &Paragraph, frames: bool) {
+    if frames {
+        for inline in &paragraph.inlines {
+            if let Inline::Drawing(drawing) = inline {
+                drawing.shape.stories(&mut |story| {
+                    visit_blocks(story, &mut |p| write_paragraph(out, p, true));
+                });
+            }
+        }
+    }
+    if let Some(label) = &paragraph.label {
+        out.push_str(&label.text);
+        out.push(match label.suffix {
+            LabelSuffix::Tab => '\t',
+            _ => ' ',
+        });
+    }
+    let shown = |props: &RunProps| match props.export {
+        Export::Shown => !props.hidden || paragraph.hidden_section,
+        Export::Always => true,
+        Export::Never => false,
+    };
+    for inline in &paragraph.inlines {
+        match inline {
+            Inline::Text(text) if shown(&text.props) => out.push_str(&text.text),
+            Inline::Char(c, props) if shown(props) => out.push(*c),
+            Inline::Note(note, props) if shown(props) => out.push_str(&note.label),
+            Inline::Tab(_) => out.push('\t'),
+            Inline::Break(Break::Line) => out.push('\n'),
+            _ => {}
+        }
+    }
+    out.push('\n');
 }
 
 /// Paragraphs of `list` in reading order, those of its tables' cells included.

@@ -150,6 +150,25 @@ static DELEGATION: LazyLock<Regex> = LazyLock::new(|| {
         r"portant (d[ée]l[ée]gation|subd[ée]l[ée]gation)s? (de signature|de pouvoirs?|d.attributions?)|d[ée]l[ée]gations? de signature",
     )
 });
+static ACT_WORD: LazyLock<Regex> =
+    LazyLock::new(|| title_pattern(r"^\s*(recommandations?|d[ée]cisions?|d[ée]lib[ée]rations?)\b"));
+static ADDRESSEE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
+    title_pattern(
+        r"\b(aux|des|les|par les) (éditeurs|opérateurs|fournisseurs|distributeurs|gestionnaires de r[ée]seaux|services de (radio|télévision|communication|médias)|responsables de traitement|plateformes)\b|\b(recommandations?|lignes directrices|principes?|r[eè]gles|m[ée]thodes?|normes?( simplifi[ée]es?)?|r[ée]f[ée]rentiels?|dispense de d[ée]claration|pluralisme)\b",
+    )
+});
+static OWN_ADDRESSEE: LazyLock<Regex> = LazyLock::new(|| {
+    title_pattern(
+        r"\b(la|une|les) soci[ée]t[ée]s?\b|l.association|\b(la|une) (sa|sas|sarl|eurl|snc|sasu)\b|\bm\. |\bmmes? |autorisant|agr[ée]ant|attribuant|accordant|reconduction|candidat|fr[ée]quences? (attribu|à la)|modifiant (la|les) d[ée]cisions? n.{0,40}(autoris|attribu)|nom du service|d[ée]nomination sociale|forme sociale|titulaire|cessation de fonctions|rapporteur|portant (autorisation|attribution|retrait|abrogation|prorogation)|rectificatif|r[ée]sultats? de d[ée]lib|liste des op[ée]rateurs",
+    )
+});
+static NOT_A_RULE: LazyLock<Regex> = LazyLock::new(|| {
+    title_pattern(
+        r"interdisant|portant avis|avis sur|agr[ée]ment|autorisation unique|[ée]valuation|contributions?|recommandations? en urgence|recommandations? relatives? (au|à la|aux) (centre|service|maison|établissement|quartier)|proposant au ministre|relati(f|ve)s? (au|aux) projets?|[ée]quivalents? fran[çc]ais|influence significative|consultation publique|enqu[êe]te administrative|concertation|d[ée]bat public|revenu autoris[ée]|comptes s[ée]par[ée]s|offre technique et tarifaire|reversant|(conformes?|contraires?) [àa] la constitution",
+    )
+});
+static NUMBERED_RECOMMENDATION: LazyLock<Regex> =
+    LazyLock::new(|| title_pattern(r"^\s*recommandations?\s+n[°o]"));
 static DECREE: LazyLock<Regex> = LazyLock::new(|| title_pattern(r"^d[ée]cret"));
 static REPORT: LazyLock<Regex> = LazyLock::new(|| title_pattern(r"^(additif|rapport)"));
 static CONSTITUTIONAL_LAW: LazyLock<Regex> =
@@ -181,12 +200,26 @@ pub fn leaves_norms(jurisdiction: &str, nature: &str, title: &str) -> Option<Lea
         ),
         "REGLEMENT" => journal_unless(!GAME.is_match(title)),
         "CONVENTION" => journal_unless(LABOUR_AGREEMENT.is_match(title)),
-        "RECOMMANDATION" => journal_unless(BROADCAST_REGULATOR.is_match(title)),
+        "RECOMMANDATION" => journal_unless(
+            BROADCAST_REGULATOR.is_match(title)
+                || NUMBERED_RECOMMENDATION.is_match(title)
+                || addresses_a_class(title),
+        ),
         "DECISION" | "DECISION_EURO" | "DELIBERATION" | "DELIBERATIONEURO" => journal_unless(
-            DELEGATION.is_match(title) || (!is_individual_measure(title) && RULE.is_match(title)),
+            DELEGATION.is_match(title)
+                || (!is_individual_measure(title) && RULE.is_match(title))
+                || addresses_a_class(title),
         ),
         _ => Some(Leaves::Journal),
     }
+}
+
+/// A regulator's rule: past its act word, the title names a class of addressees or a rule, and
+/// no addressee of its own.
+fn addresses_a_class(title: &str) -> bool {
+    ADDRESSEE_CLASS.is_match(&ACT_WORD.replace(title, ""))
+        && !OWN_ADDRESSEE.is_match(title)
+        && !NOT_A_RULE.is_match(title)
 }
 
 static CONSTITUTIONAL_DOCKET: LazyLock<Regex> =
@@ -320,6 +353,17 @@ mod tests {
             ("FR", "CONVENTION", "Convention du 2 août 2010 entre l'Etat et l'ANR relative au programme d'investissements d'avenir", Some(Journal)),
             ("FR", "RECOMMANDATION", "Recommandation du 7 novembre 2006 du Conseil supérieur de l'audiovisuel aux services de télévision", None),
             ("FR", "RECOMMANDATION", "Recommandation du Contrôleur général des lieux de privation de liberté", Some(Journal)),
+            ("FR", "RECOMMANDATION", "Recommandations du 14 mars 2019 du Contrôleur général des lieux de privation de liberté relatives au centre hospitalier de Cayenne", Some(Journal)),
+            ("FR", "RECOMMANDATION", "Recommandation n° 2006-3 du 30 mai 2006 relative aux mentions de prix dans les messages publicitaires télévisés", None),
+            ("FR", "DELIBERATION", "Délibération n° 2024-15 du 17 juillet 2024 relative au respect du principe de pluralisme des courants de pensée et d'opinion par les éditeurs de services", None),
+            ("FR", "DELIBERATION", "Délibération n° 2017-185 du 27 juillet 2017 portant décision sur les prestations réalisées à titre exclusif par les gestionnaires de réseaux de distribution de gaz naturel", None),
+            ("FR", "DECISION", "Décision n° 2026-271 du 12 juin 2026 mettant en demeure la société d'exploitation d'un service d'information, éditeur du service CNews", Some(Journal)),
+            ("FR", "DECISION", "Décision n° 2010-12 du 3 mars 2010 autorisant les éditeurs de services à diffuser", Some(Journal)),
+            ("FR", "DECISION", "Décision n° 2025/98/SAINT-ROGATIEN/2 du 4 juin 2025 relative à la poursuite de l'élaboration d'une méthode de dialogue et de concertation entre les associations", Some(Journal)),
+            ("FR", "DECISION", "Décision du 3 décembre 2013 relative à la consultation publique sur le projet de référentiel pour l'écolabel des produits de la pêche maritime", Some(Journal)),
+            ("FR", "DECISION", "Décision no 97-412 du 19 novembre 1997 établissant pour 1998 la liste des opérateurs prévue par le 7o de l'article L. 36-7", Some(Journal)),
+            ("FR", "DELIBERATION", "Délibération du 17 mai 2016 portant approbation des principes de tenue des comptes séparés d'Engie", Some(Journal)),
+            ("FR", "DECISION_EURO", "Décision Européenne du 2 décembre 1976 SONT DECLAREES NON CONTRAIRES A LA CONSTITUTION LES DISPOSITIONS RELATIVES AU DEVELOPPEMENT DE LA PREVENTION", Some(Journal)),
             ("FR", "AVIS", "Avis n° 2020-1 relatif au projet de décret", Some(Journal)),
             ("FR", "EXEQUATUR", "Exequatur", Some(Journal)),
             ("FR", "DECRET", "Décret du 3 mai 2021 portant nomination", None),

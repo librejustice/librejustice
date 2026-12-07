@@ -29,7 +29,7 @@ pub async fn sync_bo_ma(
     let Some(ocr) = Ocr::tenants(&repo, ocr_tenant).await? else {
         bail!("no OCR key in the pool for the tenants {ocr_tenant:?}");
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = SggClient::new(&settings.egress_proxy)?;
     let mut issues: Vec<_> = client
         .issues(edition)

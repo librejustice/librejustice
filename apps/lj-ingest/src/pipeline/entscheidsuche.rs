@@ -662,7 +662,7 @@ pub async fn sync_entscheidsuche(
         .write_jurisdiction_names(&court_names(&facets))
         .await?;
     tracing::info!(named, "entscheidsuche sync: court names written");
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let mut loader = Loader {
         client: &client,
         chambers: &chambers,

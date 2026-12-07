@@ -145,7 +145,7 @@ async fn run_cnda(
     };
 
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
 

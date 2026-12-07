@@ -802,6 +802,7 @@ async fn applicability(
         })
         .collect();
     readable.sort_by(|a, b| (a.group, &a.place.label).cmp(&(b.group, &b.place.label)));
+    let ended = served.filter(|a| a.ends_on.and_then(legi_date).is_some());
     Ok(Some(Applicability {
         reader: place_ref(&rd.place, &labels),
         implied: place_code(&rd.implied).to_string(),
@@ -813,12 +814,9 @@ async fn applicability(
             .and_then(|a| legi_date(a.starts_on))
             .map(|d| d.to_string()),
         starts_on_source: served.and_then(|a| a.start_source.clone()),
-        ends_on: served
-            .and_then(|a| a.ends_on)
-            .and_then(legi_date)
-            .map(|d| d.to_string()),
-        ends_on_origin: served.and_then(|a| a.end_origin.clone()),
-        ends_on_source: served.and_then(|a| a.end_source.clone()),
+        ends_on: ended.and_then(|a| a.ends_on).map(|d| d.to_string()),
+        ends_on_origin: ended.and_then(|a| a.end_origin.clone()),
+        ends_on_source: ended.and_then(|a| a.end_source.clone()),
         competing: states.competing.iter().map(state_ref).collect(),
         elsewhere: states.elsewhere.iter().map(state_ref).collect(),
         rule_source: rule
@@ -3140,50 +3138,55 @@ async fn search_textes_uncached(
         at,
         valid_from,
     );
-    // The vector leg runs on a connection of its own, beside the usage leg.
-    let vector = async {
-        match mode {
-            lj_dtos::SearchMode::Lexical => Ok::<_, ApiError>(None),
-            _ => {
-                let query_vec = cut_dims(
-                    &crate::search::instructed_query_vector(state, q, NORM_QUERY_INSTRUCTION)
-                        .await?,
-                    NORM_EMBEDDING_DIM,
-                );
-                let conn = checkout().await?;
-                Ok(Some(
-                    DecisionRepository::new(&conn)
-                        .article_vector_leg(
-                            q,
-                            &query_vec,
-                            &home,
-                            &place_filter,
-                            text_uid.as_deref(),
-                            &stated,
-                            source,
-                            category,
-                            at,
-                            valid_from,
-                            Some(NORM_VECTOR_BUDGET),
-                        )
-                        .await,
-                ))
+    // The vector and passages legs run on connections of their own, beside the usage leg.
+    let vector_and_passages = async {
+        let query_vec = match mode {
+            lj_dtos::SearchMode::Lexical => None,
+            _ => Some(cut_dims(
+                &crate::search::instructed_query_vector(state, q, NORM_QUERY_INSTRUCTION).await?,
+                NORM_EMBEDDING_DIM,
+            )),
+        };
+        let vector = async {
+            let Some(query_vec) = &query_vec else {
+                return Ok::<_, ApiError>(None);
+            };
+            let conn = checkout().await?;
+            Ok(Some(
+                DecisionRepository::new(&conn)
+                    .article_vector_leg(
+                        q,
+                        query_vec,
+                        &home,
+                        &place_filter,
+                        text_uid.as_deref(),
+                        &stated,
+                        source,
+                        category,
+                        at,
+                        valid_from,
+                        Some(NORM_VECTOR_BUDGET),
+                    )
+                    .await,
+            ))
+        };
+        let passages = async {
+            if category != Some((&[PARLIAMENT][..], true))
+                || !searches_passages(&home, &stated, text_uid.as_deref(), source)
+            {
+                return Ok::<_, ApiError>(Ok(Vec::new()));
             }
-        }
+            let conn = checkout().await?;
+            Ok(DecisionRepository::new(&conn)
+                .search_parliament_passages(q, query_vec.as_deref(), PASSAGE_LEG_LIMIT)
+                .await)
+        };
+        let (vector, passages) = tokio::join!(vector, passages);
+        Ok::<_, ApiError>((vector?, passages?))
     };
-    let passages = async {
-        if category != Some((&[PARLIAMENT][..], true))
-            || !searches_passages(&home, &stated, text_uid.as_deref(), source)
-        {
-            return Ok::<_, ApiError>(Ok(Vec::new()));
-        }
-        let conn = checkout().await?;
-        Ok(DecisionRepository::new(&conn)
-            .search_parliament_passages(q, PASSAGE_LEG_LIMIT)
-            .await)
-    };
-    let (usage, vector, passages) = tokio::join!(usage, vector, passages);
-    let (passages, passages_cut) = match passages? {
+    let (usage, legs) = tokio::join!(usage, vector_and_passages);
+    let (vector, passages) = legs?;
+    let (passages, passages_cut) = match passages {
         Ok(hits) => (hits, false),
         Err(e) if crate::error::cancelled_by_base(&e) => {
             tracing::warn!(leg = "passages", error = %e, "search leg cancelled by the base, answered without it");
@@ -3199,7 +3202,7 @@ async fn search_textes_uncached(
         }
         Err(e) => return Err(e.into()),
     };
-    let (vector, vector_cut) = match vector? {
+    let (vector, vector_cut) = match vector {
         None => (None, false),
         Some(Ok(ids)) => (Some(ids), false),
         Some(Err(e)) if crate::error::cancelled_by_base(&e) => {

@@ -88,6 +88,8 @@ fn fixture_detail() -> DecisionDetail {
         citantes_total: None,
         lang: None,
         texts: Vec::new(),
+        notice: None,
+        unindexed: false,
     }
 }
 

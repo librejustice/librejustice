@@ -22,7 +22,7 @@ struct Tally {
 
 pub async fn bucket_compress(apply: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let keys = bucket.keys("").await?;
     let held: HashSet<&str> = keys.iter().map(String::as_str).collect();
     let unread: Vec<&String> = keys.iter().filter(|k| !k.ends_with(".zst")).collect();

@@ -278,8 +278,11 @@ pub(crate) async fn fetch_decision_paths(
     }
     let rows = conn
         .query(
-            "SELECT d.id, d.public_id, d.jurisdiction_type, d.jurisdiction_code \
-             FROM decisions d WHERE d.id = ANY($1)",
+            &format!(
+                "SELECT d.id, d.public_id, d.jurisdiction_type, d.jurisdiction_code \
+                 FROM decisions d WHERE d.id = ANY($1) AND {}",
+                lj_store::held::served("d.seat_paths")
+            ),
             &[&decision_ids],
         )
         .await?;
@@ -476,7 +479,8 @@ pub(crate) async fn hydrate_decisions(
                FROM decision_sources WHERE decision_id = d.id AND deleted_at IS NULL \
                ORDER BY source = ANY($2) DESC, source_rank DESC, (lang = 'fra') IS TRUE DESC, (lang = 'eng') IS TRUE DESC, source_uid ASC \
                LIMIT 1) src ON true \
-             WHERE d.id = ANY($1)",
+             WHERE d.id = ANY($1) AND {served}",
+                served = lj_store::held::served("d.seat_paths"),
                 text = lj_store::repository::pick::read_summary(
                     lj_store::repository::pick::SUMMARY_COLUMNS,
                     "d",

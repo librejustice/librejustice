@@ -24,7 +24,7 @@ pub struct CourtSiteClient {
     http: reqwest::Client,
     pace: Duration,
     last: Mutex<Option<Instant>>,
-    walled: bool,
+    refusal_ends: bool,
 }
 
 impl CourtSiteClient {
@@ -46,14 +46,14 @@ impl CourtSiteClient {
             http,
             pace,
             last: Mutex::new(None),
-            walled: false,
+            refusal_ends: false,
         })
     }
 
     /// A client whose first refusal ends the request.
-    pub fn walled(self) -> Self {
+    pub fn refusal_ends(self) -> Self {
         Self {
-            walled: true,
+            refusal_ends: true,
             ..self
         }
     }
@@ -98,7 +98,7 @@ impl CourtSiteClient {
                     let status = response.status().as_u16();
                     if matches!(status, 403 | 429 | 503) {
                         refusals += 1;
-                        if refusals == 3 || self.walled {
+                        if refusals == 3 || self.refusal_ends {
                             return Err(SourceError::Invalid(format!(
                                 "court site answers {status} on {url}"
                             )));

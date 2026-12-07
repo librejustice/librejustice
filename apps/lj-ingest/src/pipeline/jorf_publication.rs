@@ -286,10 +286,8 @@ pub(super) async fn ingest_publications(
 /// unnumbered articles into pieces.
 pub async fn backfill_jorf_publications() -> Result<()> {
     let settings = Settings::from_env()?;
-    let paths = lj_sources::dila::cached_dila_tarballs(
-        &settings.cache_dir(),
-        lj_sources::dila::DilaFond::Jorf,
-    )?;
+    let replay = super::dila_cache::replay(&settings, lj_sources::dila::DilaFond::Jorf).await?;
+    let paths = replay.paths.clone();
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;

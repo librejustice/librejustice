@@ -577,8 +577,9 @@ pub async fn get_decision(
                   AND ds3.source <> 'ariane-web'
                   AND jsonb_typeof(ds3.source_fields->'commentaires') = 'array'
             ) web ON true
-            WHERE d.public_id = $1 AND d.deleted_at IS NULL
+            WHERE d.public_id = $1 AND d.deleted_at IS NULL AND {served}
             ",
+                served = lj_store::held::served("d.seat_paths"),
                 order = lj_store::repository::pick::order("p", "d"),
                 summary_columns = lj_store::repository::pick::SUMMARY_COLUMNS,
             ),
@@ -736,7 +737,8 @@ pub async fn get_decision(
 
     let case_rows = conn
         .query(
-            "
+            &format!(
+                "
             SELECT cc.char_start,
                    cc.char_end,
                    t.public_id,
@@ -746,8 +748,10 @@ pub async fn get_decision(
                    t.jurisdiction_type
             FROM case_citation cc
             JOIN decisions t ON t.id = cc.target_decision_id
-            WHERE cc.decision_id = $1 AND t.deleted_at IS NULL AND $2
+            WHERE cc.decision_id = $1 AND t.deleted_at IS NULL AND $2 AND {served}
             ",
+                served = lj_store::held::served("t.seat_paths")
+            ),
             &[&decision_id, &cited],
         )
         .await?;
@@ -1054,7 +1058,8 @@ pub async fn get_decision(
     // à 8 ; l'UNION coupe les cycles.
     let chrono_rows = conn
         .query(
-            "
+            &format!(
+                "
             WITH RECURSIVE chain(id, depth) AS (
                 SELECT $1::bigint, 0
                 UNION
@@ -1077,9 +1082,11 @@ pub async fn get_decision(
                    d.docket_numbers
             FROM decisions d
             JOIN (SELECT DISTINCT id FROM chain) c ON c.id = d.id
-            WHERE d.deleted_at IS NULL
+            WHERE d.deleted_at IS NULL AND {served}
             ORDER BY d.date_lecture DESC NULLS LAST, d.public_id
             ",
+                served = lj_store::held::served("d.seat_paths")
+            ),
             &[&decision_id],
         )
         .await?;
@@ -1184,6 +1191,22 @@ pub async fn get_decision(
 
     // Reconstruction `(full_text, source_fields)` → `Decision` puis dérivation
     // paragraphes/sections : CPU-bloquant, donc offloadé sur `spawn_blocking`.
+    let journal_print = source
+        .as_deref()
+        .filter(|s| lj_parse::journal_ruling::source_is_journal(s))
+        .and(source_fields.as_ref())
+        .and_then(|f| Some((f.get("journal")?.as_str()?, f.get("text_uid")?.as_str()?)));
+    let notice = journal_print.map(|(journal, text_uid)| {
+        lj_vocab::notice_path(
+            lj_norm::applicability::journal_place(journal),
+            &format!("{}:{text_uid}", journal.to_lowercase()),
+        )
+    });
+    let unindexed = journal_print.is_some()
+        && source_fields
+            .as_ref()
+            .and_then(lj_parse::journal_ruling::ruling_kind)
+            == Some(lj_parse::journal_ruling::RulingKind::Sanction);
     let (paragraphs, paragraph_spans, sections, source_xml) =
         if let (Some(full_text), Some(source_fields)) = (full_text, source_fields) {
             // The scraped fonds take their own parser only under their uid prefix.
@@ -1320,6 +1343,8 @@ pub async fn get_decision(
         citantes_total: (citantes_total > CITANTES_LIMIT).then_some(citantes_total),
         lang,
         texts,
+        notice,
+        unindexed,
     })
 }
 
@@ -1755,8 +1780,9 @@ pub async fn decision_preview(
               d.office_uid,
               {bounds}
             FROM decisions d
-            WHERE d.public_id = $1 AND d.deleted_at IS NULL
+            WHERE d.public_id = $1 AND d.deleted_at IS NULL AND {served}
             ",
+                served = lj_store::held::served("d.seat_paths"),
                 summary = lj_store::repository::pick::summary("d", "$2"),
                 bounds = lj_store::repository::pick::summary_bounds("d", "$2")
             ),
@@ -1882,10 +1908,16 @@ pub async fn similar_legs(
         .map_err(|e| ApiError::Internal(format!("similar semaphore: {e}")))?;
     let principe_in_scope = similar_principe_in_scope(seats);
     let espece = async {
+        let refs = crate::referential::referential(state).await?;
+        let arms: Vec<String> = seats
+            .iter()
+            .filter(|seat| refs.vector_seats().binary_search(seat).is_ok())
+            .cloned()
+            .collect();
         let conn = state.pool.get().await?;
         let repo = DecisionRepository::new(&conn);
         let ids = repo
-            .similar_espece_knn(source_id, seats, limit, state.settings.vchord_probes)
+            .similar_espece_knn(source_id, seats, &arms, limit)
             .await?;
         let chronology = repo.similar_chronology(source_id).await?;
         Ok::<_, ApiError>((ids, chronology))
@@ -1953,8 +1985,9 @@ async fn hydrate_similar_hits(
               {bounds},
               {summary_lang}
             FROM decisions d
-            WHERE d.id = ANY($1)
+            WHERE d.id = ANY($1) AND {served}
             ",
+                served = lj_store::held::served("d.seat_paths"),
                 summary = lj_store::repository::pick::summary("d", "$2"),
                 bounds = lj_store::repository::pick::summary_bounds("d", "$2"),
                 summary_lang = lj_store::repository::pick::summary_lang("d", "$2")

@@ -10,5 +10,8 @@ bytes = { workspace = true }
 futures = { workspace = true }
 object_store = { workspace = true }
 percent-encoding = { workspace = true }
+quick-xml = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
 zstd = { workspace = true }
 lj-workspace-hack = { version = "0.1", path = "../lj-workspace-hack" }

@@ -233,9 +233,9 @@ pub async fn sync_jo_tg(a: JoTgArgs) -> Result<()> {
         0 => None,
         _ => Ocr::tenants_or_warn(&repo, &a.ocr_tenant).await?,
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JoTgClient::new(&settings.egress_proxy)?;
-    let listed = client.issues().await?;
+    let listed = client.issues(*a.years.start()).await?;
     let uids = issue_uids(&listed);
     let held_issues = repo.journal_issue_uids(JOURNAL, EDITION.language).await?;
     let only: HashSet<u64> = a.only.iter().copied().collect();

@@ -24,6 +24,12 @@ pub use input::{body_text_from_full_text, decision_title};
 /// [`due_generation`] of its text's language, a collage never.
 pub const SUMMARY_PROMPT_VERSION: i16 = 12;
 
+/// The engine code of a text the queue turned away: no summary, and none asked again.
+pub const NO_SUMMARY: i16 = 0;
+
+/// A text shorter than this, in characters, gets no summary.
+pub const SUMMARY_FLOOR_CHARS: usize = 500;
+
 /// Generation 12 changed only the language of a summary, which a French text's already had.
 pub const FRENCH_SUMMARY_GENERATION: i16 = 11;
 
@@ -57,6 +63,14 @@ pub const JURISDICTION_TIERS: &[(&str, i32)] = &[
     ("CCOMPTES", 1),
     ("CAF", 1),
     ("CDBF", 2),
+    ("ARCOM", 2),
+    ("CRE", 2),
+    ("ARCEP", 2),
+    ("ART", 2),
+    ("ACPR", 2),
+    ("ANJ", 2),
+    ("CNESER", 2),
+    ("CSE", 2),
     ("CRTC", 3),
     ("CEDS", 2),
     ("ONU", 2),

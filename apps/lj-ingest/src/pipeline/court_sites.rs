@@ -59,7 +59,7 @@ struct Site {
     reads_scans: bool,
     keyed: bool,
     ocr_only: bool,
-    walled: bool,
+    refusal_ends: bool,
 }
 
 /// Keys in a row with no decision that end a keyed walk.
@@ -78,7 +78,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     Site {
         source: "cassation-ci",
@@ -88,7 +88,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     Site {
         source: "cc-bj",
@@ -98,7 +98,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its robots.txt asks 30 s between requests, and its listing pages are spaced.
     Site {
@@ -109,7 +109,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its robots.txt asks 10 s between requests.
     Site {
@@ -120,7 +120,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     Site {
         source: "hcc-mg",
@@ -130,7 +130,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its robots.txt asks 10 s between requests; it publishes nothing after 2018.
     Site {
@@ -141,7 +141,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its robots.txt asks 20 s between requests; its rulings are scans.
     Site {
@@ -152,7 +152,7 @@ const SITES: [Site; 12] = [
         reads_scans: true,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its collections of judicial years 2017-2018 and 2018-2019 are scans.
     Site {
@@ -163,7 +163,7 @@ const SITES: [Site; 12] = [
         reads_scans: true,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its posts hold the French decisions in panels.
     Site {
@@ -174,7 +174,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: true,
+        refusal_ends: true,
     },
     Site {
         source: "cc-ma",
@@ -184,7 +184,7 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: false,
         ocr_only: false,
-        walled: false,
+        refusal_ends: false,
     },
     // Its rulings' PDFs, printed from Word, carry an Arabic text layer out of order.
     Site {
@@ -195,13 +195,17 @@ const SITES: [Site; 12] = [
         reads_scans: false,
         keyed: true,
         ocr_only: true,
-        walled: false,
+        refusal_ends: false,
     },
 ];
 
 fn site_client(settings: &Settings, site: &Site) -> Result<CourtSiteClient> {
     let client = CourtSiteClient::new(&settings.egress_proxy, site.pace)?;
-    Ok(if site.walled { client.walled() } else { client })
+    Ok(if site.refusal_ends {
+        client.refusal_ends()
+    } else {
+        client
+    })
 }
 
 /// The listings a site is walked by, each paged from 1.
@@ -663,7 +667,7 @@ async fn sync_site(
     let repo = DecisionRepository::new(conn);
     let rereader = Rereader {
         ocr: Ocr::tenants(&repo, ocr_tenant).await?,
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         source: site.source,
         scans: site.reads_scans,
         every_pdf: site.ocr_only,
@@ -696,7 +700,7 @@ async fn sync_site(
             let kept = dir.join("listings").join(format!("{walk}-{page}.html"));
             let body = match listing_page(&client, site, &kept, &url, page, full, &mut listed).await
             {
-                Err(e) if site.walled => {
+                Err(e) if site.refusal_ends => {
                     tracing::warn!(source = site.source, error = %e, "court site: a listing page failed, its new decisions left for a later run");
                     break 'walks;
                 }
@@ -910,7 +914,7 @@ pub async fn sync_court_sites(
 /// Keeps in the bucket, fetched at the site's pace, the PDF of each decision `sites` loaded.
 pub async fn keep_court_site_pdfs(sites: &[String]) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let repo = DecisionRepository::new(&conn);

@@ -10,6 +10,7 @@ pub const PROVENANCE: ProvenanceUi = ProvenanceUi {
     authority: "Autorité",
     authority_value: |_| None,
     official_page: "Page officielle",
+    notice: "Publication au journal",
     diffuser_page: "Page du diffuseur",
     upstream: "Source d'origine",
     permalink: "Permalien",

@@ -966,9 +966,11 @@ impl DecisionRepository<'_> {
                       AND EXISTS (
                           SELECT 1 FROM jsonb_array_elements(lc.spans) AS el
                           WHERE (el->>2) || '|' || (el->>3) = ANY($1))
+                    AND {served}
                     ORDER BY d.date_lecture DESC, d.id
                     LIMIT $2 OFFSET $3
                     ",
+                        served = crate::held::served("d.seat_paths"),
                         summary = super::pick::summary("d", "$4"),
                         bounds = super::pick::summary_bounds("d", "$4")
                     ),
@@ -996,9 +998,11 @@ impl DecisionRepository<'_> {
                         LEFT JOIN jurisdiction j ON j.code = d.jurisdiction_code
                         WHERE public.lj_cit_terms(lc.spans) && $1::text[]
                         -- Texte ISO 'YYYY-MM-DD' → tri == chronologique.
+                        AND {served}
                         ORDER BY authority_rank, d.date_lecture::text DESC NULLS LAST, d.id
                         LIMIT $2 OFFSET $3
                         ",
+                        served = crate::held::served("d.seat_paths"),
                         summary = super::pick::summary("d", "$4"),
                         bounds = super::pick::summary_bounds("d", "$4")
                     ),
@@ -1062,22 +1066,35 @@ impl DecisionRepository<'_> {
         Ok(lo.zip(hi))
     }
 
-    /// (Ré)écrit les renvois norme→article d'un TEXTE du référentiel : DELETE +
-    /// COPY au grain `owner_text_uid` (corps + toutes ses versions d'articles d'un
-    /// coup — la passe traite le texte entier). Idempotent.
-    pub async fn replace_text_legal_citations(
+    /// Rewrites what `texts` cite in one transaction, so a cut leaves no text half
+    /// written. The case rows come back pending.
+    pub async fn replace_texts_citations(
         &self,
-        owner_text_uid: &str,
-        rows: &[super::types::TextLegalCitationRow],
+        texts: &[&str],
+        cases: &[(&str, &super::types::TextCaseCitationRow)],
+        cites: &[(&str, &super::types::TextLegalCitationRow)],
     ) -> Result<()> {
-        self.conn
-            .execute(
-                "DELETE FROM text_legal_citation WHERE owner_text_uid = $1",
-                &[&owner_text_uid],
-            )
-            .await?;
-        let rows: Vec<_> = rows.iter().map(|r| (owner_text_uid, r)).collect();
-        self.copy_text_legal_citations(&rows).await
+        self.conn.batch_execute("BEGIN").await?;
+        let done: Result<()> = async {
+            for table in ["text_case_citation", "text_legal_citation"] {
+                self.conn
+                    .execute(
+                        &format!("DELETE FROM {table} WHERE owner_text_uid = ANY($1)"),
+                        &[&texts],
+                    )
+                    .await?;
+            }
+            self.copy_text_case_citations(cases).await?;
+            self.copy_text_legal_citations(cites).await
+        }
+        .await;
+        match done {
+            Ok(()) => Ok(self.conn.batch_execute("COMMIT").await?),
+            Err(e) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+                Err(e)
+            }
+        }
     }
 
     /// COPY of `text_legal_citation` rows, each beside its owner `text_uid`.

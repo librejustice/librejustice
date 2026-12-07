@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 use lj_core::decision::Decision;
-use lj_extract::link::{LinkSnapshot, LinkTarget};
+use lj_extract::link::{LinkSnapshot, LinkTarget, Place};
 use lj_store::repository::{
     CitationOccurrenceRow, ExtractedFields, NamedCaseRow, TextCaseCitationRow, TextLegalCitationRow,
 };
@@ -61,21 +61,46 @@ pub struct Snapshots<'a> {
     pub places: &'a HashMap<String, String>,
 }
 
-/// The forum a decision cites from: a court of another legal order from its place, the
-/// CJUE and the CEDH from their own texts.
+/// The forum a decision cites from: a court of another legal order from its place, a French
+/// court of French Polynesia or New Caledonia from its territory, the CJUE and the CEDH from
+/// their own texts.
 pub fn forum(
     decision: &Decision,
     places: &HashMap<String, String>,
 ) -> Option<lj_extract::link::Forum> {
+    // The administrative courts' registry names a court « TA103 », the referential by its code.
     let place = decision
+        .jurisdiction_source_code
+        .as_deref()
+        .and_then(|code| {
+            places.get(code).or_else(|| {
+                let court = lj_parse::JURADM_COURTS
+                    .iter()
+                    .find(|c| c.registry_code == code)?;
+                places.get(court.code)
+            })
+        });
+    let foreign = decision
         .jurisdiction_type
         .as_deref()
-        .filter(|t| lj_vocab::courts::is_foreign(t))
-        .and_then(|_| places.get(decision.jurisdiction_source_code.as_deref()?));
+        .is_some_and(lj_vocab::courts::is_foreign);
+    if !foreign {
+        // Judilibre names its court by its location alone.
+        let territory = place
+            .or_else(|| {
+                let location = decision.jurisdiction_location.as_deref()?;
+                places.get(location)
+            })
+            .and_then(|p| lj_extract::link::Place::new(p))
+            .filter(|p| matches!(p.as_str(), "PF" | "NC"));
+        if let Some(place) = territory {
+            return Some(lj_extract::link::Forum::Territory(place));
+        }
+    }
     lj_extract::link::Forum::of(
         decision.jurisdiction_type.as_deref(),
         decision.ecli.as_deref(),
-        place.map(String::as_str),
+        place.filter(|_| foreign).map(String::as_str),
         decision.date_lecture.as_deref(),
     )
 }
@@ -1083,8 +1108,7 @@ pub fn owner_rows(
     chrono: &lj_extract::chrono::ChronoSnapshot,
     declared: &Declared,
 ) -> OwnerRows {
-    let docx =
-        lj_extract::compiled::doc_extract(texte, vocab, link, chrono, None, Some(owner_text_uid));
+    let docx = owner_extract(texte, owner_text_uid, owner_date_debut, link, vocab, chrono);
     let cases = docx
         .cases
         .into_iter()
@@ -1128,13 +1152,13 @@ pub fn owner_occurrences(
     texte: &str,
     owner_text_uid: &str,
     owner_num_key: Option<&str>,
+    owner_date_debut: Option<NaiveDate>,
     link: &LinkSnapshot,
     vocab: &lj_extract::compiled::CompiledVocab,
     chrono: &lj_extract::chrono::ChronoSnapshot,
     declared: &Declared,
 ) -> Vec<LinkedOccurrence> {
-    let docx =
-        lj_extract::compiled::doc_extract(texte, vocab, link, chrono, None, Some(owner_text_uid));
+    let docx = owner_extract(texte, owner_text_uid, owner_date_debut, link, vocab, chrono);
     arbitrate(
         docx.citations,
         owner_text_uid,
@@ -1142,6 +1166,28 @@ pub fn owner_occurrences(
         link,
         declared,
     )
+}
+
+/// What a body of the referential cites, a text of another legal order than France's keeping
+/// the targets its place applies alone, French law included while it governed there.
+pub fn owner_extract(
+    texte: &str,
+    owner_text_uid: &str,
+    owner_date_debut: Option<NaiveDate>,
+    link: &LinkSnapshot,
+    vocab: &lj_extract::compiled::CompiledVocab,
+    chrono: &lj_extract::chrono::ChronoSnapshot,
+) -> lj_extract::compiled::DocExtract {
+    let mut docx =
+        lj_extract::compiled::doc_extract(texte, vocab, link, chrono, None, Some(owner_text_uid));
+    if let Some(place) = link.foreign_territory(owner_text_uid).and_then(Place::new) {
+        let chars: Vec<char> = texte.chars().collect();
+        let on = owner_date_debut
+            .and_then(|d| d.to_string().parse().ok())
+            .filter(|d| *d != lj_norm::applicability::OPEN_START);
+        lj_extract::foreign::keep_applied(&mut docx.citations, &chars, link, place.as_str(), on);
+    }
+    docx
 }
 
 /// Tranche la cible de chaque occurrence d'un corps du référentiel : oracle de
@@ -1211,6 +1257,44 @@ fn arbitrate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_court_of_french_polynesia_or_new_caledonia_cites_from_its_territory() {
+        use lj_parse::FromSourceFields;
+        let places: HashMap<String, String> = [
+            ("ta_polynesie_francaise", "geo:PF"),
+            ("ta_guadeloupe", "geo:GP"),
+            ("tj98818", "geo:NC"),
+        ]
+        .map(|(code, place)| (code.to_string(), place.to_string()))
+        .into();
+        let ta = |code: &str| {
+            let fields = serde_json::json!({"Dossier": {"Code_Juridiction": code}});
+            Decision::from_source_fields(
+                "",
+                &fields,
+                &format!("TA_202212.zip/{code}/DTA_2200219_20221206.xml"),
+            )
+        };
+        assert_eq!(
+            forum(&ta("TA103"), &places),
+            Some(lj_extract::link::Forum::Territory(
+                Place::new("PF").unwrap()
+            ))
+        );
+        assert_eq!(forum(&ta("TA105"), &places), None);
+        let judilibre = Decision::from_source_fields(
+            "",
+            &serde_json::json!({"jurisdiction": "tj", "location": "tj98818"}),
+            "judilibre/6253cde0bd3db21cbdd94ce6",
+        );
+        assert_eq!(
+            forum(&judilibre, &places),
+            Some(lj_extract::link::Forum::Territory(
+                Place::new("NC").unwrap()
+            ))
+        );
+    }
 
     #[test]
     fn a_court_a_parser_names_is_the_one_the_referential_holds() {

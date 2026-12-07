@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use deadpool_postgres::Client;
 use lj_store::error::StoreError;
+use lj_store::repository::{vector_arm, COMMON_VECTOR_PROBES};
 use pgvector::Vector;
 use tokio_postgres::types::ToSql;
 
@@ -313,9 +314,11 @@ fn reference_query(
 /// served.
 ///
 /// Rows come back in final order, the citation count breaking a score tie
-/// (spans of `case_citation` and renvois of the Conseil d'Etat). The
-/// `MATERIALIZED` CTE keeps those two correlated subqueries on the rows the
-/// score already selected instead of the whole table.
+/// (spans of `case_citation` and renvois of the Conseil d'Etat). Among a name's
+/// bearers, an administrative court's decision the Revue générale du droit does
+/// not post comes after the others. The `MATERIALIZED` CTE keeps those
+/// correlated subqueries on the rows the score already selected instead of the
+/// whole table.
 #[tracing::instrument(skip(conn, req, reference, written), fields(leg_limit))]
 pub(crate) async fn reference_leg(
     conn: &Client,
@@ -339,12 +342,18 @@ pub(crate) async fn reference_leg(
     let _ = idx;
     let citations = "(SELECT count(*) FROM case_citation cc WHERE cc.target_decision_id = h.id) \
                      + (SELECT count(*) FROM decision_renvoi r WHERE r.target_decision_id = h.id) DESC";
+    // The Revue générale du droit posts the administrative decisions doctrine comments, which
+    // the base cites little before 1950, and no other court's.
+    let posted = "(EXISTS (SELECT 1 FROM decision_sources s WHERE s.decision_id = h.id \
+                  AND s.source = 'rgd' AND s.deleted_at IS NULL) \
+                  OR NOT EXISTS (SELECT 1 FROM decisions x WHERE x.id = h.id \
+                  AND x.jurisdiction_type IN ('CE', 'CAA', 'TA', 'TC', 'CNDA'))) DESC";
     // Every bearer of a name matches the title, whose score then measures only its length.
     let order = match (reference.bearers.is_empty(), lj_core::citation::query_year(&req.query)) {
         (true, _) => format!("h.score DESC, {citations}"),
-        (false, None) => format!("{citations}, h.score DESC"),
+        (false, None) => format!("{posted}, {citations}, h.score DESC"),
         (false, Some(year)) => format!(
-            "(extract(year FROM h.date_lecture) = {year}) DESC NULLS LAST, {citations}, h.score DESC"
+            "(extract(year FROM h.date_lecture) = {year}) DESC NULLS LAST, {posted}, {citations}, h.score DESC"
         ),
     };
     let sql = format!(
@@ -388,54 +397,161 @@ fn seat_scope_size(refs: &Referential, req: &SearchRequest) -> Option<i64> {
     }
 }
 
-/// ANN VectorChord on `decision_chunks.embedding`, prefiltered when it filters,
-/// or every chunk of a narrow seat scope ranked exactly.
-#[tracing::instrument(skip(conn, refs, req, query_vec), fields(leg_limit, probes, exact = tracing::field::Empty))]
+/// The scope seat a seat path falls under: INTL's court, or the top-level seat.
+fn scope_seat_of(path: &str) -> &str {
+    let mut parts = path.splitn(3, '.');
+    match (parts.next(), parts.next()) {
+        (Some("INTL"), Some(court)) => &path[..5 + court.len()],
+        (Some(top), _) => top,
+        (None, _) => path,
+    }
+}
+
+/// One scope seat's vector index in a search, and the seat filter's paths
+/// under it, `None` when the filter keeps the whole seat.
+#[derive(Debug, PartialEq)]
+struct Arm {
+    seat: String,
+    under: Option<Vec<String>>,
+}
+
+/// The arms of a search: the indexed scope seats of its home, or all of them
+/// without a home, that its seat filter reaches.
+fn arms(refs: &Referential, req: &SearchRequest) -> Vec<Arm> {
+    let home = req.home.as_deref().map(crate::jurisdictions::scope_seats);
+    let filter = super::filters::nonempty(&req.seat);
+    refs.vector_seats()
+        .iter()
+        .filter(|seat| !lj_store::held::seats().contains(&seat.as_str()))
+        .filter(|seat| home.as_ref().is_none_or(|h| h.contains(seat)))
+        .filter_map(|seat| {
+            let under = match &filter {
+                None => None,
+                Some(paths) => {
+                    let under: Vec<String> = paths
+                        .iter()
+                        .filter(|p| scope_seat_of(p) == seat)
+                        .cloned()
+                        .collect();
+                    if under.is_empty() {
+                        return None;
+                    }
+                    (!under.contains(seat)).then_some(under)
+                }
+            };
+            Some(Arm {
+                seat: seat.clone(),
+                under,
+            })
+        })
+        .collect()
+}
+
+/// A search without a home or a seat filter reads `chunks_vec` in one scan:
+/// the union of every seat's arm took 0.9 to 1.0 s for a new query vector.
+fn seatless(req: &SearchRequest) -> bool {
+    req.home.is_none() && super::filters::nonempty(&req.seat).is_none()
+}
+
+/// `chunks_vec`'s nearest passages, under `vchordrq.probes` set to
+/// [`COMMON_VECTOR_PROBES`] by the caller.
+fn common_scan(columns: &str, clauses: &str, limit: &str) -> String {
+    format!(
+        "SELECT {columns} FROM decision_chunks c \
+         WHERE c.embedding IS NOT NULL AND {}{clauses} ORDER BY distance LIMIT {limit}",
+        lj_store::held::served_scope("c.scope_seat")
+    )
+}
+
+/// ANN VectorChord on `decision_chunks.embedding`, one arm per scope seat in
+/// scope merged by distance or `chunks_vec` without a seat, prefiltered when it
+/// filters, or every chunk of a narrow seat scope ranked exactly.
+#[tracing::instrument(skip(conn, refs, req, query_vec), fields(leg_limit, arms = tracing::field::Empty, exact = tracing::field::Empty))]
 pub(crate) async fn ann_leg(
     conn: &mut Client,
     refs: &Referential,
     req: &SearchRequest,
     query_vec: &[f32],
     leg_limit: i64,
-    probes: u32,
 ) -> std::result::Result<Vec<LegHit>, StoreError> {
     let mut params: Params = Vec::new();
     params.push(Box::new(Vector::from(query_vec.to_vec())));
-    let mut idx = 2usize;
-    let chunk_filter = build_facet_filter(
-        req,
-        &mut idx,
-        &mut params,
-        ArrayFilters::AsSql,
-        FilterTable::Chunks,
-    );
-    let has_filter = params.len() > 1 || super::filters::conclusions_alone(req);
+    params.push(Box::new(chunk_fetch_limit(leg_limit)));
+    let mut idx = 3usize;
+    let distance = "c.embedding <=> quantize_to_rabitq8($1::vector)::rabitq8(1024)";
     let exact = seat_scope_size(refs, req).is_some_and(|n| n <= SEAT_EXACT_MAX);
     tracing::Span::current().record("exact", exact);
-    let limit_idx = idx;
-    params.push(Box::new(chunk_fetch_limit(leg_limit)));
-    let distance = "c.embedding <=> quantize_to_rabitq8($1::vector)::rabitq8(1024)";
     let tx = conn.transaction().await?;
     let sql = if exact {
+        let chunk_filter = build_facet_filter(
+            req,
+            &mut idx,
+            &mut params,
+            ArrayFilters::AsSql,
+            FilterTable::Chunks,
+        );
         // Compiling the plan takes longer than ranking the scope: 0.40 s against 0.14 s.
         tx.batch_execute("SET LOCAL jit = off").await?;
         format!(
             "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance FROM ( \
                SELECT c.id, c.decision_id, c.chunk_index, c.embedding FROM decision_chunks c \
-               WHERE c.embedding IS NOT NULL{chunk_filter} OFFSET 0 \
-             ) c ORDER BY distance LIMIT ${limit_idx}"
+               WHERE c.embedding IS NOT NULL AND {served}{chunk_filter} OFFSET 0 \
+             ) c ORDER BY distance LIMIT $2",
+            served = lj_store::held::served_scope("c.scope_seat")
+        )
+    } else if seatless(req) {
+        let chunk_filter = build_facet_filter(
+            req,
+            &mut idx,
+            &mut params,
+            ArrayFilters::AsSql,
+            FilterTable::Chunks,
+        );
+        let has_filter = params.len() > 2 || super::filters::conclusions_alone(req);
+        tx.batch_execute(&format!(
+            "SET LOCAL vchordrq.probes = {COMMON_VECTOR_PROBES}; SET LOCAL vchordrq.prefilter = {};",
+            if has_filter { "on" } else { "off" }
+        ))
+        .await?;
+        common_scan(
+            &format!("c.id, c.decision_id, c.chunk_index, {distance} AS distance"),
+            &chunk_filter,
+            "$2",
         )
     } else {
+        let arms = arms(refs, req);
+        tracing::Span::current().record("arms", arms.len());
+        if arms.is_empty() {
+            return Ok(Vec::new());
+        }
+        let columns = format!("c.id, c.decision_id, c.chunk_index, {distance} AS distance");
+        let union: Vec<String> = arms
+            .iter()
+            .map(|arm| {
+                let arm_req = SearchRequest {
+                    home: None,
+                    seat: arm.under.clone(),
+                    ..req.clone()
+                };
+                let clauses = build_facet_filter(
+                    &arm_req,
+                    &mut idx,
+                    &mut params,
+                    ArrayFilters::AsSql,
+                    FilterTable::Chunks,
+                );
+                vector_arm(&arm.seat, &columns, &clauses, "$2")
+            })
+            .collect();
+        let has_filter = params.len() > 2 || super::filters::conclusions_alone(req);
         tx.batch_execute(&format!(
-            "SET LOCAL vchordrq.probes = {probes}; SET LOCAL vchordrq.prefilter = {};",
+            "SET LOCAL vchordrq.prefilter = {};",
             if has_filter { "on" } else { "off" }
         ))
         .await?;
         format!(
-            "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance \
-             FROM decision_chunks c \
-             WHERE c.embedding IS NOT NULL{chunk_filter} \
-             ORDER BY distance LIMIT ${limit_idx}"
+            "SELECT id, decision_id, chunk_index, distance FROM ({}) u ORDER BY distance LIMIT $2",
+            union.join(" UNION ALL ")
         )
     };
     let rows = tx.query(sql.as_str(), &as_refs(&params)).await?;
@@ -463,14 +579,14 @@ const PREFILTER_MAX: usize = 100_000;
 const POSTFILTER_DEPTH: i64 = 10;
 
 /// The ANN leg inside the decisions holding `constraint`, under the filters.
-#[tracing::instrument(skip(conn, req, query_vec), fields(held = tracing::field::Empty))]
+#[tracing::instrument(skip(conn, refs, req, query_vec), fields(held = tracing::field::Empty))]
 pub(crate) async fn ann_within(
     conn: &mut Client,
+    refs: &Referential,
     req: &SearchRequest,
     constraint: &str,
     query_vec: &[f32],
     leg_limit: i64,
-    probes: u32,
 ) -> std::result::Result<Vec<LegHit>, StoreError> {
     let held_req = SearchRequest {
         query: constraint.to_string(),
@@ -500,6 +616,30 @@ pub(crate) async fn ann_within(
         None => String::new(),
     };
     let limit = chunk_fetch_limit(leg_limit);
+    let columns = format!("c.id, c.decision_id, c.chunk_index, {distance} AS distance");
+    let common = seatless(req);
+    let seat_arms = if common { Vec::new() } else { arms(refs, req) };
+    if texts.len() > EXACT_MAX && !common && seat_arms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let probes = if common {
+        format!("SET LOCAL vchordrq.probes = {COMMON_VECTOR_PROBES}; ")
+    } else {
+        String::new()
+    };
+    let union = |clauses: &str, limit: &str| {
+        if common {
+            return common_scan(&columns, clauses, limit);
+        }
+        let parts: Vec<String> = seat_arms
+            .iter()
+            .map(|arm| vector_arm(&arm.seat, &columns, clauses, limit))
+            .collect();
+        format!(
+            "SELECT id, decision_id, chunk_index, distance FROM ({}) u ORDER BY distance LIMIT {limit}",
+            parts.join(" UNION ALL ")
+        )
+    };
     let tx = conn.transaction().await?;
     let rows = if texts.len() <= EXACT_MAX {
         tx.query(
@@ -514,36 +654,23 @@ pub(crate) async fn ann_within(
         )
         .await?
     } else if texts.len() <= PREFILTER_MAX {
-        tx.batch_execute(&format!(
-            "SET LOCAL vchordrq.probes = {probes}; SET LOCAL vchordrq.prefilter = on;"
-        ))
-        .await?;
+        tx.batch_execute(&format!("{probes}SET LOCAL vchordrq.prefilter = on;"))
+            .await?;
         tx.query(
-            &format!(
-                "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance \
-                 FROM decision_chunks c \
-                 WHERE c.embedding IS NOT NULL AND c.decision_id = ANY($2){} \
-                 ORDER BY distance LIMIT $3",
-                tagged(4)
-            ),
+            &union(&format!(" AND c.decision_id = ANY($2){}", tagged(4)), "$3"),
             &with_tags(vec![&vector, &held, &limit], &tags),
         )
         .await?
     } else {
         tx.batch_execute(&format!(
-            "SET LOCAL vchordrq.probes = {probes}; SET LOCAL vchordrq.prefilter = {};",
+            "{probes}SET LOCAL vchordrq.prefilter = {};",
             if tags.is_some() { "on" } else { "off" }
         ))
         .await?;
         let depth = chunk_fetch_limit(leg_limit * POSTFILTER_DEPTH);
         let candidates = tx
             .query(
-                &format!(
-                    "SELECT c.id, c.decision_id, c.chunk_index, {distance} AS distance \
-                     FROM decision_chunks c WHERE c.embedding IS NOT NULL{} \
-                     ORDER BY distance LIMIT $2",
-                    tagged(3)
-                ),
+                &union(&tagged(3), "$2"),
                 &with_tags(vec![&vector, &depth], &tags),
             )
             .await?;
@@ -1134,5 +1261,45 @@ mod tests {
             "{every:?} {text_only:?} {headnote_only:?}"
         );
         assert!(every[&headnoted] < text_only[&headnoted] + headnote_only[&headnoted] - 1e-4);
+    }
+
+    /// A search reads the indexed scope seats of its home, each whole or under the
+    /// seat filter's paths it holds, and none outside the home or the filter.
+    #[test]
+    fn arms_follow_the_home_and_the_seat_filter() {
+        let refs = Referential::default().with_vector_seats(
+            ["SN", "INTL.ONU", "FR", "INTL.CEDH", "CH", "EU", "INTL.CIJ"]
+                .map(String::from)
+                .to_vec(),
+        );
+        let arms_of = |req: serde_json::Value| {
+            let mut req = req;
+            req["query"] = "x".into();
+            arms(&refs, &serde_json::from_value(req).unwrap())
+        };
+        let arm = |seat: &str, under: Option<&[&str]>| Arm {
+            seat: seat.to_string(),
+            under: under.map(|u| u.iter().map(|p| p.to_string()).collect()),
+        };
+        let seats = |arms: Vec<Arm>| arms.into_iter().map(|a| a.seat).collect::<Vec<_>>();
+
+        assert_eq!(seats(arms_of(serde_json::json!({}))), refs.vector_seats());
+        assert_eq!(
+            seats(arms_of(serde_json::json!({"home": "fr"}))),
+            ["EU", "FR", "INTL.CEDH", "INTL.CIJ", "INTL.ONU"]
+        );
+        assert_eq!(
+            arms_of(serde_json::json!({"home": "fr", "seat": ["FR.CC", "FR.CE", "INTL.CEDH.GC"]})),
+            [
+                arm("FR", Some(&["FR.CC", "FR.CE"])),
+                arm("INTL.CEDH", Some(&["INTL.CEDH.GC"])),
+            ]
+        );
+        assert_eq!(
+            arms_of(serde_json::json!({"home": "fr", "seat": ["FR.CC", "FR", "EU"]})),
+            [arm("EU", None), arm("FR", None)]
+        );
+        assert!(arms_of(serde_json::json!({"home": "fr", "seat": ["CH"]})).is_empty());
+        assert!(arms_of(serde_json::json!({"seat": ["INTL"]})).is_empty());
     }
 }

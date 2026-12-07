@@ -121,6 +121,7 @@ fn norms(country: pipeline::NormsCountry, minutes: Option<u64>) -> Command {
         minutes,
         dry_run: false,
         ocr_tenant: None,
+        pace: None,
     }
 }
 
@@ -746,6 +747,7 @@ fn daily() -> Vec<Branch> {
                     minutes: None,
                     dry_run: false,
                     ocr_tenant: Some("Ocr".to_string()),
+                    pace: None,
                 },
                 PLANCHER_SECS,
             )],
@@ -804,6 +806,7 @@ fn daily() -> Vec<Branch> {
                         minutes: Some(10),
                         dry_run: false,
                         ocr_tenant: Some("Ocr".to_string()),
+                        pace: None,
                     },
                     1_800,
                 ),
@@ -898,9 +901,8 @@ fn daily() -> Vec<Branch> {
                 // listing kept.
                 step(norms(pipeline::NormsCountry::BeCfr, None), 3_600),
                 step(norms(pipeline::NormsCountry::BeCde, None), PLANCHER_SECS),
-                // The federal acts, whose listing the step adds to rather than makes again,
-                // reading no act never visited while the first read, by hand, runs.
-                step(norms(pipeline::NormsCountry::BeFed, Some(0)), 1_800),
+                // The federal acts, whose listing the step adds to rather than makes again.
+                step(norms(pipeline::NormsCountry::BeFed, None), 1_800),
             ],
         ),
         // The Union's agreements CELLAR added since, after `eu-law`, which reads the same host, on
@@ -959,11 +961,14 @@ fn daily() -> Vec<Branch> {
                 "canada",
             ],
             vec![step(
+                // A stock load queues 400,000 to 600,000 texts written at about 150 a second,
+                // which the next runs finish; the texts without an article take under a minute.
                 Command::Assertions(AssertionsCommand::Compile {
                     full: false,
                     days: 3,
                     text_uid: None,
                     dry_run: false,
+                    stop_after: Some(2_100),
                 }),
                 2_400,
             )],
@@ -1028,7 +1033,14 @@ fn daily() -> Vec<Branch> {
         daily_only_branch(
             "acco",
             &[],
-            vec![step(Command::SyncAcco { stock: false }, PLANCHER_SECS)],
+            vec![step(
+                Command::SyncAcco {
+                    stock: false,
+                    reread: None,
+                    dry_run: false,
+                },
+                PLANCHER_SECS,
+            )],
         ),
         // Each chamber's questions, then the dossiers, which read both hosts. On the daily night
         // alone: the weekly one has no room left.
@@ -1107,7 +1119,6 @@ fn daily() -> Vec<Branch> {
                         reverse: false,
                         models: Vec::new(),
                         accounts: Vec::new(),
-                        seat_caps: Vec::new(),
                         jurisdictions: Vec::new(),
                         named: false,
                         langs: Vec::new(),
@@ -1141,16 +1152,26 @@ fn daily() -> Vec<Branch> {
         daily_only_branch(
             "norm-vectors",
             &["summaries"],
-            vec![step(
-                Command::EmbedNorms {
-                    limit: None,
-                    stock: false,
-                    whole: false,
-                    questions: false,
-                    stop_after: Some(2_400),
-                },
-                2_700,
-            )],
+            vec![
+                step(
+                    Command::EmbedNorms {
+                        limit: None,
+                        stock: false,
+                        whole: false,
+                        questions: false,
+                        stop_after: Some(2_400),
+                    },
+                    2_700,
+                ),
+                step(
+                    Command::EmbedPublications {
+                        limit: None,
+                        stock: false,
+                        stop_after: Some(600),
+                    },
+                    PLANCHER_SECS,
+                ),
+            ],
         ),
         branch(
             "publication",
@@ -1362,7 +1383,6 @@ fn after_publication() -> Vec<Branch> {
                     reverse: true,
                     models: vec![crate::summary::Model::Gpt6Luna],
                     accounts: Vec::new(),
-                    seat_caps: Vec::new(),
                     jurisdictions: Vec::new(),
                     named: false,
                     langs: Vec::new(),
@@ -1437,7 +1457,8 @@ fn weekly(turn: Vec<Step>) -> Vec<Step> {
         // law nickname mining reads the bodies carrying « dite loi » beside them.
         step(Command::Renvois, PLANCHER_SECS),
         step(Command::AliasCandidats { revue: None }, PLANCHER_SECS),
-        step(Command::ExtractTextRefs, 2_400),
+        // About 240 s per million article versions: 2,900 s in all for the 11.4 million of 12/2026.
+        step(Command::ExtractTextRefs, 3_600),
         // Affiliations tirées des appositions : une fonction du corpus, donc à
         // recalculer quand le corpus a bougé. Après la ré-extraction (qui rafraîchit
         // `firm_ord`) et le relink (qui résout les deux bouts).
@@ -1487,7 +1508,7 @@ fn rotation() -> Vec<Vec<Step>> {
                 // The watchdog below holds at 8 workers.
                 workers: Some(8),
             },
-            12_900,
+            11_700,
         )],
         vec![
             // What weighs is the share of hosts that does not answer, four probes in
@@ -1523,7 +1544,6 @@ fn night_tail() -> Vec<Step> {
             reverse: false,
             models: Vec::new(),
             accounts: Vec::new(),
-            seat_caps: Vec::new(),
             jurisdictions: vec!["CC".to_owned(), "CE".to_owned()],
             named: false,
             langs: Vec::new(),

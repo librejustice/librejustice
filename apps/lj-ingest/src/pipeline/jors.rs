@@ -228,7 +228,7 @@ pub async fn sync_jors(a: JorsArgs) -> Result<()> {
         0 => None,
         _ => Ocr::tenants_or_warn(&repo, &a.ocr_tenant).await?,
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JorsClient::new(&settings.egress_proxy)?;
     let only: HashSet<u64> = a.only.iter().copied().collect();
     let held_issues = repo.journal_issue_elis(JOURNAL, EDITION.language).await?;

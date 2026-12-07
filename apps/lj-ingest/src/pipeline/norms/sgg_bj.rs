@@ -372,7 +372,7 @@ impl Run<'_> {
             Some(tenant) => Ocr::tenants_or_warn(&repo, tenant).await?,
             None => None,
         };
-        let bucket = crate::config::Settings::from_env()?.bucket()?;
+        let bucket = crate::config::Settings::from_env()?.archive()?;
         let mut reads = futures::stream::iter(to_read)
             .map(|act| {
                 let (ocr, bucket) = (ocr.as_ref(), &bucket);

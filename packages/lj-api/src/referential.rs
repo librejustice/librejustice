@@ -51,6 +51,8 @@ pub struct Referential {
     seats: Vec<String>,
     /// Decisions under each seat path, from the same snapshot.
     seat_sizes: HashMap<String, i64>,
+    /// The scope seats whose passages have a vector index of their own.
+    vector_seats: Vec<String>,
     /// Court label under every slug that designates its unit: code, source
     /// location, folded label. The three key spaces do not overlap, so the map
     /// stays flat. Only reader: [`crate::chronology`].
@@ -79,6 +81,7 @@ impl Referential {
         Self {
             case_names: Default::default(),
             court_names: Default::default(),
+            vector_seats: Default::default(),
             names: Default::default(),
             name_ids: Default::default(),
             seat_words: jurisdictions
@@ -164,6 +167,10 @@ impl Referential {
             .is_ok()
     }
 
+    pub fn vector_seats(&self) -> &[String] {
+        &self.vector_seats
+    }
+
     pub fn seat_nodes(&self) -> &[String] {
         &self.seats
     }
@@ -216,6 +223,12 @@ impl Referential {
 
     pub fn with_seat_sizes(mut self, counts: Vec<(String, i64)>) -> Self {
         self.seat_sizes = counts.into_iter().collect();
+        self
+    }
+
+    pub fn with_vector_seats(mut self, mut seats: Vec<String>) -> Self {
+        seats.sort_unstable();
+        self.vector_seats = seats;
         self
     }
 
@@ -610,6 +623,10 @@ async fn load(state: &AppState) -> Result<Arc<Referential>> {
     let values = repo.load_facet_values().await.map_err(ApiError::Store)?;
     let jurisdictions = repo.load_jurisdictions().await.map_err(ApiError::Store)?;
     let seats = repo.load_seat_counts().await.map_err(ApiError::Store)?;
+    let vector_seats = repo
+        .load_vector_scope_seats()
+        .await
+        .map_err(ApiError::Store)?;
     let case_names = repo.case_name_key_set().await.map_err(ApiError::Store)?;
     let named = repo.named_decisions().await.map_err(ApiError::Store)?;
     let court_names = repo.load_court_names().await.map_err(ApiError::Store)?;
@@ -620,6 +637,7 @@ async fn load(state: &AppState) -> Result<Arc<Referential>> {
             seats.iter().map(|(path, _)| path.clone()).collect(),
         )
         .with_seat_sizes(seats)
+        .with_vector_seats(vector_seats)
         .with_case_names(case_names)
         .with_named_decisions(named)
         .with_court_names(court_names)?,

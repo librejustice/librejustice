@@ -96,7 +96,7 @@ pub fn source_authority(source: &str) -> SourceAuthority {
         | "bwb"
         | "birosag-hu"
         | "legislatie-ro"
-        | "lexpol.cloud.pf"
+        | "lexpol"
         // eRegulations (plateforme CNUCED déployée par l'agence nationale), parallèle
         // à rabat.eregulations.org ; assemblée nationale CI ; Journal officiel Djibouti.
         | "senegal.eregulations.org"

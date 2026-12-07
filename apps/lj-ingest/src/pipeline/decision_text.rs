@@ -182,7 +182,7 @@ impl Trace {
         let bytes =
             std::fs::read(&self.path).map_err(|e| anyhow!("{}: {e}", self.path.display()))?;
         settings
-            .bucket()?
+            .cache()?
             .put(&format!("backup/{}", self.name), bytes)
             .await
             .map_err(|e| anyhow!("bucket put {}: {e}", self.name))?;
@@ -566,7 +566,8 @@ async fn reread_archives(
     ctx: Option<&'static ExtractCtx>,
     tally: &mut Tally,
 ) -> Result<()> {
-    let paths = lj_sources::dila::cached_dila_tarballs(&settings.cache_dir(), fond.source())?;
+    let replay = super::dila_cache::replay(settings, fond.source()).await?;
+    let paths = replay.paths.clone();
     tally.archives = paths.len();
     let (tx, mut rx) = mpsc::channel::<Vec<Member>>(4);
     let reader = tokio::task::spawn_blocking(move || read_archives(fond, &paths, &tx));

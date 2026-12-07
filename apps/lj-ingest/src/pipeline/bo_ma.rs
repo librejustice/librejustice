@@ -236,7 +236,7 @@ pub async fn sync_bo_ma_acts(a: BoActsArgs) -> Result<()> {
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let repo = DecisionRepository::new(&conn);
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = SggClient::new(&settings.egress_proxy)?;
     let listed = match client.issues(BoEdition::French).await {
         Ok(listed) => listed,

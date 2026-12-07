@@ -447,6 +447,27 @@ mod tests {
         assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }
 
+    /// A Word file converted from a PDF sets its paragraphs in frames, which the text LibreOffice
+    /// exports leaves out and the text with frames reads.
+    #[test]
+    fn the_text_with_frames_reads_paragraphs_set_in_frames() {
+        let framed = |text: &str, y: u32| {
+            format!(
+                r#"<w:p><w:pPr><w:framePr w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="1000" w:y="{y}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p/>"#
+            )
+        };
+        let bytes = docx(&format!("{}{}", framed("a", 1000), framed("b", 2000)), "");
+        let document = open(&bytes).unwrap();
+        assert_eq!(document.text().trim(), "");
+        assert_eq!(
+            document
+                .text_with_frames()
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+    }
+
     /// Paragraphs alike in `w:framePr` float in one text frame the next
     /// paragraph anchors, as LibreOffice converts them.
     #[test]

@@ -38,6 +38,7 @@ pub struct RenvoiNomme {
 pub struct NamedDecision {
     pub id: i64,
     pub docket_numbers: Vec<String>,
+    pub date_lecture: Option<chrono::NaiveDate>,
 }
 
 /// The longest case-name key a query carries that the corpus knows, and its bearers.
@@ -164,27 +165,29 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
-    /// Le nom que les renvois donnent à chaque décision citée : celui que le
-    /// plus de citantes emploient, la forme la plus longue départageant
-    /// (« Société Tropic Travaux Signalisation » nomme mieux que « Tropic »).
-    pub async fn elected_case_names(&self) -> Result<Vec<(i64, String)>> {
+    /// The name most citing decisions give each cited decision, the longest form
+    /// breaking ties, with the keys the decision carries.
+    pub async fn elected_case_names(&self) -> Result<Vec<(i64, String, Vec<String>)>> {
         let rows = self
             .conn
             .query(
-                "SELECT DISTINCT ON (r.target_decision_id)
-                        r.target_decision_id, r.nom
+                "SELECT DISTINCT ON (d.id)
+                        d.id, r.nom, coalesce(d.case_name_keys, '{}')
                  FROM decision_renvoi r
                  JOIN decisions d ON d.id = r.target_decision_id AND d.deleted_at IS NULL
-                 WHERE r.target_decision_id IS NOT NULL AND r.nom IS NOT NULL
-                 GROUP BY r.target_decision_id, r.nom
-                 ORDER BY r.target_decision_id,
+                 WHERE r.nom IS NOT NULL
+                 GROUP BY d.id, r.nom
+                 ORDER BY d.id,
                           count(DISTINCT r.decision_id) DESC,
                           length(r.nom) DESC,
                           r.nom",
                 &[],
             )
             .await?;
-        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
     }
 
     /// Les décisions dont la passe possède le titre : celles qui portent un nom
@@ -250,7 +253,7 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT k.cle, d.id, d.docket_numbers
+                "SELECT k.cle, d.id, d.docket_numbers, d.date_lecture
                  FROM decisions d, unnest(d.case_name_keys) AS k(cle)
                  WHERE d.case_name_keys && $1 AND k.cle = ANY($1)
                    AND d.deleted_at IS NULL",
@@ -270,6 +273,7 @@ impl DecisionRepository<'_> {
             .map(|r| NamedDecision {
                 id: r.get(1),
                 docket_numbers: r.get(2),
+                date_lecture: r.get(3),
             })
             .collect();
         Ok(Some(CaseNameMatch { key, decisions }))

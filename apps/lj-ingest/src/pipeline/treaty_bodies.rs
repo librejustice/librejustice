@@ -69,9 +69,20 @@ pub async fn backfill_treaty_bodies() -> Result<()> {
         .into_iter()
         .collect();
 
-    let cache = settings.cache_dir();
-    let jorf = backfill_jorf(&repo, &latest_stock(&cache, DilaFond::Jorf)?, &jorf_targets).await?;
-    let kali = backfill_kali(&repo, &latest_stock(&cache, DilaFond::Kali)?, &kali_targets).await?;
+    let replay = super::dila_cache::replay(&settings, DilaFond::Jorf).await?;
+    let jorf = backfill_jorf(
+        &repo,
+        &latest_stock(&replay.paths, DilaFond::Jorf)?,
+        &jorf_targets,
+    )
+    .await?;
+    let replay = super::dila_cache::replay(&settings, DilaFond::Kali).await?;
+    let kali = backfill_kali(
+        &repo,
+        &latest_stock(&replay.paths, DilaFond::Kali)?,
+        &kali_targets,
+    )
+    .await?;
 
     tracing::info!(
         jorf_targets = jorf_targets.len(),
@@ -85,26 +96,19 @@ pub async fn backfill_treaty_bodies() -> Result<()> {
     Ok(())
 }
 
-/// Dernier stock global du fond dans le cache
-/// (`Freemium_<fond>_global_*.tar.gz`). Erreur franche si absent : la passe
-/// suppose les stocks déjà téléchargés (bootstrap des fonds JORF/KALI).
-fn latest_stock(cache_dir: &Path, fond: DilaFond) -> Result<PathBuf> {
-    let dir = lj_sources::dila::tarballs_dir(cache_dir, fond);
+/// The fund's latest global stock among its archives.
+fn latest_stock(paths: &[PathBuf], fond: DilaFond) -> Result<PathBuf> {
     let prefix = format!("Freemium_{}_global_", fond.stock_infix());
-    let mut stocks: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map_err(|e| anyhow!("lecture {}: {e}", dir.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
+    paths
+        .iter()
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".tar.gz"))
+                .is_some_and(|n| n.starts_with(&prefix))
         })
-        .collect();
-    stocks.sort();
-    stocks
-        .pop()
-        .ok_or_else(|| anyhow!("aucun stock {prefix}*.tar.gz sous {}", dir.display()))
+        .max()
+        .cloned()
+        .ok_or_else(|| anyhow!("no {prefix}*.tar.gz on disk nor in the cache bucket"))
 }
 
 /// Valeur du premier attribut `pat` (`… pat="valeur"`) d'un payload XML brut —

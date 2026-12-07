@@ -33,7 +33,7 @@ use super::{
 pub async fn sync_ddd(full: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = settings.paths().ddd();
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = DddClient::new(&settings.egress_proxy)?;
     let mut notices = read_notices(&dir)?;
     let pages = (!full).then_some(1);
@@ -132,7 +132,7 @@ async fn cached_or_fetched<'n>(
 pub async fn ingest_ddd(mode: IngestMode) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = settings.paths().ddd();
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let notices = read_notices(&dir)?;
     let mut ids: Vec<u64> = notices.keys().copied().collect();
     ids.sort_unstable();

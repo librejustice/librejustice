@@ -101,6 +101,14 @@ pub const JURISDICTION_TYPE_LABELS: &[(&str, &str)] = &[
     ("CAF", "Cour d'appel financière"),
     ("CRTC", "Chambre régionale ou territoriale des comptes"),
     ("CDBF", "Cour de discipline budgétaire et financière"),
+    ("ARCOM", "Autorité de régulation de la communication audiovisuelle et numérique"),
+    ("CRE", "Commission de régulation de l'énergie"),
+    ("ARCEP", "Autorité de régulation des communications électroniques, des postes et de la distribution de la presse"),
+    ("ART", "Autorité de régulation des transports"),
+    ("ACPR", "Autorité de contrôle prudentiel et de résolution"),
+    ("ANJ", "Autorité nationale des jeux"),
+    ("CNESER", "Conseil national de l'enseignement supérieur et de la recherche"),
+    ("CSE", "Conseil supérieur de l'éducation"),
     ("COMEU", "Commission européenne"),
 ];
 

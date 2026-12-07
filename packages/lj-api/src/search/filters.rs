@@ -60,6 +60,14 @@ pub(crate) fn jt_to_str(t: JurisdictionType) -> &'static str {
         JurisdictionType::Caf => "CAF",
         JurisdictionType::Crtc => "CRTC",
         JurisdictionType::Cdbf => "CDBF",
+        JurisdictionType::Arcom => "ARCOM",
+        JurisdictionType::Cre => "CRE",
+        JurisdictionType::Arcep => "ARCEP",
+        JurisdictionType::Art => "ART",
+        JurisdictionType::Acpr => "ACPR",
+        JurisdictionType::Anj => "ANJ",
+        JurisdictionType::Cneser => "CNESER",
+        JurisdictionType::Cse => "CSE",
         JurisdictionType::Ceds => "CEDS",
         JurisdictionType::Onu => "ONU",
         JurisdictionType::Cij => "CIJ",
@@ -588,12 +596,18 @@ pub(crate) fn passage_clause(req: &SearchRequest, tags: &str) -> Option<String> 
 /// Compose l'expression `@@@` d'une jambe BM25 : la requête primaire seule,
 /// ou `paradedb.boolean(must => …)` avec les filtres tableau in-index.
 pub(crate) fn compose_tantivy_query(primary: &str, filters: Vec<String>) -> String {
-    if filters.is_empty() {
+    let must_not = lj_store::held::bm25()
+        .map(|held| format!(", must_not => ARRAY[{held}]"))
+        .unwrap_or_default();
+    if filters.is_empty() && must_not.is_empty() {
         primary.to_string()
     } else {
+        let must: Vec<&str> = std::iter::once(primary)
+            .chain(filters.iter().map(String::as_str))
+            .collect();
         format!(
-            "paradedb.boolean(must => ARRAY[{primary}, {}])",
-            filters.join(", ")
+            "paradedb.boolean(must => ARRAY[{}]{must_not})",
+            must.join(", ")
         )
     }
 }

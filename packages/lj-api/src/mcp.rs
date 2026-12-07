@@ -506,7 +506,7 @@ async fn call_tool(
             ),
             "search_notices" => (
                 "search_notices",
-                tool_search_notices(state, arguments, user).await,
+                tool_search_notices(state, arguments, user, prov).await,
             ),
             "get_notice" => ("get_notice", tool_get_notice(state, arguments, user).await),
             "search_entities" => (
@@ -768,7 +768,10 @@ async fn tool_get_decision(
         .next()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| RpcError::invalid_params(format!("not a decision url: {url}")))?;
-    let id = juritext_public_id(state, id).await?;
+    let id = match is_ecli(id) {
+        true => ecli_public_id(state, id).await?,
+        false => juritext_public_id(state, id).await?,
+    };
     let detail = crate::decisions::get_decision(state, &id, None)
         .await
         .map_err(|e| match e {
@@ -788,6 +791,77 @@ async fn tool_get_decision(
         &state.settings.web_base_url,
         &refs,
     ))
+}
+
+fn is_ecli(key: &str) -> bool {
+    key.get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("ecli:"))
+}
+
+async fn ecli_public_id(state: &AppState, ecli: &str) -> Result<String, RpcError> {
+    let conn = state
+        .pool
+        .get()
+        .await
+        .map_err(|e| RpcError::tool_error(e.to_string()))?;
+    let found = lj_store::repository::DecisionRepository::new(&conn)
+        .decisions_by_ecli(ecli)
+        .await
+        .map_err(|e| RpcError::tool_error(e.to_string()))?;
+    the_decision_of_ecli(ecli, &found, &state.settings.web_base_url)
+}
+
+/// An ECLI naming several live decisions is refused, with their urls to pick from.
+fn the_decision_of_ecli(
+    ecli: &str,
+    found: &[(String, String, Option<String>)],
+    web: &str,
+) -> Result<String, RpcError> {
+    match found {
+        [] => Ok(ecli.to_string()),
+        [(public_id, ..)] => {
+            tracing::warn!(
+                librejustice.mcp.relaxed_field = "url",
+                librejustice.mcp.relaxed_value = ecli,
+                librejustice.mcp.relaxed_slug = public_id.as_str(),
+                "mcp: decision recovered from its ECLI"
+            );
+            Ok(public_id.clone())
+        }
+        several => {
+            let urls: Vec<String> = several
+                .iter()
+                .map(|(public_id, jurisdiction_type, code)| {
+                    let jt = lj_dtos::JurisdictionType::from_code(jurisdiction_type)
+                        .expect("a stored jurisdiction_type is a known variant");
+                    format!(
+                        "{web}{}",
+                        lj_dtos::decision_path(jt, code.as_deref(), public_id)
+                    )
+                })
+                .collect();
+            Err(RpcError::invalid_params(format!(
+                "{ecli} names {} decisions: {}",
+                urls.len(),
+                urls.join(" ")
+            )))
+        }
+    }
+}
+
+/// `/api/decision/{id}` takes an ECLI as get_decision does.
+pub(crate) async fn rest_decision_id(state: &AppState, key: &str) -> Result<String, ApiError> {
+    if !is_ecli(key) {
+        return Ok(key.to_string());
+    }
+    ecli_public_id(state, key)
+        .await
+        .map_err(|e| match e.category {
+            ErrorCategory::Validation => ApiError::Unprocessable(
+                crate::error::validation::value_error(&["path", "id"], key, &e.message),
+            ),
+            _ => ApiError::Internal(e.message),
+        })
 }
 
 /// A Légifrance `JURITEXT` names the decision one of the three judicial funds
@@ -1115,7 +1189,9 @@ async fn tool_search_notices(
     state: &AppState,
     args: Value,
     user: Option<&str>,
+    prov: Provenance<'_>,
 ) -> Result<(String, Value), RpcError> {
+    let filters = notice_filters(&args);
     let strings = |key: &str| -> Result<Vec<String>, RpcError> {
         Ok(deser_list::<String>(&args, key)?
             .unwrap_or_default()
@@ -1161,8 +1237,13 @@ async fn tool_search_notices(
         .get("closing_within_days")
         .and_then(Value::as_u64)
         .map(|j| j as u32);
+    let asked = deser_list::<String>(&args, "fund")?;
+    let deeds_asked = asked
+        .iter()
+        .flatten()
+        .any(|f| f.eq_ignore_ascii_case(lj_mcp_tools::DEED_FUND));
     let mut fond = notice_funds(
-        deser_list::<String>(&args, "fund")?,
+        asked,
         q.is_some(),
         !famille.is_empty() || !cpv.is_empty() || echeance_jours.is_some(),
     )?;
@@ -1217,7 +1298,9 @@ async fn tool_search_notices(
     };
     let found = async {
         match deeds {
-            true => search_deeds(state, &req, deed_limit).await.map(Some),
+            true => search_deeds(state, &req, deeds_asked, deed_limit)
+                .await
+                .map(Some),
             false => Ok(None),
         }
     };
@@ -1252,17 +1335,46 @@ async fn tool_search_notices(
         }
         Err(e) => return Err(RpcError::tool_error(e.to_string())),
     }
+    mcp_caller(user, prov, state.pseudonymiser.as_ref()).record_search(
+        lj_dtos::SearchEngine::Annonces,
+        req.q.as_deref().unwrap_or_default().trim(),
+        crate::usage::Shape {
+            page: 1,
+            filters: &filters,
+        },
+        Some(presented.total),
+    );
     tool_ok(&presented)
 }
 
+/// A search_notices call's arguments but its query and limit, as the `search` span's filters.
+fn notice_filters(args: &Value) -> String {
+    let mut filters = args.clone();
+    if let Some(fields) = filters.as_object_mut() {
+        fields.remove("query");
+        fields.remove("limit");
+    }
+    filters.to_string()
+}
+
 /// The deeds a search finds: a SIREN or a SIRET in its query keeps that company's, its other
-/// words searched within them.
+/// words searched within them. Under a `fund` naming the deeds, a query naming no SIREN that
+/// opens on a company's whole name keeps that company's the same way.
 async fn search_deeds(
     state: &AppState,
     req: &lj_dtos::JournalSearchRequest,
+    asked: bool,
     limit: i64,
 ) -> Result<(i64, Vec<lj_store::repository::InpiDeedHit>), ApiError> {
-    let (siren, words) = deed_query(req.q.as_deref().unwrap_or_default());
+    let (mut siren, mut words) = deed_query(req.q.as_deref().unwrap_or_default());
+    if siren.is_none() && asked {
+        if let Some((named, rest)) =
+            named_company(state, words.as_deref().unwrap_or_default()).await?
+        {
+            siren = Some(named);
+            words = rest;
+        }
+    }
     let (from, to) = crate::journals::dates(req);
     let filter = lj_store::repository::InpiDeedFilter {
         text: words.as_deref(),
@@ -1271,6 +1383,36 @@ async fn search_deeds(
         to,
     };
     crate::inpi::search(state, &filter, limit).await
+}
+
+/// The most words of a company's name a query opens on.
+const NAME_WORDS: usize = 5;
+
+/// The SIREN of the one company named by the longest run of the query's first words that names
+/// any, three letters at least, and the query's other words: a name two companies hold names none.
+async fn named_company(
+    state: &AppState,
+    query: &str,
+) -> Result<Option<(String, Option<String>)>, ApiError> {
+    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let conn = state.pool.get().await?;
+    let repo = lj_store::repository::DecisionRepository::new(&conn);
+    for n in (1..=tokens.len().min(NAME_WORDS)).rev() {
+        let name = lj_fold::fold(&tokens[..n].join(" ").replace(['"', '«', '»'], ""));
+        if name.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+            continue;
+        }
+        let named = repo.companies_named(&name, 2).await?;
+        return Ok(match named.as_slice() {
+            [] => continue,
+            [uid] => uid.strip_prefix("siren:").map(|siren| {
+                let rest = tokens[n..].join(" ");
+                (siren.to_string(), (!rest.is_empty()).then_some(rest))
+            }),
+            _ => None,
+        });
+    }
+    Ok(None)
 }
 
 /// The SIREN a query names, whole, in three groups of digits or as a SIRET's head, and its
@@ -2625,6 +2767,27 @@ mod tests {
                 "get_entity",
             ]
         );
+    }
+
+    #[test]
+    fn an_ecli_reads_the_one_decision_it_names_and_refuses_several() {
+        let web = "https://librejustice.fr";
+        let ecli = "ECLI:FR:CCASS:1989:SO589";
+        let row = |id: &str| (id.to_string(), "CC".to_string(), Some("cc".to_string()));
+        assert!(is_ecli("ecli:fr:ccass:1989:so589"));
+        assert!(!is_ecli("EcLI98jg-Ue6"));
+        assert_eq!(
+            the_decision_of_ecli(ecli, &[row("HrsWxKX8KYyC")], web).unwrap(),
+            "HrsWxKX8KYyC"
+        );
+        let several = the_decision_of_ecli(ecli, &[row("a"), row("b")], web).unwrap_err();
+        assert_eq!(several.category, ErrorCategory::Validation);
+        assert_eq!(
+            several.message,
+            "ECLI:FR:CCASS:1989:SO589 names 2 decisions: \
+             https://librejustice.fr/decision/fr/a https://librejustice.fr/decision/fr/b"
+        );
+        assert_eq!(the_decision_of_ecli(ecli, &[], web).unwrap(), ecli);
     }
 
     #[test]

@@ -463,7 +463,7 @@ pub(super) async fn sync(
     std::fs::create_dir_all(&out)?;
     let mut follow = Follow {
         client: JusticeTnClient::new(&settings.egress_proxy)?,
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         pool: &pool,
         fresh,
         dry_run,

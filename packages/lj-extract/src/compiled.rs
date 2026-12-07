@@ -177,6 +177,7 @@ const ANCHORS: &[(&str, Anchor)] = &[
     ("dudit", Anchor::SameConn),
     ("de ladite", Anchor::SameConn),
     ("de ce", Anchor::SameConn),
+    ("de cet", Anchor::SameConn),
     ("de cette", Anchor::SameConn),
     ("son article", Anchor::SameConn),
     ("ses articles", Anchor::SameConn),
@@ -262,6 +263,9 @@ pub struct CompiledVocab {
     /// Sous-ensemble codes (« code … », « livre … ») : snap de la chaîne
     /// génitive des codes au plus long préfixe catalogue.
     code_titles: FxHashMap<String, String>,
+    /// (head, territory) → `title_key` of a code titled by its head and a territory, however
+    /// the title spells the territory.
+    territory_codes: FxHashMap<(String, &'static str), String>,
     /// `num_key` → uids porteurs — résolution des articles nus par unicité.
     by_num_key: FxHashMap<String, Vec<String>>,
     /// Cross-decision cache of `link_citation_analyzed`, a pure function of
@@ -269,9 +273,15 @@ pub struct CompiledVocab {
     link_cache: std::sync::RwLock<FxHashMap<LinkCacheKey, LinkTarget>>,
 }
 
-/// Key of the cross-decision link cache: `(instrument, text_key, article_key, owner_place)`,
-/// the citing body's place included.
-type LinkCacheKey = (String, String, Option<String>, Option<String>);
+/// Key of the cross-decision link cache: `(instrument, text_key, article_key, owner_place,
+/// territory)`, the citing body's place included.
+type LinkCacheKey = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<crate::link::Place>,
+);
 
 /// Mots trop génériques pour être des surfaces d'alias seules (les ancres les
 /// portent déjà, avec lexer).
@@ -418,7 +428,15 @@ impl CompiledVocab {
     pub fn build(texts: &[CatalogText], snap: &LinkSnapshot) -> Self {
         let mut full_titles: FxHashMap<String, String> = FxHashMap::default();
         let mut code_titles: FxHashMap<String, String> = FxHashMap::default();
+        let mut territory_codes: FxHashMap<(String, &'static str), String> = FxHashMap::default();
         for t in texts {
+            for title in [&t.title, &t.title_key] {
+                if let Some((head, place)) = territory_head(&canon_fold(title)) {
+                    territory_codes
+                        .entry((head.to_string(), place))
+                        .or_insert_with(|| t.title_key.clone());
+                }
+            }
             let ftk = canon_fold(&t.title_key);
             if ftk.starts_with("code ") || ftk.starts_with("livre ") {
                 code_titles
@@ -450,6 +468,7 @@ impl CompiledVocab {
         Self {
             full_titles,
             code_titles,
+            territory_codes,
             by_num_key,
             link_cache: std::sync::RwLock::new(FxHashMap::default()),
         }
@@ -716,6 +735,28 @@ fn territory_ext(folded: &str, be: usize) -> Option<usize> {
     territory_qualifier_len(&folded[be..]).map(|len| be + len)
 }
 
+/// The territory a folded code title closes on, and the head before it:
+/// « code de procedure civile de la nouvelle caledonie » is (« code de procedure civile », NC).
+fn territory_head(folded: &str) -> Option<(&str, &'static str)> {
+    if !folded.starts_with("code ") {
+        return None;
+    }
+    let (i, _) = folded
+        .match_indices(' ')
+        .find(|(i, _)| territory_qualifier_len(&folded[*i..]) == Some(folded.len() - i))?;
+    Some((&folded[..i], territory_place(&folded[i..])?))
+}
+
+fn territory_place(qualifier: &str) -> Option<&'static str> {
+    if qualifier.contains("polynesi") {
+        Some("PF")
+    } else if qualifier.contains("caledoni") {
+        Some("NC")
+    } else {
+        None
+    }
+}
+
 /// Surface originale d'un span plié (offsets bytes → chars).
 fn span_surface(chars: &[char], byte2char: &[usize], bs: usize, be: usize) -> String {
     chars[byte2char[bs]..byte2char[be]].iter().collect()
@@ -805,6 +846,22 @@ fn lex_code(
     let skip = usize::from(&folded[bs..be] == "nouveau code");
     let hit = longest_title_end(&vocab.code_titles, folded, bs, be, skip);
     if let Some((e, tk)) = hit {
+        if let Some(e2) = territory_ext(folded, e) {
+            let own = territory_place(&folded[e..e2])
+                .and_then(|place| vocab.territory_codes.get(&(canon_fold(tk), place)));
+            if let Some(own) = own {
+                return Some((
+                    Mention {
+                        e: e2,
+                        text_key: own.clone(),
+                        is_code: true,
+                        weak: false,
+                        treaty_short: false,
+                    },
+                    true,
+                ));
+            }
+        }
         if let Some(e2) = gentile_ext(folded, e).or_else(|| territory_ext(folded, e)) {
             return Some((
                 Mention {
@@ -2731,6 +2788,17 @@ fn scan_all(
                     }
                 }
             }
+            if let Some(c) = RE_LP_SPACED.captures(&folded[numpos..]) {
+                let (bs, be) = (numpos, numpos + c.get(2).unwrap().end());
+                toks.push(Tok::Art {
+                    s: byte2char[bs],
+                    e: byte2char[be],
+                    surface: chars[byte2char[bs]..byte2char[be]].iter().collect(),
+                    num_key: format!("LP. {}-{}", &c[1], &c[2]),
+                });
+                pos = be;
+                continue;
+            }
             let Some(c) = RE_NUM.captures(&folded[numpos..]) else {
                 break;
             };
@@ -3228,6 +3296,7 @@ struct Resolver<'a> {
     /// The place of the body's legal order when it is not France's, constant over the
     /// document.
     owner_place: Option<&'a str>,
+    territory: Option<crate::link::Place>,
     analyses: FxHashMap<String, std::sync::Arc<KeyAnalysis>>,
     memo: FxHashMap<(String, String, Option<String>), LinkTarget>,
 }
@@ -3276,18 +3345,21 @@ impl Resolver<'_> {
             text_key.to_string(),
             ak.map(str::to_string),
             self.owner_place.map(str::to_string),
+            self.territory,
         );
         if let Some(t) = self.vocab.link_cache.read().unwrap().get(&gk) {
             self.memo.insert(k, t.clone());
             return t.clone();
         }
         self.analysis(text_key);
+        let territory = self.territory;
         let target = link_citation_analyzed(
             self.snap,
             instrument,
             &self.analyses[text_key],
             ak,
             self.owner_place,
+            territory.as_ref().map(crate::link::Place::as_str),
         );
         self.memo.insert(k, target.clone());
         self.vocab
@@ -3326,6 +3398,10 @@ fn compose(
             Some(place) => Some(place.as_str()),
             None => owner_text_uid.and_then(|u| snap.foreign_territory(u)),
         },
+        territory: match forum {
+            Some(Forum::Territory(place)) => Some(place),
+            _ => None,
+        },
         analyses: FxHashMap::default(),
         memo: FxHashMap::default(),
     };
@@ -3335,8 +3411,41 @@ fn compose(
     let mut doc_uids: FxHashSet<String> = FxHashSet::default();
     let mut instr_resolved: FxHashMap<usize, (String, String, Option<String>)> =
         FxHashMap::default();
+    // At a territory's court, « l'arrêté du 18 mars 2016 » is the decision's « arrêté n° 299/CM
+    // du 18 mars 2016 » when it numbers one act of that day, and neither takes another's text.
+    let mut territory_read: FxHashSet<usize> = FxHashSet::default();
+    let mut numbered: FxHashMap<String, Option<String>> = FxHashMap::default();
+    if resolver.territory.is_some() {
+        for (i, t) in toks.iter().enumerate() {
+            let Some((surface, tk, _)) = instr_keys(t, chars) else {
+                continue;
+            };
+            let Some(act) = crate::link::territory_act_number(&surface) else {
+                continue;
+            };
+            territory_read.insert(i);
+            numbered
+                .entry(dated_adoption_key(tk))
+                .and_modify(|seen| {
+                    let other = seen.as_deref().and_then(crate::link::territory_act_number);
+                    if other.is_some_and(|other| other != act) {
+                        *seen = None;
+                    }
+                })
+                .or_insert(Some(surface));
+        }
+    }
     for (i, t) in toks.iter().enumerate() {
         if let Some((surface, tk, _)) = instr_keys(t, chars) {
+            let reading = RE_BARE_DATED_ALIAS
+                .is_match(&fold_chars(&surface))
+                .then(|| numbered.get(&dated_adoption_key(tk)))
+                .flatten()
+                .and_then(|seen| seen.clone());
+            if reading.is_some() {
+                territory_read.insert(i);
+            }
+            let surface = reading.unwrap_or(surface);
             let mut target = resolver.resolve(&surface, tk, None);
             if target.ref_text_uid.is_none() {
                 if let Some(uid) = circ_tail_target(t, folded, char2byte, snap) {
@@ -3377,6 +3486,9 @@ fn compose(
         let Some((_, tk, None)) = instr_resolved.get(&i).cloned() else {
             continue;
         };
+        if territory_read.contains(&i) {
+            continue;
+        }
         if let Some(Some(uid)) = dated_tk_uid.get(&dated_adoption_key(&tk)) {
             let uid = uid.clone();
             doc_uids.insert(uid.clone());
@@ -3396,9 +3508,10 @@ fn compose(
         else {
             continue;
         };
-        if instr_resolved
-            .get(&i)
-            .is_some_and(|(_, _, uid)| uid.is_some())
+        if territory_read.contains(&i)
+            || instr_resolved
+                .get(&i)
+                .is_some_and(|(_, _, uid)| uid.is_some())
         {
             continue;
         }
@@ -3592,21 +3705,22 @@ fn compose(
         // 2. Anaphore collée (« R. 57-1 du même livre ») — porte la nature.
         //    Le possessif (« en vertu de son article 7 ») PRÉCÈDE le numéral :
         //    cherché aussi en arrière immédiat.
-        let same_nat = toks[i..]
+        let same = toks[i..]
             .iter()
             .take_while(|t2| tok_start(t2) <= e + 60)
             .find_map(|t2| match t2 {
-                Tok::Same { nature, .. } => Some(nature.as_str()),
+                Tok::Same { s: ss, nature } => Some((*ss, nature.as_str())),
                 _ => None,
             })
             .or_else(|| {
                 toks[..i].iter().rev().take(2).find_map(|t2| match t2 {
                     Tok::Same { s: ss, nature } if s.saturating_sub(*ss) <= 30 => {
-                        Some(nature.as_str())
+                        Some((*ss, nature.as_str()))
                     }
                     _ => None,
                 })
             });
+        let same_nat = same.map(|(_, nature)| nature);
 
         let mut resolved: Option<(String, String)> = None; // (surface, text_key)
         let mut adjacent = false;
@@ -3636,6 +3750,7 @@ fn compose(
         // 3. Anaphore → mention PRÉCÉDENTE la plus proche dont la clé porte la
         //    nature citée (« du même livre » → « livre des procédures fiscales ») ET
         //    qui possède l'article au catalogue.
+        let mut territory_code: Option<Option<String>> = None;
         if resolved.is_none() && !adjacent {
             if let Some(nat) = same_nat {
                 for j in (0..i).rev() {
@@ -3662,12 +3777,21 @@ fn compose(
                     }
                     // A territory's own code is the one designated, linked or not, and « ce texte »
                     // at a court outside France the last one it named.
-                    if names_territory(&canon_fold(tk)) || (nat == "texte" && place.is_some()) {
+                    if names_territory(&canon_fold(tk)) {
+                        territory_code = Some(uid.clone());
+                        break;
+                    }
+                    if nat == "texte" && place.is_some() {
                         break;
                     }
                 }
             }
         }
+        let mut direct_target: Option<LinkTarget> =
+            territory_code.clone().flatten().map(|uid| LinkTarget {
+                ref_num_key: snap.num_key_for(&uid, Some(num_key)),
+                ref_text_uid: Some(uid),
+            });
         // A foreign court takes up a nature (« du Traité susvisé »): the last instrument of that
         // nature carrying the article, else none.
         let mut named_nature = false;
@@ -3688,8 +3812,7 @@ fn compose(
         // 3bis. Article DANS une quote : il appartient au texte quoté — le cadre
         //       prime sur l'antécédent et sur l'unicité. Cadre = dernière citation
         //       d'article émise ≤ 120 chars avant l'ouvrante, instrument résolu.
-        let mut direct_target: Option<LinkTarget> = None;
-        if resolved.is_none() && !adjacent {
+        if resolved.is_none() && !adjacent && territory_code.is_none() {
             if let Some(&(qs, _)) = quotes.iter().find(|(qs, qe)| *s > *qs && *e < *qe) {
                 let frame = out
                     .iter()
@@ -3738,9 +3861,22 @@ fn compose(
         // Génitif ORPHELIN : un connecteur suit mais aucun instrument n'a été
         // reconnu. L'article appartient syntaxiquement à cet inconnu : le span sort
         // sans cible, les têtes d'énumération héritent (`orphan_heads`).
+        // « l'article 20 de cette délibération » no earlier délibération carries: only a délibération.
+        let taken_nature = same
+            .filter(|&(ss, nat)| {
+                !nat.is_empty()
+                    && ss >= *e
+                    && RE_ATTACHED_GAP.is_match(&folded[char2byte[*e]..char2byte[ss]])
+            })
+            .map(|(_, nat)| nat)
+            .filter(|&nat| nat != "texte");
+        let of_nature = |tk: &str| taken_nature.is_none_or(|nat| starts_with_folded(tk, nat));
         let orphan = resolved.is_none()
             && !adjacent
-            && (named_nature || orphan_heads.contains(&i) || orphan_after(*e));
+            && (named_nature
+                || territory_code.is_some()
+                || orphan_heads.contains(&i)
+                || orphan_after(*e));
 
         // 3ter. Désignation DÉICTIQUE du porteur (« … 33, 50, 51, 53, 69 et 91 du
         //       présent Code ») : le génitif ne pointe pas un instrument inconnu, il
@@ -3762,7 +3898,7 @@ fn compose(
             if let Some(j) = last_instr {
                 if let Some((surface, tk, Some(uid))) = instr_resolved.get(&j) {
                     let dist = s.saturating_sub(tok_start(&toks[j]));
-                    if dist <= 1500 && snap.has_article(uid, num_key) {
+                    if dist <= 1500 && snap.has_article(uid, num_key) && of_nature(tk) {
                         resolved = Some((surface.clone(), tk.clone()));
                     }
                 }
@@ -3776,8 +3912,10 @@ fn compose(
         //    nus (« régie par les dispositions des articles 1049 à 1055 » dans le
         //    CPC = le CPC) ; l'unicité s'abstient alors, l'auto-résolution tranche en
         //    aval sur le porteur.
-        // A court outside France cites many texts the base does not hold: its sole cited carrier
-        // of a bare number is that number's text only when named near the article.
+        // A court outside France, or overseas for a number with no prefix, cites many texts the
+        // base does not hold: its sole cited carrier is that number's text only when named near.
+        let territory_forum = matches!(forum, Some(Forum::Territory(_)));
+        let bare_number = num_key.starts_with(|c: char| c.is_ascii_digit());
         let named_near = |uid: &str, at: usize| {
             instr_resolved.iter().any(|(j, (_, _, u))| {
                 u.as_deref() == Some(uid) && tok_start(&toks[*j]).abs_diff(at) <= NAMED_NEAR
@@ -3794,9 +3932,20 @@ fn compose(
                 let prefixed = num_key.len() > 3
                     && matches!(num_key.as_bytes()[0], b'L' | b'R' | b'D' | b'A')
                     && num_key[1..].starts_with(". ");
-                let mut inter = doc_uids.iter().filter(|u| cands.binary_search(*u).is_ok());
+                let mut inter = doc_uids
+                    .iter()
+                    .filter(|u| cands.binary_search(*u).is_ok())
+                    .filter(|u| {
+                        taken_nature.is_none()
+                            || instr_resolved.values().any(|(_, tk, uid)| {
+                                uid.as_deref() == Some(u.as_str()) && of_nature(tk)
+                            })
+                    });
                 let uid = match (inter.next(), inter.next()) {
-                    (Some(uid), None) if place.is_none() || named_near(uid, *s) => {
+                    (Some(uid), None)
+                        if (place.is_none() && !(territory_forum && bare_number))
+                            || named_near(uid, *s) =>
+                    {
                         Some(uid.as_str())
                     }
                     (Some(_), Some(_)) if prefixed => {
@@ -3804,6 +3953,7 @@ fn compose(
                             .iter()
                             .rev()
                             .take_while(|c| s.saturating_sub(c.char_end) <= 1500)
+                            .filter(|c| of_nature(&c.text_key))
                             .filter_map(|c| c.target.ref_text_uid.as_deref())
                             .filter(|u| cands.binary_search_by(|c| c.as_str().cmp(u)).is_ok());
                         match in_window.next() {
@@ -3827,7 +3977,8 @@ fn compose(
         if resolved.is_none() && !adjacent && !orphan && direct_target.is_none() {
             let mut prior = out
                 .iter()
-                .filter(|c| ak.is_some() && c.article_key == ak && c.target.ref_text_uid.is_some());
+                .filter(|c| ak.is_some() && c.article_key == ak && c.target.ref_text_uid.is_some())
+                .filter(|c| of_nature(&c.text_key));
             if let Some(first) = prior.next() {
                 if prior.all(|c| c.target.ref_text_uid == first.target.ref_text_uid) {
                     direct_target = Some(first.target.clone());
@@ -3852,7 +4003,7 @@ fn compose(
                     ]
                     .iter()
                     .any(|p| starts_with_folded(tk, p));
-                    if dist <= 1200 && treaty_like && !snap.has_article_info(uid) {
+                    if dist <= 1200 && treaty_like && !snap.has_article_info(uid) && of_nature(tk) {
                         resolved = Some((surface.clone(), tk.clone()));
                     }
                 }
@@ -3961,7 +4112,7 @@ fn compose(
             out.push(CompiledCitation {
                 char_start: *s,
                 char_end: *e,
-                instrument: surface.clone(),
+                instrument: chars[*s..*e].iter().collect(),
                 article: None,
                 text_key: tk.clone(),
                 article_key: None,
@@ -4393,10 +4544,18 @@ static RE_CASE_RG_JUR: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// What may stand between an article and the anaphora it belongs to: its subdivisions, « et
+/// suivants », the articles it is listed with, « 238-2, 240 et 243 de la même loi ».
+static RE_ATTACHED_GAP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:[\s,]|et\s+suivants\b|(?:alineas?|al\.|§|paragraphes?|points?)\s*(?:\d+(?:er)?|premier|[a-z]\b)?|\d{1,2}\s*°|[a-z]\)|\([^)]{1,60}\)|\d[\w.-]*|et\b)*$",
+    )
+    .unwrap()
+});
 /// Nature après un connecteur d'anaphore (« du même CODE », « de cette LOI »).
 static RE_SAME_NAT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^\s+(?:meme\s+)?(code|livre|texte|loi|convention|reglement|decret|accord|charte|protocole|directive|ordonnance|arrete|traite|statut)\b",
+        r"^\s+(?:meme\s+)?(code|livre|texte|loi|convention|reglement|decret|accord|charte|protocole|directive|ordonnance|arrete|deliberation|contrat|traite|statut)\b",
     )
     .unwrap()
 });
@@ -4408,11 +4567,16 @@ static RE_SAME_PRECITE: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// An article's number, its prefix read: « L. 761-1 », a loi du pays' « Lp 1244-7 ».
 static RE_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(?:[lrd]\s*\.?\s*'?\s*|a\s*\.\s*)?(\d+(?:er)?(?:\.\d+)*(?:/\d+)*(?:\s*-\s*\d+)*(?:\s+(?:{ART_NUM_SUFFIX})\b)?(?:\s*-\s*\d+)*)",
+        r"^(?:l\s*\.?\s*p\s*\.?\s*|[lrd]\s*\.?\s*'?\s*|a\s*\.\s*)?(\d+(?:er)?(?:\.\d+)*(?:/\d+)*(?:\s*-\s*\d+)*(?:\s+(?:{ART_NUM_SUFFIX})\b)?(?:\s*-\s*\d+)*)",
     ))
     .unwrap()
+});
+/// A loi du pays article typed with a space for its dash: « Lp. 1225 1 ».
+static RE_LP_SPACED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^l\s*\.?\s*p\s*\.?\s*(\d{3,4}) (\d{1,3})(?:$|[^\d/.-]|\.(?:$|\D))").unwrap()
 });
 /// Ordinal latin seul (suite d'un suffixe-lettre : « 1394 B bis »).
 static RE_NUM_ORDINAL: LazyLock<Regex> =
@@ -4760,6 +4924,43 @@ mod tests {
         let snap = LinkSnapshot::build(texts.clone(), articles);
         let vocab = CompiledVocab::build(&texts, &snap);
         (vocab, snap)
+    }
+
+    #[test]
+    fn an_organic_law_named_by_its_number_alone_links() {
+        let organic = "JORFTEXT000000393606";
+        let texts = vec![
+            text(
+                organic,
+                "Loi n° 99-209 organique du 19 mars 1999 relative à la Nouvelle-Calédonie (1)",
+                "Loi n° 99-209 organique du 19 mars 1999 relative à la nouvelle-Calédonie (1)",
+                "LOI",
+                300,
+            ),
+            text(
+                "JORFTEXT000000509547",
+                "Loi n° 99-210 du 19 mars 1999 relative à la Nouvelle-Calédonie (1)",
+                "Loi du 19 mars 1999",
+                "LOI",
+                10,
+            ),
+        ];
+        let snap =
+            LinkSnapshot::build(texts.clone(), vec![(organic.to_string(), "99".to_string())]);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        for t in [
+            "Vu : - la loi organique n° 99-209 et la loi n° 99-210 du 19 mars 1999 ; - le code de justice administrative.",
+            "Vu : - la loi n° 99-209 et la loi n° 99-210 du 19 mars 1999 ;",
+            "Vu la loi organique n° 99-209 du 19 mars 1999 ;",
+            "l'article 99 de la loi organique n° 99-209 ;",
+        ] {
+            let cites = extract_citations(t, &vocab, &snap, None);
+            let cited = cites
+                .iter()
+                .find(|c| c.instrument.contains("99-209"))
+                .unwrap_or_else(|| panic!("no citation of 99-209 in {t}"));
+            assert_eq!(cited.target.ref_text_uid.as_deref(), Some(organic), "{t}");
+        }
     }
 
     fn cites(text: &str) -> Vec<CompiledCitation> {
@@ -7937,6 +8138,313 @@ mod tests {
             targets("Condamne X au titre de l'article 700"),
             vec![Some("LEGITEXT000006070716".to_string())]
         );
+    }
+
+    #[test]
+    fn a_court_of_french_polynesia_reads_its_own_texts_first() {
+        let mut texts = vec![
+            text("LEGI_TRAV", "Code du travail", "Code du travail", "CODE", 3000),
+            text(
+                "LEGI_CPC",
+                "Code de procédure civile",
+                "Code de procédure civile",
+                "CODE",
+                1500,
+            ),
+            text(
+                "JORF_ESSAIS",
+                "LOI n° 2010-2 du 5 janvier 2010 relative à la reconnaissance et à l'indemnisation des victimes des essais nucléaires français (1)",
+                "Loi du 5 janvier 2010",
+                "LOI",
+                10,
+            ),
+        ];
+        for (uid, title, nature) in [
+            ("FR-PF/CODE-TRAVAIL", "Code du travail de la Polynésie française", "CODE"),
+            (
+                "FR-PF/CODE-PROCEDURE-CIVILE",
+                "Code de procédure civile de la Polynésie française",
+                "CODE",
+            ),
+            (
+                "FR-PF/DELIBERATION-2004-34-APF",
+                "Délibération n° 2004-34 APF du 12 février 2004 portant composition et administration du domaine public en Polynésie française",
+                "DELIBERATION",
+            ),
+            (
+                "FR-PF/LP-2010-2",
+                "Loi du pays n° 2010-2 du 21 janvier 2010 portant modification du code des impôts",
+                "LOI_PAYS",
+            ),
+        ] {
+            let mut t = text(uid, title, title, nature, 10);
+            t.jurisdiction = Some("PF".to_string());
+            t.num_prefix_agnostic = true;
+            texts.push(t);
+        }
+        let articles = [
+            ("LEGI_TRAV", "l1225-4"),
+            ("LEGI_TRAV", "l1244-7"),
+            ("LEGI_CPC", "407"),
+            ("FR-PF/CODE-TRAVAIL", "lp1225-4"),
+            ("FR-PF/CODE-PROCEDURE-CIVILE", "407"),
+        ]
+        .map(|(uid, nk)| (uid.to_string(), nk.to_string()))
+        .to_vec();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let pf = Some(Forum::Territory(crate::link::Place::new("PF").unwrap()));
+        let cited = |text: &str, forum: Option<Forum>| -> Vec<(Option<String>, Option<String>)> {
+            extract_citations(text, &vocab, &snap, forum)
+                .into_iter()
+                .map(|c| (c.target.ref_text_uid, c.target.ref_num_key))
+                .collect()
+        };
+        let to =
+            |uid: &str, num: Option<&str>| vec![(Some(uid.to_string()), num.map(str::to_string))];
+        for (text, forum, expected) in [
+            (
+                "selon l'article Lp. 1225-4 du code du travail",
+                pf,
+                to("FR-PF/CODE-TRAVAIL", Some("lp1225-4")),
+            ),
+            (
+                "les articles Lp 1244-7 et Lp 1225-4 du code du travail",
+                pf,
+                [
+                    to("FR-PF/CODE-TRAVAIL", None),
+                    to("FR-PF/CODE-TRAVAIL", Some("lp1225-4")),
+                ]
+                .concat(),
+            ),
+            (
+                "l'article L. 1244-7 du code du travail",
+                pf,
+                to("LEGI_TRAV", Some("l1244-7")),
+            ),
+            (
+                "l'article L. 1225-4 du code du travail",
+                None,
+                to("LEGI_TRAV", Some("l1225-4")),
+            ),
+            (
+                "l'article 407 du code de procédure civile",
+                pf,
+                to("FR-PF/CODE-PROCEDURE-CIVILE", Some("407")),
+            ),
+            (
+                "l'article 407 du code de procédure civile",
+                None,
+                to("LEGI_CPC", Some("407")),
+            ),
+            (
+                "vu la délibération n° 2004-34 APF du 12 février 2004",
+                pf,
+                to("FR-PF/DELIBERATION-2004-34-APF", None),
+            ),
+            (
+                "vu la loi du pays n° 2010-2 du 21 janvier 2010",
+                pf,
+                to("FR-PF/LP-2010-2", None),
+            ),
+            (
+                "vu la loi n° 2010-2 du 5 janvier 2010",
+                pf,
+                to("JORF_ESSAIS", None),
+            ),
+            (
+                "vu la loi n° 2010-2 du 21 janvier 2010",
+                pf,
+                to("FR-PF/LP-2010-2", None),
+            ),
+            (
+                "conformément à l'article Lp. 1225 4 du code du travail",
+                pf,
+                to("FR-PF/CODE-TRAVAIL", Some("lp1225-4")),
+            ),
+        ] {
+            assert_eq!(cited(text, forum), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_territory_s_code_titled_as_the_state_s_is_read_at_its_courts_alone() {
+        let mut texts = vec![text("LEGI_CIV", "Code civil", "Code civil", "CODE", 3000)];
+        let mut nc = text(
+            "FR-NC/CODE-CIVIL-APPLICABLE",
+            "Code civil applicable en Nouvelle-Calédonie",
+            "Code civil",
+            "CODE",
+            5000,
+        );
+        nc.jurisdiction = Some("NC".to_string());
+        texts.push(nc);
+        let articles = [("LEGI_CIV", "555"), ("FR-NC/CODE-CIVIL-APPLICABLE", "555")]
+            .map(|(uid, nk)| (uid.to_string(), nk.to_string()))
+            .to_vec();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let at = |place: &str| Some(Forum::Territory(crate::link::Place::new(place).unwrap()));
+        let cited = |forum: Option<Forum>| -> Vec<Option<String>> {
+            extract_citations("l'article 555 du code civil", &vocab, &snap, forum)
+                .into_iter()
+                .map(|c| c.target.ref_text_uid)
+                .collect()
+        };
+        let some = |s: &str| vec![Some(s.to_string())];
+        assert_eq!(cited(at("NC")), some("FR-NC/CODE-CIVIL-APPLICABLE"));
+        assert_eq!(cited(None), some("LEGI_CIV"));
+        assert_eq!(cited(at("PF")), some("LEGI_CIV"));
+    }
+
+    #[test]
+    fn a_territory_s_code_is_found_however_the_territory_is_spelled() {
+        let mut texts = vec![text(
+            "LEGI_CPC",
+            "Code de procédure civile",
+            "Code de procédure civile",
+            "CODE",
+            1500,
+        )];
+        for (uid, title) in [
+            (
+                "FR-PF/CODE-PROCEDURE-CIVILE",
+                "Code de procédure civile de la Polynésie française",
+            ),
+            (
+                "FR-NC/CODE-PROCEDURE-CIVILE",
+                "Code de procédure civile de la Nouvelle Calédonie",
+            ),
+        ] {
+            let mut t = text(uid, title, title, "CODE", 10);
+            t.jurisdiction = Some(uid[3..5].to_string());
+            texts.push(t);
+        }
+        let articles = [
+            ("LEGI_CPC", "700"),
+            ("FR-PF/CODE-PROCEDURE-CIVILE", "407"),
+            ("FR-NC/CODE-PROCEDURE-CIVILE", "700"),
+        ]
+        .map(|(uid, nk)| (uid.to_string(), nk.to_string()))
+        .to_vec();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        for (cited, uid) in [
+            (
+                "l'article 407 du code de procédure civile de Polynésie française",
+                "FR-PF/CODE-PROCEDURE-CIVILE",
+            ),
+            (
+                "l'article 407 du code de procédure civile polynésien",
+                "FR-PF/CODE-PROCEDURE-CIVILE",
+            ),
+            (
+                "l'article 700 du code de procédure civile de la Nouvelle-Calédonie",
+                "FR-NC/CODE-PROCEDURE-CIVILE",
+            ),
+            (
+                "l'article 700 du Code de Procédure Civile de Nouvelle Calédonie",
+                "FR-NC/CODE-PROCEDURE-CIVILE",
+            ),
+        ] {
+            let targets: Vec<Option<String>> = extract_citations(cited, &vocab, &snap, None)
+                .into_iter()
+                .map(|c| c.target.ref_text_uid)
+                .collect();
+            assert_eq!(targets, vec![Some(uid.to_string())], "{cited}");
+        }
+    }
+
+    #[test]
+    fn a_french_court_s_act_named_by_its_date_alone_is_no_other_country_s() {
+        let mut decree = text(
+            "TN/DECRET-2003-2651",
+            "Décret n° 2003-2651 du 23 décembre 2003 fixant les attributions du ministère",
+            "Décret du 23 décembre 2003",
+            "DECRET",
+            10,
+        );
+        decree.jurisdiction = Some("TN".to_string());
+        let texts = vec![decree];
+        let snap = LinkSnapshot::build(texts.clone(), Vec::new());
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let target = |forum| {
+            extract_citations("vu le décret du 23 décembre 2003 ;", &vocab, &snap, forum)
+                .into_iter()
+                .map(|c| c.target.ref_text_uid)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(target(None), vec![None]);
+        assert_eq!(
+            target(Forum::of(None, None, Some("TN"), None)),
+            vec![Some("TN/DECRET-2003-2651".to_string())]
+        );
+    }
+
+    #[test]
+    fn what_a_territory_names_is_no_state_text() {
+        let mut arrete = text(
+            "JORF_ARR",
+            "Arrêté du 18 mars 2016 fixant la liste des pièces justificatives",
+            "Arrêté du 18 mars 2016",
+            "ARRETE",
+            5,
+        );
+        arrete.date_texte = Some(jiff::civil::date(2016, 3, 18));
+        let texts = vec![
+            text("LEGI_TRAV", "Code du travail", "Code du travail", "CODE", 3000),
+            arrete,
+            text(
+                "JORF_LO",
+                "Loi organique n° 2004-192 du 27 février 2004 portant statut d'autonomie de la Polynésie française",
+                "Loi organique du 27 février 2004",
+                "LOI",
+                200,
+            ),
+        ];
+        let articles = [("LEGI_TRAV", "l2511-1"), ("JORF_LO", "20")]
+            .map(|(uid, nk)| (uid.to_string(), nk.to_string()))
+            .to_vec();
+        let snap = LinkSnapshot::build(texts.clone(), articles);
+        let vocab = CompiledVocab::build(&texts, &snap);
+        let pf = Some(Forum::Territory(crate::link::Place::new("PF").unwrap()));
+        let cited = |text: &str, forum: Option<Forum>| -> Vec<(Option<String>, Option<String>)> {
+            extract_citations(text, &vocab, &snap, forum)
+                .into_iter()
+                .map(|c| (c.article, c.target.ref_text_uid))
+                .collect()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            cited("l'article LP. 2511-1 du code du travail", pf),
+            vec![(some("LP. 2511-1"), None)]
+        );
+        assert_eq!(
+            cited("l'article LP. 2511-1 du code du travail", None),
+            vec![(some("LP. 2511-1"), None)]
+        );
+        assert_eq!(
+            cited(
+                "vu la loi organique n° 2004-192 du 27 février 2004 ; l'article 20 de cette délibération dispose",
+                pf
+            ),
+            vec![(None, some("JORF_LO")), (some("20"), None)]
+        );
+        let arrete = "aux termes de l'article 2 de l'arrêté n° 299/CM du 18 mars 2016";
+        assert_eq!(cited(arrete, None), vec![(some("2"), some("JORF_ARR"))]);
+        assert_eq!(cited(arrete, pf), vec![(some("2"), None)]);
+        let visa = "Vu : - la délibération n° 95-215/1T du 14 décembre 1995 ; - l'arrêté n° 299/CM du 18 mars 2016 portant application, pour les professions";
+        assert_eq!(cited(visa, None).last(), Some(&(None, some("JORF_ARR"))));
+        assert_eq!(cited(visa, pf).last(), Some(&(None, None)));
+        let taken_up =
+            format!("{visa}. Aux termes de l'article 1er de l'arrêté du 18 mars 2016 : ");
+        assert_eq!(
+            cited(&taken_up, None).last(),
+            Some(&(some("1er"), some("JORF_ARR")))
+        );
+        assert!(cited(&taken_up, pf)
+            .iter()
+            .all(|(_, uid)| uid.as_deref() != Some("JORF_ARR")));
     }
 
     #[test]

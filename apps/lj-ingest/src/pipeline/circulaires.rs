@@ -16,10 +16,10 @@
 //! ingéré est marqué au manifest (`mark_circulaire_done`) : un crash reprend
 //! où il s'était arrêté. Idempotent : upsert par `text_uid`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 
 use lj_bucket::{key, Bucket};
 use lj_sources::circulaires::{CircKind, Circulaire};
@@ -115,7 +115,7 @@ pub async fn sync_circulaires_bodies(ocr_tenant: &str) -> Result<()> {
     let ocr_client = Ocr::tenants(&repo, ocr_tenant).await?;
     let scans = Scans {
         ocr: ocr_client.as_ref(),
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         dir: dir.clone(),
     };
 
@@ -149,7 +149,7 @@ pub async fn sync_circulaires_bodies(ocr_tenant: &str) -> Result<()> {
 /// Rewrites the body of every circulaire whose OCR answer the bucket keeps, from that answer.
 pub async fn rebuild_circulaires_ocr() -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -184,52 +184,126 @@ pub async fn rebuild_circulaires_ocr() -> Result<()> {
     Ok(())
 }
 
-/// Empties the pages `list` names, `<id> <page>` a line, in the circulaires' kept answers and
-/// rewrites their bodies; their PDFs stay at DILA, so the list was drawn beforehand.
-pub async fn blank_circulaires_ocr(list: &Path, dry_run: bool) -> Result<()> {
+/// Empties the pages `list` names in the circulaires' kept answers, or gives them a file's text,
+/// and rewrites their bodies; with `whole`, an answer kept in pages is then kept whole.
+pub async fn set_circulaires_ocr_pages(
+    list: &Path,
+    model: Option<&str>,
+    whole: bool,
+    dry_run: bool,
+) -> Result<()> {
+    let mut listed: BTreeMap<String, BTreeMap<u32, Option<String>>> = BTreeMap::new();
+    for line in std::fs::read_to_string(list)?.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (id, page, text) = match fields[..] {
+            [id, page] => (id, page, None),
+            [id, page, file] => (
+                id,
+                page,
+                Some(std::fs::read_to_string(file).with_context(|| file.to_string())?),
+            ),
+            _ => anyhow::bail!("{}: not `<id> <page> [<file>]`: {line:?}", list.display()),
+        };
+        let page: u32 = page.parse()?;
+        anyhow::ensure!(page > 0, "{}: pages count from 1: {line:?}", list.display());
+        listed.entry(id.to_string()).or_default().insert(page, text);
+    }
+    let texts = listed
+        .values()
+        .flat_map(BTreeMap::values)
+        .filter(|text| text.is_some())
+        .count();
+    anyhow::ensure!(
+        texts == 0 || model.is_some(),
+        "{}: a page's text takes --model",
+        list.display()
+    );
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     let repo = DecisionRepository::new(&conn);
-    let mut listed: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-    for line in std::fs::read_to_string(list)?.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(id), Some(page), None) = (fields.next(), fields.next(), fields.next()) else {
-            anyhow::bail!("{}: not `<id> <page>`: {line:?}", list.display());
-        };
-        listed
-            .entry(id.to_string())
-            .or_default()
-            .insert(page.parse()?);
-    }
     let mut tally = ocr::Emptied::default();
-    for (id, numbers) in &listed {
+    let mut kept_whole = 0usize;
+    for (id, set) in &listed {
         let answer = key::circulaire_ocr(id);
         let mut kept = ocr::kept_answer(&bucket, &answer).await?;
         tally.docs_read += 1;
-        for n in numbers {
-            let page = kept
-                .0
-                .get_mut(n)
-                .ok_or_else(|| anyhow!("{answer}: page {n} not kept"))?;
-            tally.empty(&ocr::markdown(page));
-            *page = ocr::emptied(page);
+        for (n, text) in set {
+            if text.is_none() {
+                tally.empty(&kept.0.get(n).map(ocr::markdown).unwrap_or_default());
+            }
+        }
+        let apart: Vec<u32> = if kept.1 {
+            Vec::new()
+        } else {
+            kept.0.keys().copied().collect()
+        };
+        set_pages(&mut kept.0, set, model);
+        let complete = whole && !kept.1;
+        if complete {
+            let holes = holes(&kept.0);
+            anyhow::ensure!(
+                holes.is_empty(),
+                "{answer}: pages {holes:?} neither kept nor listed"
+            );
         }
         tally.docs += 1;
+        kept_whole += usize::from(complete);
         if dry_run {
             continue;
         }
-        ocr::keep_answer(&bucket, &answer, &kept, numbers).await?;
-        let pages: Vec<Value> = kept.0.into_values().collect();
+        let pages: Vec<Value> = kept.0.values().cloned().collect();
+        if complete {
+            ocr::keep_whole(&bucket, &answer, &pages, apart).await?;
+        } else {
+            ocr::keep_answer(&bucket, &answer, &kept, &set.keys().copied().collect()).await?;
+        }
         let body = lj_parse::clean_ocr_markdown(&ocr::text(&pages));
         repo.write_text_bodies(SOURCE, &[(id.clone(), body)], BodyWrite::Replace)
             .await
             .map_err(|e| anyhow!("write_text_bodies {id}: {e}"))?;
     }
     tally.log("circulaires", dry_run);
+    tracing::info!(
+        dry_run,
+        texts,
+        model = model.unwrap_or_default(),
+        kept_whole,
+        "circulaires: pages given a text"
+    );
     Ok(())
+}
+
+/// Sets each page `listed` names in `pages`: emptied, or given the text `model` read; a page not
+/// kept takes the dimensions of a kept one.
+fn set_pages(
+    pages: &mut BTreeMap<u32, Value>,
+    listed: &BTreeMap<u32, Option<String>>,
+    model: Option<&str>,
+) {
+    let dimensions = pages
+        .values()
+        .next()
+        .map_or(Value::Null, |page| page["dimensions"].clone());
+    for (&n, text) in listed {
+        let mut page = match pages.get(&n) {
+            Some(kept) => ocr::emptied(kept),
+            None => ocr::emptied(&serde_json::json!({ "index": n - 1, "dimensions": dimensions })),
+        };
+        if let Some(text) = text {
+            page["markdown"] = text.trim().into();
+            page["model"] = model.into();
+        }
+        pages.insert(n, page);
+    }
+}
+
+/// The pages missing from `pages` below its last one.
+fn holes(pages: &BTreeMap<u32, Value>) -> Vec<u32> {
+    let last = pages.last_key_value().map_or(0, |(&n, _)| n);
+    (1..=last).filter(|n| !pages.contains_key(n)).collect()
 }
 
 /// Draine la file d'attente OCR (`ocr-pending/`) : les PDF scannés dont le
@@ -671,7 +745,11 @@ fn circulaire_row(c: Circulaire) -> (lj_store::repository::LegalTextRow, Option<
 
 #[cfg(test)]
 mod tests {
-    use super::body_from_text_layer;
+    use std::collections::BTreeMap;
+
+    use serde_json::json;
+
+    use super::{body_from_text_layer, holes, set_pages};
 
     #[test]
     fn couche_texte_native_devient_corps() {
@@ -687,5 +765,35 @@ mod tests {
         let garde = "République française — Ministère de la justice ".repeat(20);
         let brut = format!("{garde}{}", "\x0c \x0c \x0c \x0c \x0c \x0c \x0c \x0c \x0c");
         assert_eq!(body_from_text_layer(&brut), None);
+    }
+
+    #[test]
+    fn a_listed_page_is_emptied_or_given_its_text_and_a_page_not_kept_takes_its_place() {
+        let dimensions = json!({ "dpi": 200, "height": 2339, "width": 1654 });
+        let mut pages = BTreeMap::from([
+            (
+                1,
+                json!({ "index": 0, "markdown": "Article 1", "dimensions": dimensions }),
+            ),
+            (
+                2,
+                json!({ "index": 1, "markdown": "\\therefore", "dimensions": dimensions }),
+            ),
+            (
+                4,
+                json!({ "index": 3, "markdown": "Article 4", "dimensions": dimensions }),
+            ),
+        ]);
+        assert_eq!(holes(&pages), [3]);
+        let listed = BTreeMap::from([(2, None), (3, Some("Article 3\n".to_string()))]);
+        set_pages(&mut pages, &listed, Some("claude-opus-5-5"));
+        assert_eq!(pages[&1]["markdown"], "Article 1");
+        assert_eq!(pages[&2]["markdown"], "");
+        assert!(pages[&2].get("model").is_none());
+        assert_eq!(pages[&3]["markdown"], "Article 3");
+        assert_eq!(pages[&3]["model"], "claude-opus-5-5");
+        assert_eq!(pages[&3]["index"], 2);
+        assert_eq!(pages[&3]["dimensions"], dimensions);
+        assert!(holes(&pages).is_empty());
     }
 }

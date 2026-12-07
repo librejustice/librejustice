@@ -406,9 +406,10 @@ pub fn jurisdiction_order(jurisdiction_type: &str, jurisdiction_code: Option<&st
     match renamed(jurisdiction_type) {
         "CJUE" | "COMEU" => "EU".to_string(),
         "CEDH" | "CEDS" | "ONU" | "CIJ" => "INTL".to_string(),
-        "ADLC" | "AMF" | "ASSISES" | "CA" | "CAA" | "CADA" | "CAF" | "CC" | "CCD" | "CCOMPTES"
-        | "CDBF" | "CE" | "CNDA" | "CNIL" | "CONSTIT" | "CPH" | "CRTC" | "DDD" | "TA" | "TC"
-        | "TCOM" | "TJ" => "FR".to_string(),
+        "ACPR" | "ADLC" | "AMF" | "ANJ" | "ARCEP" | "ARCOM" | "ART" | "ASSISES" | "CA" | "CAA"
+        | "CADA" | "CAF" | "CC" | "CCD" | "CCOMPTES" | "CDBF" | "CE" | "CNDA" | "CNESER"
+        | "CNIL" | "CONSTIT" | "CPH" | "CRE" | "CRTC" | "CSE" | "DDD" | "TA" | "TC" | "TCOM"
+        | "TJ" => "FR".to_string(),
         foreign if lj_vocab::courts::is_foreign(foreign) => lj_vocab::courts::foreign_order(
             jurisdiction_code
                 .unwrap_or_else(|| panic!("a foreign court without a code: {foreign}")),

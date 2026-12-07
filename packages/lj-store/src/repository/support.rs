@@ -172,6 +172,10 @@ pub fn source_from_source_uid(source_uid: &str) -> &'static str {
         "amf"
     } else if source_uid.starts_with("cada/") {
         "cada"
+    } else if source_uid.starts_with("jorf/") {
+        "jorf"
+    } else if source_uid.starts_with("bulletin/") {
+        "bulletin"
     } else if source_uid.starts_with("ccomptes/") {
         "ccomptes"
     } else if source_uid.starts_with("hudoc-esc/") {
@@ -356,7 +360,7 @@ mod tests {
             .filter_map(|l| l.split('\'').next())
             .filter(|s| *s != "opendata")
             .collect::<Vec<_>>();
-        assert_eq!(ranked.len(), 57);
+        assert_eq!(ranked.len(), 59);
         for source in ranked {
             assert_eq!(source_from_source_uid(&format!("{source}/x")), source);
         }

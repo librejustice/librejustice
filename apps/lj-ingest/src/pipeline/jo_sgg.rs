@@ -520,7 +520,7 @@ pub async fn sync_jo_sgg(a: JoSggArgs) -> Result<()> {
         0 => None,
         _ => Ocr::tenants_or_warn(&repo, &a.ocr_tenant).await?,
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JoSggClient::new(&settings.egress_proxy, site)?;
     let listed = client.issues(a.every_page).await?;
     let uids = issue_uids(site, &listed);

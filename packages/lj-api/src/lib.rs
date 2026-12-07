@@ -74,6 +74,8 @@ pub mod titles;
 pub mod typed_cache;
 pub mod usage;
 
+pub use lj_store::held::serve as serve_held_seats;
+
 #[cfg(test)]
 mod dependency_boundary {
     #[test]

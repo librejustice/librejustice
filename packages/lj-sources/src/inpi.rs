@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use reqwest::header::HeaderMap;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -179,14 +180,12 @@ impl InpiClient {
             if let Some(after) = &after {
                 page.push(("searchAfter", after.clone()));
             }
-            let response = self.get("list", "/actes", &page).await?;
-            after = response
-                .headers()
+            let (headers, body) = self.get("list", "/actes", &page).await?;
+            after = headers
                 .get("pagination-search-after")
                 .and_then(|v| v.to_str().ok())
                 .filter(|v| !v.is_empty())
                 .map(str::to_string);
-            let body = response.bytes().await?;
             self.spent.add("list", body.len());
             let rows: Vec<Deed> = serde_json::from_slice(&body)
                 .map_err(|e| SourceError::Invalid(format!("inpi deeds listing: {e}")))?;
@@ -201,20 +200,19 @@ impl InpiClient {
     /// The deed's PDF, `None` when the INPI serves something else.
     pub async fn download(&mut self, id: &str) -> Result<Option<Vec<u8>>> {
         let path = format!("/actes/{id}/download");
-        let response = self.get("download", &path, &[]).await?;
-        let bytes = response.bytes().await?.to_vec();
+        let (_, bytes) = self.get("download", &path, &[]).await?;
         self.spent.add("download", bytes.len());
         Ok(crate::pdf::served(&format!("{RNE}{path}"), bytes))
     }
 
-    /// A GET under the held token, logged in again on a 401, asked again after [`PAUSE`] on a
-    /// server error.
+    /// A GET's headers and body under the held token, logged in again on a 401, asked again after
+    /// [`PAUSE`] on a server error or a dropped connection.
     async fn get(
         &mut self,
         kind: &'static str,
         path: &str,
         query: &[(&str, String)],
-    ) -> Result<reqwest::Response> {
+    ) -> Result<(HeaderMap, Vec<u8>)> {
         let mut fresh = false;
         loop {
             let token = self.token(fresh).await?;
@@ -223,13 +221,18 @@ impl InpiClient {
                 _ => PACE,
             })
             .await;
-            let response = self
+            let sent = self
                 .http
                 .get(format!("{RNE}{path}"))
                 .query(query)
                 .bearer_auth(token)
                 .send()
-                .await?;
+                .await;
+            let response = match sent {
+                Ok(response) => response,
+                Err(e) if self.dropped(kind, path, &e).await => continue,
+                Err(e) => return Err(e.into()),
+            };
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED && !fresh {
                 fresh = true;
@@ -239,6 +242,14 @@ impl InpiClient {
                 continue;
             }
             match self.checked(kind, path, response) {
+                Ok(response) => {
+                    let headers = response.headers().clone();
+                    match response.bytes().await {
+                        Ok(body) => return Ok((headers, body.to_vec())),
+                        Err(e) if self.dropped(kind, path, &e).await => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
                 Err(SourceError::Invalid(_)) if status.is_server_error() => {
                     tracing::warn!(
                         kind,
@@ -248,9 +259,27 @@ impl InpiClient {
                     );
                     tokio::time::sleep(PAUSE).await;
                 }
-                outcome => return outcome,
+                Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Whether a request whose connection dropped was asked again after [`PAUSE`], short of
+    /// [`STRIKES`] in a row.
+    async fn dropped(&mut self, kind: &'static str, path: &str, error: &reqwest::Error) -> bool {
+        self.spent.add(kind, 0);
+        self.strikes += 1;
+        if self.strikes >= STRIKES {
+            return false;
+        }
+        tracing::warn!(
+            kind,
+            path,
+            error = %error,
+            "inpi: connection dropped, asked again after a pause"
+        );
+        tokio::time::sleep(PAUSE).await;
+        true
     }
 
     /// Whether a 429 naming its pause in `retry-after` was waited out, short of [`STRIKES`] in a
@@ -278,8 +307,9 @@ impl InpiClient {
         true
     }
 
-    /// A 429 stops the run, as do a 403 outside a download and [`STRIKES`] refusals or server
-    /// errors in a row: a deed the listing calls public may still be refused.
+    /// A 429 stops the run, as do a 403 outside a download and [`STRIKES`] refusals, server
+    /// errors or dropped connections in a row: a deed the listing calls public may still be
+    /// refused.
     fn checked(
         &mut self,
         kind: &'static str,

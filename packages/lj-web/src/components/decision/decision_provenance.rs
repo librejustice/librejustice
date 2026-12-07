@@ -18,6 +18,7 @@ pub fn DecisionProvenance(detail: DecisionDetail) -> impl IntoView {
             ProvenanceField::Source => (ui.source, value, Look::Source),
             ProvenanceField::Ecli => (ui.ecli, value, Look::Code),
             ProvenanceField::OfficialPage => (ui.official_page, value, Look::Text),
+            ProvenanceField::Notice => (ui.notice, value, Look::Text),
             ProvenanceField::Permalink => (ui.permalink, value, Look::Text),
         })
         .collect();

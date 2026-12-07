@@ -18,7 +18,6 @@ pub struct Settings {
     pub bind_port: u16,
     pub pool_min: usize,
     pub pool_max: usize,
-    pub vchord_probes: u32,
     // Embedding
     pub embed_backend: String,
     /// The embedding chain in priority order, never empty.
@@ -189,7 +188,8 @@ fn bucket_config() -> Result<Option<lj_bucket::Config>> {
     Ok(Some(lj_bucket::Config {
         endpoint,
         region: required("LIBREJUSTICE_S3_REGION")?,
-        bucket: required("LIBREJUSTICE_S3_BUCKET")?,
+        archive: required("LIBREJUSTICE_S3_ARCHIVE_BUCKET")?,
+        cache: required("LIBREJUSTICE_S3_CACHE_BUCKET")?,
         access_key_id: required("LIBREJUSTICE_S3_ACCESS_KEY_ID")?,
         secret_access_key: required("LIBREJUSTICE_S3_SECRET_ACCESS_KEY")?,
     }))
@@ -213,7 +213,6 @@ impl Settings {
         // 3 connexions en `try_join` ; `pool_max` ne règle que le plafond de
         // concurrence DB.
         let pool_max = parse_ranged::<usize>("LIBREJUSTICE_API_POOL_MAX", 32, 1, 128)?;
-        let vchord_probes = parse_ranged::<u32>("LIBREJUSTICE_API_VCHORD_PROBES", 20, 1, 512)?;
 
         let embed_backend = or_default("LIBREJUSTICE_EMBED_BACKEND", "auto");
         let embed_chain = lj_llm::hosts::parse_chain(
@@ -359,7 +358,6 @@ impl Settings {
             bind_port,
             pool_min,
             pool_max,
-            vchord_probes,
             embed_backend,
             embed_chain,
             embed_connect_timeout,
@@ -433,6 +431,11 @@ impl Settings {
             && self.grafana_otlp_user.is_some()
             && self.grafana_cloud_api_key.is_some()
             && self.deployment_environment.as_deref() == Some("prod")
+    }
+
+    /// The beta serves the held seats, checked there before they open.
+    pub fn serves_held_seats(&self) -> bool {
+        self.deployment_environment.as_deref() == Some("beta")
     }
 
     pub fn traffic_is_first_party(&self) -> bool {

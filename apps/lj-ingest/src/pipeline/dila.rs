@@ -315,13 +315,14 @@ pub async fn ingest_dila(fond: Fond) -> Result<()> {
 
     conn.batch_execute("SET statement_timeout = 0").await?;
 
-    let tarballs = lj_sources::dila::cached_dila_tarballs(&settings.cache_dir(), fond.source())?;
+    let replay = super::dila_cache::replay(&settings, fond.source()).await?;
+    let tarballs = &replay.paths;
     if tarballs.is_empty() {
         tracing::info!(fond = ?fond, "no DILA tar.gz found");
         return Ok(());
     }
 
-    ingest_dila_paths(&conn, fond, &tarballs).await
+    ingest_dila_paths(&conn, fond, tarballs).await
 }
 
 /// Ingère une liste d'archives DILA (stock et/ou incréments) dans l'ordre
@@ -647,6 +648,7 @@ pub async fn sync_dila(fond: Fond) -> Result<()> {
             .await
             .map_err(|e| anyhow!("sync_dila join {:?}: {e}", fond))?
             .map_err(|e| anyhow!("sync_dila {:?}: {e}", fond))?;
+    super::dila_cache::stash(&settings, fond.source()).await?;
     if batch.archives.is_empty() {
         tracing::info!(fond = ?fond, "sync_dila: nothing new (<= watermark)");
         return Ok(());

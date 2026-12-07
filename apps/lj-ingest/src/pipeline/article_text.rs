@@ -142,7 +142,8 @@ async fn backfill_fond(
     fond: ArticleFond,
     spans: Option<Spans>,
 ) -> Result<()> {
-    let paths = lj_sources::dila::cached_dila_tarballs(&settings.cache_dir(), fond.dila())?;
+    let replay = super::dila_cache::replay(settings, fond.dila()).await?;
+    let paths = replay.paths.clone();
     let mut tally = Tally {
         archives: paths.len(),
         ..Tally::default()

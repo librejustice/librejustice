@@ -21,6 +21,9 @@ use super::raa::{url_id, wait_until};
 use crate::config::Settings;
 
 mod digitech;
+mod ocr;
+
+pub use ocr::ocr_actes;
 
 /// What the federated catalogue is searched for, the SCDL header sorting what it finds.
 const ODS_TERMS: [&str; 6] = [
@@ -217,7 +220,7 @@ struct DiscoverCounts {
 /// catalogue and on data.gouv.fr, and Digitech's portals; `dry_run` logs them and stores nothing.
 pub async fn discover_actes(dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let client = ActesClient::new(&settings.egress_proxy)?;
+    let client = ActesClient::new(&settings.egress_proxy, settings.fetch_service.clone())?;
     let conn = match dry_run {
         true => None,
         false => match hold(&settings, LocalActLock::Discover).await? {
@@ -368,7 +371,7 @@ impl ListCounts {
 /// of the table and stores nothing.
 pub async fn list_actes(feed: Option<String>, dry_run: bool, full: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let client = ActesClient::new(&settings.egress_proxy)?;
+    let client = ActesClient::new(&settings.egress_proxy, settings.fetch_service.clone())?;
     if dry_run {
         return digitech::dry_run(&client, feed.as_deref()).await;
     }
@@ -587,8 +590,8 @@ pub async fn fetch_actes(
     host: Option<String>,
 ) -> Result<()> {
     let settings = Settings::from_env()?;
-    let client = ActesClient::new(&settings.egress_proxy)?;
-    let bucket = settings.bucket()?;
+    let client = ActesClient::new(&settings.egress_proxy, settings.fetch_service.clone())?;
+    let bucket = settings.archive()?;
     let Some(conn) = hold(&settings, LocalActLock::Fetch).await? else {
         return Ok(());
     };
@@ -648,7 +651,7 @@ pub async fn requeue_actes(host: &str, state: &str) -> Result<()> {
 /// per départements and nature.
 pub async fn place_actes() -> Result<()> {
     let settings = Settings::from_env()?;
-    let client = ActesClient::new(&settings.egress_proxy)?;
+    let client = ActesClient::new(&settings.egress_proxy, settings.fetch_service.clone())?;
     let Some(conn) = hold(&settings, LocalActLock::Place).await? else {
         return Ok(());
     };
@@ -848,7 +851,8 @@ async fn read_host(
 }
 
 /// A WebDelib file that answers 404: its servlet page is asked, then the file again, each request
-/// [`SPACING`] after the one before; `None` when the deadline comes.
+/// [`SPACING`] after the one before; `None` when the deadline comes. The servlet unpacks the
+/// séance after it answers, so a file still missing then is failed for a later pass, not gone.
 async fn unzip(
     client: &ActesClient,
     host: &mut Host,
@@ -875,7 +879,10 @@ async fn unzip(
         return None;
     }
     host.ask(Instant::now());
-    Some(client.pdf(file).await)
+    Some(match client.pdf(file).await {
+        Ok(Fetched::Gone(404)) => Ok(Fetched::Status(404)),
+        fetched => fetched,
+    })
 }
 
 async fn answer(
@@ -908,21 +915,24 @@ async fn store(
 ) -> Result<()> {
     let checksum = xxhash_rust::xxh3::xxh3_64(&pdf) as i64;
     let pdf = Bytes::from(pdf);
-    bucket
-        .put(&key::acte(act.id, checksum), pdf.clone())
-        .await?;
+    if let Err(e) = bucket.put(&key::acte(act.id, checksum), pdf.clone()).await {
+        return unwritten(repo, act, e, c).await;
+    }
     let Some(Layer { pages, text }) = layer(&pdf, &act.url).await? else {
         repo.local_act_close(act.id, "unreadable", 200, Some(checksum))
             .await?;
         c.unreadable += 1;
         return Ok(());
     };
-    bucket
+    if let Err(e) = bucket
         .put_zstd(
             &key::acte_pages(act.id, checksum),
             &serde_json::to_vec(&pages)?,
         )
-        .await?;
+        .await
+    {
+        return unwritten(repo, act, e, c).await;
+    }
     let ocr_pages: Vec<i32> = (1..)
         .zip(&pages)
         .filter(|(_, page)| page.is_none())
@@ -946,6 +956,20 @@ async fn store(
         body: &body,
     })
     .await?;
+    Ok(())
+}
+
+/// A write the bucket refused leaves the act in the queue, counted as a failure, and the run reads on.
+async fn unwritten(
+    repo: &DecisionRepository<'_>,
+    act: &LocalActQueued,
+    error: lj_bucket::Error,
+    c: &mut FetchCounts,
+) -> Result<()> {
+    tracing::warn!(url = %act.url, %error, "actes: the bucket refused a write, the act stays queued");
+    repo.local_act_failed(act.id, None, Some("bucket write refused"))
+        .await?;
+    c.failed += 1;
     Ok(())
 }
 

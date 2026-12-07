@@ -20,8 +20,8 @@ use std::sync::Arc;
 /// inconnue passe en queue, dans l'ordre du GROUP BY (alphabétique).
 const TYPE_ORDER: &[&str] = &[
     "CE", "CAA", "TA", "CONSTIT", "TC", "CC", "CA", "TJ", "TCOM", "CPH", "ASSISES", "CCD", "CNDA",
-    "CNIL", "DDD", "ADLC", "AMF", "CADA", "CCOMPTES", "CAF", "CRTC", "CDBF", "CEDH", "CEDS", "ONU",
-    "CIJ", "CJUE", "COMEU",
+    "CNIL", "DDD", "ADLC", "AMF", "CADA", "ARCOM", "CRE", "ARCEP", "ART", "ACPR", "ANJ", "CNESER",
+    "CSE", "CCOMPTES", "CAF", "CRTC", "CDBF", "CEDH", "CEDS", "ONU", "CIJ", "CJUE", "COMEU",
 ];
 
 /// Catalogue des juridictions groupé par famille. Une seule entrée de cache

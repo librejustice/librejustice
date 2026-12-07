@@ -16,9 +16,8 @@ use std::sync::Arc;
 use tokio::signal::unix::{signal, SignalKind};
 
 use anyhow::{anyhow, bail, Result};
-use lj_llm::codex;
 use lj_llm::gemini::{GeminiClient, GeminiError};
-use lj_llm::luna::{self, Login, LunaClient, LunaError, LunaSeat};
+use lj_llm::responses::{ResponsesClient, ResponsesError, ResponsesKey, DEFAULT_IN_FLIGHT};
 use lj_store::repository::{
     CollageRow, Credential, DecisionRepository, MissingSummaryRow, PickedText, StoredSummary,
     SummaryContext,
@@ -27,7 +26,7 @@ use lj_summary::{
     analysis_resumes, assemble_collage, assemble_rewrite, body_text_from_full_text, clean_summary,
     collage_quote, decision_title, reclean_parts, repair_collage, repaste_collage, repaste_quote,
     Header, Provenance, SummaryEngine, Written, COLLAGE_PROSE_MIN, CONTEXT_FIELDS, CONTEXT_SOURCES,
-    JURISDICTION_TIERS,
+    JURISDICTION_TIERS, SUMMARY_FLOOR_CHARS,
 };
 
 use crate::config::Settings;
@@ -35,6 +34,9 @@ use crate::config::Settings;
 /// Passes a decision gets across the pools before a later run has it: one that
 /// three pools could not write is a defect to look at, not a loop to run.
 const MAX_ATTEMPTS: u32 = 3;
+
+/// The pool of the keys the luna door spends.
+const RESPONSES_POOL: &str = "responses";
 
 /// The engines one door serves, one per shape of work, `None` where it serves none.
 ///
@@ -200,7 +202,7 @@ fn court_commentary(raw: &str, analysis: bool) -> Option<String> {
 /// served by another model is a summary nobody measured.
 enum Pool {
     Gemini(Arc<GeminiClient>, Engines),
-    Luna(Arc<LunaClient>, Engines),
+    Responses(Arc<ResponsesClient>, Engines),
 }
 
 /// What a pool did with a job.
@@ -218,7 +220,7 @@ enum Attempt {
 impl Pool {
     fn engines(&self) -> Engines {
         match self {
-            Pool::Gemini(_, e) | Pool::Luna(_, e) => *e,
+            Pool::Gemini(_, e) | Pool::Responses(_, e) => *e,
         }
     }
 
@@ -229,7 +231,7 @@ impl Pool {
     /// The file a door empties first, the other once its own is empty.
     fn prefers(&self) -> Shape {
         match self {
-            Pool::Luna(..) => Shape::Collage,
+            Pool::Responses(..) => Shape::Collage,
             Pool::Gemini(..) => Shape::Rewrite,
         }
     }
@@ -238,7 +240,7 @@ impl Pool {
     /// rank still has a driver able to take a job.
     fn rank(&self) -> u8 {
         match self {
-            Pool::Luna(..) => 0,
+            Pool::Responses(..) => 0,
             Pool::Gemini(..) => 1,
         }
     }
@@ -247,7 +249,7 @@ impl Pool {
     fn keys(&self) -> usize {
         match self {
             Pool::Gemini(client, _) => client.key_count(),
-            Pool::Luna(client, _) => client.key_count(),
+            Pool::Responses(client, _) => client.key_count(),
         }
     }
 
@@ -276,7 +278,7 @@ impl Pool {
     fn demand(&self) -> (f64, usize) {
         match self {
             Pool::Gemini(client, _) => client.demand(),
-            Pool::Luna(client, _) => client.demand(),
+            Pool::Responses(client, _) => client.demand(),
         }
     }
 
@@ -299,13 +301,13 @@ impl Pool {
                 Err(err @ GeminiError::Status(503)) => Attempt::Unavailable(err.to_string()),
                 Err(err) => Attempt::Failed(err.to_string()),
             },
-            Pool::Luna(client, _) => match client
+            Pool::Responses(client, _) => match client
                 .generate_now(engine.model(), luna_effort(engine), &prompt, &input)
                 .await
             {
                 Ok(raw) => job.work.finish(&raw),
-                Err(LunaError::Busy(wait)) => Attempt::Busy(wait),
-                Err(LunaError::Exhausted) => Attempt::Handover,
+                Err(ResponsesError::Busy(wait)) => Attempt::Busy(wait),
+                Err(ResponsesError::Exhausted) => Attempt::Handover,
                 Err(err) => Attempt::Failed(err.to_string()),
             },
         }
@@ -669,7 +671,6 @@ pub async fn backfill_summaries(
     doors: Doors,
     models: &[Model],
     accounts: &[String],
-    caps: &[(String, f64)],
     langs: &[String],
     reader: Option<&str>,
     stop_after: Option<std::time::Duration>,
@@ -703,6 +704,9 @@ pub async fn backfill_summaries(
         .map_err(|e| anyhow!("set statement_timeout write: {e}"))?;
     let fetch_repo = DecisionRepository::new(&fetch_conn);
     let write_repo = DecisionRepository::new(&write_conn);
+    let waited = std::time::Instant::now();
+    fetch_repo.lock_summaries_shared().await?;
+    tracing::info!(waited_s = waited.elapsed().as_secs(), "summary_lock_shared");
 
     let picked = |c: &Credential| {
         accounts.is_empty()
@@ -737,20 +741,20 @@ pub async fn backfill_summaries(
                 gemini.push((Arc::new(client), engines));
             }
             Model::Gpt6Luna => {
-                luna = luna_client(&fetch_repo, &picked, caps)
+                luna = responses_client(&fetch_repo, &picked)
                     .await?
                     .map(|client| (client, engines));
             }
         }
     }
     let gemini = Arc::new(gemini);
-    let luna_seats = luna.as_ref().map_or(0, |(c, _)| c.key_count());
+    let luna_keys = luna.as_ref().map_or(0, |(c, _)| c.key_count());
     let pools: Vec<Arc<Pool>> = gemini
         .iter()
         .map(|(client, engines)| Arc::new(Pool::Gemini(Arc::clone(client), *engines)))
         .chain(
             luna.iter()
-                .map(|(client, engines)| Arc::new(Pool::Luna(Arc::clone(client), *engines))),
+                .map(|(client, engines)| Arc::new(Pool::Responses(Arc::clone(client), *engines))),
         )
         .collect();
     let can_collage = pools.iter().any(|p| p.engine_for(Shape::Collage).is_some());
@@ -763,7 +767,7 @@ pub async fn backfill_summaries(
     let drivers: usize = pools.iter().map(|p| p.keys()).sum();
     tracing::info!(
         gemini_keys = gemini_keys.len(),
-        luna_seats,
+        luna_keys,
         pools = pools.len(),
         drivers,
         max_in_flight,
@@ -788,6 +792,7 @@ pub async fn backfill_summaries(
     let mut persisted: usize = 0;
     let mut par_moteur: std::collections::BTreeMap<&'static str, usize> = Default::default();
     let mut left_to_collage: usize = 0;
+    let mut under_floor: usize = 0;
 
     let own = match &order {
         Order::Sweep => {
@@ -904,12 +909,23 @@ pub async fn backfill_summaries(
 
         let queue: Queue = Arc::new(std::sync::Mutex::new(Files::default()));
         for row in &batch {
-            let picked = full_texts
-                .remove(&(row.decision_id, row.lang.clone()))
-                .and_then(|text| {
-                    let body = body_text_from_full_text(&text.full_text)?;
-                    Some((text.lang, body))
-                });
+            let text = full_texts.remove(&(row.decision_id, row.lang.clone()));
+            if reader.is_none()
+                && !row.summarised
+                && text
+                    .as_ref()
+                    .is_some_and(|text| text.full_text.chars().count() < SUMMARY_FLOOR_CHARS)
+            {
+                write_repo
+                    .set_no_summary(row.decision_id, &row.lang)
+                    .await?;
+                under_floor += 1;
+                continue;
+            }
+            let picked = text.and_then(|text| {
+                let body = body_text_from_full_text(&text.full_text)?;
+                Some((text.lang, body))
+            });
             let Some((lang, body)) = picked else {
                 tracing::warn!(
                     public_id = %row.public_id,
@@ -1010,11 +1026,6 @@ pub async fn backfill_summaries(
         let left = queue.lock().expect("file non empoisonnée").len();
         processed -= left;
         flush_gemini_day(&write_repo, &gemini).await?;
-        flush_luna_rotations(
-            &write_repo,
-            luna.as_ref().map(|(client, _)| client.as_ref()),
-        )
-        .await?;
         let elapsed = start.elapsed().as_secs_f64();
         let rate = processed as f64 / elapsed.max(1e-6);
         tracing::info!(
@@ -1027,7 +1038,7 @@ pub async fn backfill_summaries(
         );
         log_gemini_quota(&gemini);
         log_demand(&pools);
-        log_luna_seats(luna.as_ref().map(|(client, _)| client));
+        log_luna_keys(luna.as_ref().map(|(client, _)| client));
         if STOPPING.load(Ordering::Relaxed) {
             tracing::warn!(left, "summary_stopped");
             break;
@@ -1043,11 +1054,6 @@ pub async fn backfill_summaries(
     }
 
     flush_gemini_day(&write_repo, &gemini).await?;
-    flush_luna_rotations(
-        &write_repo,
-        luna.as_ref().map(|(client, _)| client.as_ref()),
-    )
-    .await?;
     log_gemini_quota(&gemini);
     log_demand(&pools);
     tracing::info!(
@@ -1055,149 +1061,36 @@ pub async fn backfill_summaries(
         persisted,
         par_moteur = %format_par_moteur(&par_moteur),
         left_to_collage,
+        under_floor,
         elapsed = %format_eta(start.elapsed().as_secs_f64()),
         "summary_done"
     );
     Ok(())
 }
 
-/// Credentials in the order the door serves them: the window that ends first, then
-/// the least spent. One the endpoint will not answer for goes last rather than
-/// stopping the run.
-async fn by_expiry(seats: Vec<LunaSeat>) -> Vec<LunaSeat> {
-    let http = match reqwest::Client::builder()
-        .user_agent("librejustice-ingest")
-        .build()
-    {
-        Ok(http) => http,
-        Err(_) => return seats,
-    };
-    let mut keyed: Vec<(i64, i64, LunaSeat)> = Vec::with_capacity(seats.len());
-    for seat in seats {
-        let read = match &seat.login {
-            Login::Seat {
-                account_id,
-                access_token,
-                ..
-            } => codex::usage(&http, access_token, account_id).await,
-            Login::Key(_) => Err(anyhow!("a relay key reads no window")),
-        };
-        let key = match read {
-            Ok(usage) => usage
-                .windows()
-                .first()
-                .map(|w| (w.limit_window_seconds, w.used_percent as i64))
-                .unwrap_or((i64::MAX, i64::MAX)),
-            Err(_) => (i64::MAX, i64::MAX),
-        };
-        keyed.push((key.0, key.1, seat));
-    }
-    keyed.sort_by_key(|(window, used, _)| (*window, *used));
-    for (window, used, seat) in &keyed {
-        tracing::info!(
-            seat = %seat.fingerprint,
-            fenetre_s = window,
-            utilise_pct = used,
-            "luna_ordre_des_sieges"
-        );
-    }
-    keyed.into_iter().map(|(_, _, seat)| seat).collect()
-}
-
-/// The door's credentials, or `None` when the base holds no live one.
-///
-/// A seat in `caps`, by tenant or fingerprint, fills each window up to its share
-/// only; one parked by hand serves under it.
-async fn luna_client(
+/// The door's keys, parked ones left out, or `None` when the base holds no live one.
+async fn responses_client(
     repo: &DecisionRepository<'_>,
     picked: &impl Fn(&Credential) -> bool,
-    caps: &[(String, f64)],
-) -> Result<Option<Arc<LunaClient>>> {
-    let cap_of = |c: &Credential| {
-        caps.iter()
-            .find(|(seat, _)| *seat == c.tenant || *seat == c.fingerprint)
-            .map(|(_, cap)| *cap)
-    };
-    let seat_of = |c: &Credential| {
-        let login = match c.kind.as_str() {
-            "oauth" => Login::Seat {
-                account_id: c.account.clone()?,
-                access_token: c.access_token()?.to_string(),
-                refresh_token: c.refresh_token()?.to_string(),
-            },
-            _ => Login::Key(c.api_key()?.to_string()),
-        };
-        Some(LunaSeat {
-            fingerprint: c.fingerprint.clone(),
-            url: c.url().unwrap_or(luna::DEFAULT_URL).to_string(),
-            login,
-            cap_percent: cap_of(c),
-        })
-    };
-    let now = chrono::Utc::now();
-    let mut seats = Vec::new();
-    let mut quota_parked = Vec::new();
-    for c in repo
-        .all_credentials("openai")
+) -> Result<Option<Arc<ResponsesClient>>> {
+    let keys: Vec<ResponsesKey> = repo
+        .credentials(RESPONSES_POOL)
         .await?
         .iter()
         .filter(|c| picked(c))
-    {
-        let Some(seat) = seat_of(c) else { continue };
-        match c.disabled_until {
-            Some(_) if crate::credential::parked_until_enabled(c) && seat.cap_percent.is_some() => {
-                seats.push(seat)
-            }
-            Some(until) if until > now => {
-                if !crate::credential::parked_until_enabled(c) {
-                    quota_parked.push(seat);
-                }
-            }
-            _ => seats.push(seat),
-        }
-    }
-    seats.extend(reopened(repo, quota_parked).await?);
-    if seats.is_empty() {
+        .filter_map(|c| {
+            Some(ResponsesKey {
+                fingerprint: c.fingerprint.clone(),
+                url: c.url()?.to_string(),
+                key: c.api_key()?.to_string(),
+                in_flight: c.in_flight().unwrap_or(DEFAULT_IN_FLIGHT),
+            })
+        })
+        .collect();
+    if keys.is_empty() {
         return Ok(None);
     }
-    Ok(Some(Arc::new(LunaClient::new(by_expiry(seats).await)?)))
-}
-
-/// The seats a 429 parked whose windows all have room again.
-async fn reopened(repo: &DecisionRepository<'_>, parked: Vec<LunaSeat>) -> Result<Vec<LunaSeat>> {
-    if parked.is_empty() {
-        return Ok(parked);
-    }
-    let http = reqwest::Client::builder()
-        .user_agent("librejustice-ingest")
-        .build()?;
-    let mut back = Vec::new();
-    for seat in parked {
-        let Login::Seat {
-            account_id,
-            access_token,
-            ..
-        } = &seat.login
-        else {
-            continue;
-        };
-        let Ok(usage) = codex::usage(&http, access_token, account_id).await else {
-            continue;
-        };
-        let used: Vec<f64> = usage.windows().iter().map(|w| w.used_percent).collect();
-        if !windows_free(&used) {
-            continue;
-        }
-        repo.enable_credential(&seat.fingerprint).await?;
-        tracing::warn!(seat = %seat.fingerprint, used = ?used, "luna_seat_unparked_early");
-        back.push(seat);
-    }
-    Ok(back)
-}
-
-/// Every window the service reports has room left, and it reports at least one.
-fn windows_free(used_percent: &[f64]) -> bool {
-    !used_percent.is_empty() && used_percent.iter().all(|u| *u < 100.0)
+    Ok(Some(Arc::new(ResponsesClient::new(keys)?)))
 }
 
 /// The door refuses a call without an effort, which every luna engine declares.
@@ -1398,12 +1291,15 @@ pub async fn upgrade_summaries_commentaries(batch_size: i64, limit: Option<i64>)
     let fetch_repo = DecisionRepository::new(&fetch_conn);
     let write_repo = DecisionRepository::new(&write_conn);
 
-    let luna = luna_client(&fetch_repo, &|_: &Credential| true, &[])
+    let luna = responses_client(&fetch_repo, &|_: &Credential| true)
         .await?
         .ok_or_else(|| anyhow!("no credential serves the collage door"))?;
-    let pools: Vec<Arc<Pool>> = vec![Arc::new(Pool::Luna(Arc::clone(&luna), LUNA_COLLAGE_ONLY))];
+    let pools: Vec<Arc<Pool>> = vec![Arc::new(Pool::Responses(
+        Arc::clone(&luna),
+        LUNA_COLLAGE_ONLY,
+    ))];
     tracing::info!(
-        seats = luna.key_count(),
+        keys = luna.key_count(),
         engine = LUNA_COLLAGE_ONLY.any().code(),
         "collage_backfill_pools"
     );
@@ -1501,7 +1397,6 @@ pub async fn upgrade_summaries_commentaries(batch_size: i64, limit: Option<i64>)
         }
 
         let remaining = queue.lock().expect("file non empoisonnée").len();
-        flush_luna_rotations(&write_repo, Some(&luna)).await?;
         let elapsed = start.elapsed().as_secs_f64();
         tracing::info!(
             processed,
@@ -1522,7 +1417,6 @@ pub async fn upgrade_summaries_commentaries(batch_size: i64, limit: Option<i64>)
         }
     }
 
-    flush_luna_rotations(&write_repo, Some(&luna)).await?;
     tracing::info!(
         processed,
         persisted,
@@ -1563,20 +1457,20 @@ fn log_gemini_quota(gemini: &[(Arc<GeminiClient>, Engines)]) {
     }
 }
 
-/// What each seat served in this run, in calls and tokens.
-fn log_luna_seats(luna: Option<&Arc<LunaClient>>) {
+/// What each key served in this run, in calls and tokens.
+fn log_luna_keys(luna: Option<&Arc<ResponsesClient>>) {
     let Some(client) = luna else {
         return;
     };
-    for seat in client.spent_per_seat() {
+    for key in client.spent_per_key() {
         tracing::info!(
-            seat = %seat.fingerprint,
-            calls = seat.calls,
-            input = seat.usage.input,
-            cached = seat.usage.cached,
-            cache_write = seat.usage.cache_write,
-            output = seat.usage.output,
-            "luna_seat_spent"
+            key = %key.fingerprint,
+            calls = key.calls,
+            input = key.usage.input,
+            cached = key.usage.cached,
+            cache_write = key.usage.cache_write,
+            output = key.usage.output,
+            "luna_key_spent"
         );
     }
 }
@@ -1604,27 +1498,6 @@ async fn flush_gemini_day(
             .bump_gemini_day_spent(engines.any().model(), &pending)
             .await?;
         client.day_flushed(&pending, &totals);
-    }
-    Ok(())
-}
-
-/// Writes back the seats luna refreshed. The refresh token is single use, so one
-/// kept in memory dies with the process.
-async fn flush_luna_rotations(
-    repo: &DecisionRepository<'_>,
-    luna: Option<&LunaClient>,
-) -> Result<()> {
-    let Some(client) = luna else {
-        return Ok(());
-    };
-    for rotation in client.take_rotations() {
-        let secret = serde_json::json!({
-            "access_token": rotation.access_token,
-            "refresh_token": rotation.refresh_token,
-        });
-        repo.merge_credential_secret(&rotation.fingerprint, &secret)
-            .await?;
-        tracing::info!(fingerprint = %rotation.fingerprint, "luna_seat_rotated");
     }
     Ok(())
 }
@@ -1775,14 +1648,6 @@ fn row_title(row: &MissingSummaryRow) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_parked_seat_reopens_only_with_room_in_every_window() {
-        assert!(windows_free(&[0.0, 2.0]));
-        assert!(!windows_free(&[100.0, 0.0]));
-        assert!(!windows_free(&[10.0, 100.0]));
-        assert!(!windows_free(&[]));
-    }
 
     #[test]
     fn eta_format() {

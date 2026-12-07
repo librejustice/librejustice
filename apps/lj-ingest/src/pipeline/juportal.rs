@@ -469,15 +469,20 @@ async fn wanted(
         .collect())
 }
 
-/// The Conseil d'État last, its own site serving its stock; before it, stage by stage, the newest
-/// year first, and within a year the Cour de cassation and the Cour constitutionnelle before the
-/// other courts.
-fn walk_order(stage: u8, ecli: &str) -> (bool, u8, Reverse<String>, bool, String) {
+/// The first year the portal holds decision texts for: before it, fiches alone on 512 pages of 512,
+/// against one page in three with its text in 1994.
+const TEXTS_FROM: &str = "1994";
+
+/// The Conseil d'État last, its own site serving its stock; before it, the decisions given before
+/// [`TEXTS_FROM`]; before them, stage by stage, the newest year first, and within a year the Cour de
+/// cassation and the Cour constitutionnelle before the other courts.
+fn walk_order(stage: u8, ecli: &str) -> (bool, bool, u8, Reverse<String>, bool, String) {
     let mut parts = ecli.split(':').skip(2);
     let court = parts.next().unwrap_or_default();
     let year = parts.next().unwrap_or_default();
     (
         court == COUNCIL_OF_STATE,
+        year < TEXTS_FROM,
         stage,
         Reverse(year.to_string()),
         !matches!(court, "CASS" | "GHCC"),
@@ -713,10 +718,12 @@ mod tests {
     use super::walk_order;
 
     #[test]
-    fn the_council_of_state_comes_last_whatever_its_stage_and_year() {
+    fn the_council_of_state_comes_last_and_the_years_without_texts_before_it() {
         let mut wanted = vec![
             (1, "ECLI:BE:RVSCE:2025:ARR.264.001"),
+            (1, "ECLI:BE:CASS:1993:ARR.19930105.1"),
             (3, "ECLI:BE:CALIE:2001:ARR.20010105.1"),
+            (2, "ECLI:BE:CTLIE:1972:ARR.19720323.3"),
             (1, "ECLI:BE:CABRL:2024:ARR.20240105.2"),
             (1, "ECLI:BE:CASS:2024:ARR.20240105.1"),
             (2, "ECLI:BE:RVSCE:2010:ARR.200.001"),
@@ -729,6 +736,8 @@ mod tests {
                 (1, "ECLI:BE:CASS:2024:ARR.20240105.1"),
                 (1, "ECLI:BE:CABRL:2024:ARR.20240105.2"),
                 (3, "ECLI:BE:CALIE:2001:ARR.20010105.1"),
+                (1, "ECLI:BE:CASS:1993:ARR.19930105.1"),
+                (2, "ECLI:BE:CTLIE:1972:ARR.19720323.3"),
                 (1, "ECLI:BE:RVSCE:2025:ARR.264.001"),
                 (1, "ECLI:BE:RVSCE:2010:ARR.200.002"),
                 (2, "ECLI:BE:RVSCE:2010:ARR.200.001"),

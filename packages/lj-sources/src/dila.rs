@@ -174,6 +174,16 @@ impl DilaManifest {
             .map_err(|e| SourceError::Invalid(format!("manifest DILA illisible: {e}")))
     }
 
+    /// Whether the archive named `name` is applied: a stock up to its synthetic watermark, an
+    /// increment up to its name.
+    pub fn applied(&self, fond: DilaFond, name: &str) -> bool {
+        let at = match name.starts_with("Freemium_") {
+            true => stock_watermark(fond, name),
+            false => name.to_string(),
+        };
+        self.watermark.as_deref().is_some_and(|w| at.as_str() <= w)
+    }
+
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -610,6 +620,21 @@ mod tests {
             stock_watermark(DilaFond::Jade, "Freemium_autre.tar.gz"),
             "JADE_.tar.gz"
         );
+    }
+
+    #[test]
+    fn an_archive_is_applied_up_to_the_watermark_and_a_newer_stock_is_not() {
+        let manifest = DilaManifest {
+            stock_fetched: true,
+            watermark: Some("LEGI_20261201-220211.tar.gz".to_string()),
+            fetched_at: None,
+        };
+        let applied = |name| manifest.applied(DilaFond::Legi, name);
+        assert!(applied("Freemium_legi_global_20261108-140000.tar.gz"));
+        assert!(applied("LEGI_20261201-220211.tar.gz"));
+        assert!(!applied("LEGI_20261202-221545.tar.gz"));
+        assert!(!applied("Freemium_legi_global_20261206-140000.tar.gz"));
+        assert!(!DilaManifest::default().applied(DilaFond::Legi, "LEGI_20261201-220211.tar.gz"));
     }
 
     #[test]

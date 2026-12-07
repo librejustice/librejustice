@@ -82,7 +82,7 @@ impl Inpi {
             username: settings.inpi_username.clone(),
             password: settings.inpi_password.clone(),
             token: tokio::sync::Mutex::new(None),
-            bucket: Bucket::new(bucket).expect("bucket client from a parsed config"),
+            bucket: Bucket::archive(bucket).expect("bucket client from a parsed config"),
             listings: TypedCache::builder(LISTINGS)
                 .time_to_live(Duration::from_secs(24 * 3600))
                 .build(),
@@ -151,7 +151,10 @@ impl Inpi {
     }
 
     async fn send(&self, path: &str, token: &str) -> Result<reqwest::Response> {
-        self.spend()?;
+        self.spend(match path.ends_with("/download") {
+            true => "download",
+            false => "listing",
+        })?;
         self.http
             .get(format!("{RNE}{path}"))
             .bearer_auth(token)
@@ -166,7 +169,7 @@ impl Inpi {
         if let Some(token) = held.as_ref().filter(|t| Some(&***t) != stale) {
             return Ok(Arc::clone(token));
         }
-        self.spend()?;
+        self.spend("login")?;
         let response = self
             .http
             .post(format!("{RNE}/sso/login"))
@@ -186,8 +189,13 @@ impl Inpi {
         Ok(token)
     }
 
-    fn spend(&self) -> Result<()> {
+    fn spend(&self, kind: &'static str) -> Result<()> {
         if self.calls.preleve(chrono::Utc::now().timestamp()) {
+            lj_telemetry::meter()
+                .u64_counter("inpi.calls")
+                .with_description("INPI calls the app made, by kind.")
+                .build()
+                .add(1, &[opentelemetry::KeyValue::new("kind", kind)]);
             return Ok(());
         }
         tracing::warn!(cap = CALLS_PER_DAY, "inpi: the daily calls are spent");

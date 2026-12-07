@@ -45,6 +45,9 @@ fn cores() -> usize {
 
 async fn run() -> Result<()> {
     let settings = Settings::from_env()?;
+    if settings.serves_held_seats() {
+        lj_api::serve_held_seats();
+    }
     lj_web::site::init(lj_web::site::Hosts {
         web: settings.web_base_url.trim_end_matches('/').to_string(),
         public: settings.public_base_url.trim_end_matches('/').to_string(),

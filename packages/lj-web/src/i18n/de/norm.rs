@@ -164,6 +164,7 @@ pub const NORM: NormUi = NormUi {
     fact_nature: "Art",
     fact_issuer: "Erlassende Behörde",
     in_force_text: "Geltende Fassung: ",
+    printed_decision: "Die Entscheidung: ",
     see_official: "Amtliche Publikation ansehen",
     fact_authors: "Urheber",
     fact_fate: "Ergebnis",

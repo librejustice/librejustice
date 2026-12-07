@@ -28,30 +28,25 @@ use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_tracing::TracingMiddleware;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SourceError};
+use crate::fetch_service::FetchService;
 
 /// The sites are sized for browsing.
 const THROTTLE: Duration = Duration::from_millis(700);
 
-/// Hosts read through the page gateway.
-const GATEWAY_HOSTS: &[&str] = &[
-    "www.education.gouv.fr",
-    "www.interieur.gouv.fr",
-    "www.economie.gouv.fr",
-    "sante.gouv.fr",
-    "travail-emploi.gouv.fr",
-    "www.enseignementsup-recherche.gouv.fr",
-    "boss.gouv.fr",
-];
-const GATEWAY_THROTTLE: Duration = Duration::from_secs(5);
+/// A host the fetch service reads, one request every five seconds.
+const SERVED_THROTTLE: Duration = Duration::from_secs(5);
 /// Hosts read one request every two seconds.
 const SLOW_HOSTS: &[&str] = &["www.douane.gouv.fr"];
 const SLOW_THROTTLE: Duration = Duration::from_secs(2);
-/// The path under which a gateway host serves its files, read by the files client.
-const GATED_FILES: &str = "/sites/default/files/";
+/// The path of a served host's files, read by the egress client unless the fetch service reads
+/// its host's files too.
+const SERVED_FILES: &str = "/sites/default/files/";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BulletinSite {
     /// Ecological transition, territorial cohesion, energy and sea.
     Mte,
@@ -140,7 +135,7 @@ impl BulletinSite {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BulletinNotice {
     pub site: BulletinSite,
     pub native_id: String,
@@ -215,19 +210,21 @@ impl BulletinNotice {
 }
 
 pub struct BulletinClient {
-    client: ClientWithMiddleware,
-    files: Option<ClientWithMiddleware>,
-    page_gateway: Option<String>,
+    service: ClientWithMiddleware,
+    egress: ClientWithMiddleware,
+    fetch_service: FetchService,
     cache: PathBuf,
 }
 
 impl BulletinClient {
-    pub fn new(
-        page_gateway: Option<String>,
-        egress_proxy: Option<String>,
-        cache: PathBuf,
-    ) -> Result<Self> {
-        let client = ClientBuilder::new(
+    /// Every request leaves through `egress_proxy`, a served host's pages through `fetch_service`.
+    pub fn new(fetch_service: FetchService, egress_proxy: &str, cache: PathBuf) -> Result<Self> {
+        if egress_proxy.is_empty() {
+            return Err(SourceError::Invalid(
+                "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
+            ));
+        }
+        let service = ClientBuilder::new(
             reqwest::Client::builder()
                 .user_agent("Mozilla/5.0 (X11; Linux x86_64) librejustice-bulletins/0.1")
                 .connect_timeout(Duration::from_secs(15))
@@ -239,25 +236,20 @@ impl BulletinClient {
         )
         .with(TracingMiddleware::default())
         .build();
-        let files = match egress_proxy {
-            Some(proxy) => Some(
-                ClientBuilder::new(
-                    reqwest::Client::builder()
-                        .user_agent("LibreJusticeBot/0.1 (+https://librejustice.fr)")
-                        .proxy(reqwest::Proxy::all(proxy)?)
-                        .connect_timeout(Duration::from_secs(15))
-                        .timeout(Duration::from_secs(600))
-                        .build()?,
-                )
-                .with(TracingMiddleware::default())
-                .build(),
-            ),
-            None => None,
-        };
+        let egress = ClientBuilder::new(
+            reqwest::Client::builder()
+                .user_agent("LibreJusticeBot/0.1 (+https://librejustice.fr)")
+                .proxy(reqwest::Proxy::all(egress_proxy)?)
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(600))
+                .build()?,
+        )
+        .with(TracingMiddleware::default())
+        .build();
         Ok(Self {
-            client,
-            files,
-            page_gateway,
+            service,
+            egress,
+            fetch_service,
             cache,
         })
     }
@@ -306,50 +298,38 @@ impl BulletinClient {
         }
     }
 
-    fn gated(url: &str) -> bool {
-        reqwest::Url::parse(url)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| GATEWAY_HOSTS.contains(&h)))
-            .unwrap_or(false)
+    fn served(&self, url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|u| self.fetch_service.serves(&u))
     }
 
-    fn gated_file(url: &str) -> bool {
-        Self::gated(url)
-            && reqwest::Url::parse(url).is_ok_and(|u| u.path().starts_with(GATED_FILES))
+    fn served_file(&self, url: &str) -> bool {
+        self.served(url)
+            && reqwest::Url::parse(url).is_ok_and(|u| {
+                u.path().starts_with(SERVED_FILES) && !self.fetch_service.serves_files(&u)
+            })
     }
 
-    /// A gated host's page is asked of the gateway, which answers the origin's
+    /// A served host's page is asked of the fetch service, which answers the origin's
     /// status. A request that fails to send or a 5xx is retried, four attempts
     /// at most.
     async fn send(&self, url: &str) -> Result<reqwest::Response> {
-        let (client, target, throttle) = if Self::gated_file(url) {
-            let Some(files) = &self.files else {
-                return Err(SourceError::Invalid(
-                    "LIBREJUSTICE_EGRESS_PROXY is empty".into(),
-                ));
-            };
-            let target = reqwest::Url::parse(url)
-                .map_err(|e| SourceError::Invalid(format!("bulletin {url}: {e}")))?;
-            (files, target, GATEWAY_THROTTLE)
-        } else if Self::gated(url) {
-            let Some(gateway) = &self.page_gateway else {
-                return Err(SourceError::Invalid(
-                    "LIBREJUSTICE_PAGE_GATEWAY is empty".into(),
-                ));
-            };
-            let target =
-                reqwest::Url::parse_with_params(&format!("{gateway}/fetch"), [("url", url)])
-                    .map_err(|e| SourceError::Invalid(format!("page gateway {gateway}: {e}")))?;
-            (&self.client, target, GATEWAY_THROTTLE)
+        let served = self.served(url);
+        let (client, target, throttle) = if served && !self.served_file(url) {
+            (
+                &self.service,
+                self.fetch_service.request(url)?,
+                SERVED_THROTTLE,
+            )
         } else {
             let target = reqwest::Url::parse(url)
                 .map_err(|e| SourceError::Invalid(format!("bulletin {url}: {e}")))?;
             let slow = target.host_str().is_some_and(|h| SLOW_HOSTS.contains(&h));
-            (
-                &self.client,
-                target,
-                if slow { SLOW_THROTTLE } else { THROTTLE },
-            )
+            let throttle = match (served, slow) {
+                (true, _) => SERVED_THROTTLE,
+                (false, true) => SLOW_THROTTLE,
+                (false, false) => THROTTLE,
+            };
+            (&self.egress, target, throttle)
         };
         let mut attempt = 1;
         loop {
@@ -377,7 +357,7 @@ impl BulletinClient {
     pub(crate) async fn get_page(&self, url: &str) -> Result<(u16, String)> {
         let resp = self.send(url).await?;
         let status = resp.status().as_u16();
-        let text = if Self::gated(url) {
+        let text = if self.served(url) {
             String::from_utf8_lossy(&resp.bytes().await?).into_owned()
         } else {
             resp.text().await?
@@ -486,8 +466,16 @@ fn save_ids(dir: &Path, name: &str, ids: &BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-/// The day the OCR last missed each scanned notice, by native id.
-pub fn load_ocr_missed(dir: &Path) -> Result<BTreeMap<String, NaiveDate>> {
+/// A scanned notice the OCR missed, kept whole so a later run asks again without listing it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcrMissed {
+    /// The day the OCR last missed it.
+    pub on: NaiveDate,
+    pub notice: BulletinNotice,
+}
+
+/// The notices the OCR missed, by native id.
+pub fn load_ocr_missed(dir: &Path) -> Result<BTreeMap<String, OcrMissed>> {
     let path = dir.join("ocr_missed.json");
     if !path.exists() {
         return Ok(BTreeMap::new());
@@ -496,7 +484,7 @@ pub fn load_ocr_missed(dir: &Path) -> Result<BTreeMap<String, NaiveDate>> {
         .map_err(|e| SourceError::Invalid(format!("{}: {e}", path.display())))
 }
 
-pub fn save_ocr_missed(dir: &Path, missed: &BTreeMap<String, NaiveDate>) -> Result<()> {
+pub fn save_ocr_missed(dir: &Path, missed: &BTreeMap<String, OcrMissed>) -> Result<()> {
     fs::create_dir_all(dir)?;
     let tmp = dir.join("ocr_missed.json.tmp");
     fs::write(

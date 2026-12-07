@@ -24,13 +24,7 @@ static RE_ART_TRAILING_NOISE: LazyLock<Regex> = LazyLock::new(|| {
 // variante OCR/greffe).
 static RE_ART_PREFIX_HEAD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^([LRDA])[.\s-]*(\d)").unwrap());
-// Préfixe « LP » (loi du pays — codes territoriaux PF/NC). Le cœur numérique
-// « 711-1 » identifie l'article à lui seul, et les juridictions citent
-// majoritairement SANS le préfixe alors que la désignation officielle est
-// « LP. 711-1 ». On STRIPPE donc « LP »/« Lp »/« L.P. » en tête (toutes
-// variantes dots/espaces) vers le cœur, AVANT la canonicalisation mono-lettre
-// `[LRDA]`, pour que « LP. 711-1 », « LP 711-1 » et « 711-1 » convergent vers
-// une clé unique. Aucun article mono-lettre ne commence par « LP ».
+// The loi du pays prefix of French Polynesia's and New Caledonia's codes, « Lp. 711-1 ».
 static RE_ART_LP_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^l\.?\s*p\.?[.\s-]*(\d)").unwrap());
 static RE_ART_NORMALIZE: LazyLock<Regex> =
@@ -94,8 +88,7 @@ pub fn normalize_article(raw: &str) -> String {
     raw = RE_ART_NORM_SUIVANTS.replace(&raw, "").into_owned();
     raw = RE_ART_NORM_CONDITIONS.replace(&raw, "").into_owned();
     raw = RE_ART_TRAILING_NOISE.replace(&raw, "").into_owned();
-    // Loi du pays : « LP. 711-1 »/« LP 711-1 »/« L.P. 711-1 » → « 711-1 » (cœur
-    // numérique), avant la canonicalisation mono-lettre.
+    let loi_du_pays = RE_ART_LP_PREFIX.is_match(&raw);
     raw = RE_ART_LP_PREFIX.replace(&raw, "$1").into_owned();
     raw = RE_ART_PREFIX_HEAD
         .replace(&raw, |c: &regex::Captures| {
@@ -119,6 +112,9 @@ pub fn normalize_article(raw: &str) -> String {
                 raw = core.trim_end_matches([' ', ',', ';']).to_string();
             }
         }
+    }
+    if loi_du_pays && starts_digit {
+        raw = format!("LP. {raw}");
     }
     raw
 }
@@ -263,13 +259,13 @@ mod tests {
     }
 
     #[test]
-    fn normalize_article_loi_du_pays_prefix_collapses_to_core() {
-        assert_eq!(normalize_article("LP. 711-1"), "711-1");
-        assert_eq!(normalize_article("LP 711-1"), "711-1");
-        assert_eq!(normalize_article("Lp. 421-1"), "421-1");
-        assert_eq!(normalize_article("Lp 423-1"), "423-1");
-        assert_eq!(normalize_article("L.P. 340-9"), "340-9");
-        assert_eq!(normalize_article("LP. 715-7"), "715-7");
+    fn normalize_article_reads_the_loi_du_pays_prefix() {
+        assert_eq!(normalize_article("LP. 711-1"), "LP. 711-1");
+        assert_eq!(normalize_article("LP 711-1"), "LP. 711-1");
+        assert_eq!(normalize_article("Lp. 421-1"), "LP. 421-1");
+        assert_eq!(normalize_article("Lp 423-1 et suivants"), "LP. 423-1");
+        assert_eq!(normalize_article("L.P. 340-9"), "LP. 340-9");
+        assert_eq!(normalize_article("LP. 715-7, alinéa 2"), "LP. 715-7");
         assert_eq!(normalize_article("711-1"), "711-1");
         assert_eq!(normalize_article("L. 711-1"), "L. 711-1");
         assert_eq!(normalize_article("L. 761-1"), "L. 761-1");

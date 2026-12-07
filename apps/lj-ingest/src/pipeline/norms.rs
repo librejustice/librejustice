@@ -64,6 +64,8 @@ mod justel;
 mod justice_laws;
 mod justice_tn;
 mod legilux;
+mod leginova;
+mod lexpol;
 mod lims;
 mod lu_intl;
 mod manitoba;
@@ -156,6 +158,10 @@ pub enum NormsCountry {
     NlIntl,
     /// Tunisia's codes on justice.gov.tn, French and Arabic, each cut again when one of its PDFs changes.
     Tn,
+    /// French Polynesia's lois du pays, délibérations, arrêtés and codes on Lexpol, each version a state.
+    Pf,
+    /// New Caledonia's codes, lois du pays, délibérations and arrêtés on Leginova, each read a state.
+    Nc,
 }
 
 /// Which listed states a run reads, beside those never visited.
@@ -261,6 +267,8 @@ impl NormsCountry {
             NormsCountry::Ohada => ("OHADA", &[], false),
             NormsCountry::Nl => ("NL", &[], false),
             NormsCountry::Tn => ("TN", &[], false),
+            NormsCountry::Pf => ("PF", &[], false),
+            NormsCountry::Nc => ("NC", &[], false),
         }
     }
 }
@@ -1190,6 +1198,8 @@ async fn lanes(
         NormsCountry::BeDg => unreachable!("sync_norms reads be-dg on its own"),
         NormsCountry::BeGallilex => unreachable!("sync_norms loads be-gallilex on its own"),
         NormsCountry::Tn => unreachable!("sync_norms reads tn on its own"),
+        NormsCountry::Pf => unreachable!("sync_norms reads pf on its own"),
+        NormsCountry::Nc => unreachable!("sync_norms reads nc on its own"),
         NormsCountry::CaQc
         | NormsCountry::CaNb
         | NormsCountry::CaBc
@@ -3833,6 +3843,7 @@ pub async fn sync_norms(
     minutes: Option<u64>,
     dry_run: bool,
     ocr_tenant: Option<String>,
+    pace: Option<u64>,
 ) -> Result<()> {
     if matches!(country, NormsCountry::BeDg) {
         if only.is_some() {
@@ -3867,6 +3878,12 @@ pub async fn sync_norms(
     }
     if let NormsCountry::CaMb = country {
         return manitoba::sync(only.as_deref(), limit, fresh, dry_run, minutes).await;
+    }
+    if let NormsCountry::Pf = country {
+        return lexpol::sync(only.as_deref(), limit, fresh, dry_run, minutes, pace).await;
+    }
+    if let NormsCountry::Nc = country {
+        return leginova::sync(only.as_deref(), limit, fresh, dry_run, minutes, pace).await;
     }
     if let NormsCountry::Tn = country {
         return justice_tn::sync(

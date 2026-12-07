@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::charset::windows_1252;
 use crate::error::{Result, SourceError};
+use crate::fetch_service::FetchService;
 use crate::publisher::{PacedClient, Refusal, USER_AGENT};
 
 const DATAGOUV_DATASETS: &str = "https://www.data.gouv.fr/api/1/datasets/";
@@ -31,6 +32,9 @@ const PAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const ROWS_BUFFER: usize = 4096;
 /// The intermediate certificate `deliberation.lotetgaronne.fr` does not send.
 const THAWTE_TLS_RSA_CA_G1: &[u8] = include_bytes!("../data/thawte-tls-rsa-ca-g1.pem");
+/// The intermediate certificate `teleservices.anglet.fr` does not send.
+const DIGICERT_G2_TLS_EU_2022_CA1: &[u8] =
+    include_bytes!("../data/digicert-g2-tls-eu-rsa4096-sha384-2022-ca1.pem");
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
 #[derive(Deserialize)]
@@ -238,6 +242,9 @@ struct Opened {
 pub struct ActesClient {
     api: PacedClient,
     http: reqwest::Client,
+    /// Unproxied, for the fetch service.
+    local: reqwest::Client,
+    fetch_service: FetchService,
     /// The same client in TLS 1.2, for the hosts in `tls12`.
     http12: reqwest::Client,
     /// Hosts that close a TLS 1.3 connection before answering, as Digitech's hosting does.
@@ -252,7 +259,10 @@ fn http(proxy: &str, tls: reqwest::tls::Version) -> Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(120))
         .tls_version_max(tls)
-        .tls_certs_merge([reqwest::Certificate::from_pem(THAWTE_TLS_RSA_CA_G1)?])
+        .tls_certs_merge([
+            reqwest::Certificate::from_pem(THAWTE_TLS_RSA_CA_G1)?,
+            reqwest::Certificate::from_pem(DIGICERT_G2_TLS_EU_2022_CA1)?,
+        ])
         .build()?)
 }
 
@@ -265,10 +275,17 @@ fn closed_at_connect(e: &reqwest::Error) -> bool {
 }
 
 impl ActesClient {
-    pub fn new(proxy: &str) -> Result<Self> {
+    /// Every request leaves through `proxy`, the files of the served hosts through `fetch_service`.
+    pub fn new(proxy: &str, fetch_service: FetchService) -> Result<Self> {
         Ok(Self {
             api: PacedClient::new(proxy, "actes catalogues")?,
             http: http(proxy, reqwest::tls::Version::TLS_1_3)?,
+            local: reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .no_proxy()
+                .connect_timeout(Duration::from_secs(20))
+                .build()?,
+            fetch_service,
             http12: http(proxy, reqwest::tls::Version::TLS_1_2)?,
             tls12: Mutex::new(HashSet::new()),
             last: Mutex::new(None),
@@ -497,18 +514,27 @@ impl ActesClient {
     /// The file at `url`, read whole unless it is no PDF or passes [`PDF_CAP`].
     /// Asks for `url`, its body left unread: the status it answers.
     pub async fn status(&self, url: &str) -> Result<u16> {
-        Ok(self
-            .send(url, |http| http.get(url).timeout(PDF_TIMEOUT))
-            .await?
-            .status()
-            .as_u16())
+        Ok(self.file(url).await??.status().as_u16())
+    }
+
+    /// A file request, through the fetch service when it serves the host.
+    async fn file(&self, url: &str) -> Result<reqwest::Result<reqwest::Response>> {
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|e| SourceError::Invalid(format!("actes {url}: {e}")))?;
+        Ok(match self.fetch_service.serves(&parsed) {
+            true => {
+                let at = self.fetch_service.request(url)?;
+                self.local.get(at).timeout(PDF_TIMEOUT).send().await
+            }
+            false => {
+                self.send(url, |http| http.get(url).timeout(PDF_TIMEOUT))
+                    .await
+            }
+        })
     }
 
     pub async fn pdf(&self, url: &str) -> Result<Fetched> {
-        let mut response = match self
-            .send(url, |http| http.get(url).timeout(PDF_TIMEOUT))
-            .await
-        {
+        let mut response = match self.file(url).await? {
             Ok(response) => response,
             Err(e) => {
                 return match Refusal::on_transport(&e) {

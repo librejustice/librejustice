@@ -1205,8 +1205,8 @@ async fn versions_livrees(
 > {
     use std::collections::{HashMap, HashSet};
 
-    let paths = lj_sources::dila::cached_dila_tarballs(&settings.cache_dir(), fond)
-        .map_err(|e| anyhow!("cached_dila_tarballs {fond:?}: {e}"))?;
+    let replay = super::dila_cache::replay(settings, fond).await?;
+    let paths = replay.paths.clone();
     let held = repo
         .versions_redatees(prefixe)
         .await
@@ -1470,6 +1470,7 @@ pub async fn sync_legi() -> Result<()> {
         None,
     )
     .map_err(|e| anyhow!("sync_dila legi: {e}"))?;
+    super::dila_cache::stash(&settings, lj_sources::dila::DilaFond::Legi).await?;
 
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 4).map_err(|e| anyhow!("build_pool: {e}"))?;

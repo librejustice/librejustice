@@ -737,6 +737,13 @@ pub struct DecisionDetail {
     /// The decision's texts, one per language, the one shown by default first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<DecisionText>,
+    /// The path of the journal notice the decision is printed in, on a journal's provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// The page stays out of outside search engines: a sanction the JO prints out of their
+    /// reach, as CRPA R. 221-16 has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unindexed: bool,
 }
 
 /// One of a decision's texts: its language and what it is worth.
@@ -1013,6 +1020,8 @@ pub fn source_label(code: &str) -> &str {
         "cassation-ci" => "Cour de cassation de Côte d'Ivoire",
         "cndj-ci" => "Centre national de documentation juridique de Côte d'Ivoire",
         "journalofficiel-dj" => "Journal officiel de la République de Djibouti",
+        "jorf" => "Journal officiel de la République française",
+        "bulletin" => "Bulletins officiels des ministères",
         "contribution" => "Versée par un utilisateur",
         other => other,
     }
@@ -1069,6 +1078,8 @@ pub fn source_anchor(code: &str) -> Option<&'static str> {
         "ccja" => "ccja",
         "african-court" => "african-court",
         "journalofficiel-dj" => "journal-officiel-djibouti",
+        "jorf" => "dila",
+        "bulletin" => "bulletins-officiels",
         "contribution" => "contribution",
         _ => return None,
     })
@@ -1158,6 +1169,7 @@ pub enum ProvenanceField {
     Source,
     Ecli,
     OfficialPage,
+    Notice,
     Permalink,
 }
 
@@ -1168,13 +1180,14 @@ impl ProvenanceField {
             ProvenanceField::Source => "Source",
             ProvenanceField::Ecli => "ECLI",
             ProvenanceField::OfficialPage => "Page officielle",
+            ProvenanceField::Notice => "Publication",
             ProvenanceField::Permalink => "Permalien",
         }
     }
 }
 
 /// A decision's provenance rows, in the order shown: the source, the ECLI, the
-/// official page, the LibreJustice permalink on the pages' origin `web`. The web
+/// official page, the journal notice, the LibreJustice permalink on the pages' origin `web`. The web
 /// block and the exports share them, each wording and rendering its own.
 pub fn provenance_rows(detail: &DecisionDetail, web: &str) -> Vec<(ProvenanceField, String)> {
     let mut rows: Vec<(ProvenanceField, String)> = Vec::new();
@@ -1186,6 +1199,9 @@ pub fn provenance_rows(detail: &DecisionDetail, web: &str) -> Vec<(ProvenanceFie
     }
     if let Some(url) = detail.official_url.as_deref().filter(|s| !s.is_empty()) {
         rows.push((ProvenanceField::OfficialPage, url.to_string()));
+    }
+    if let Some(path) = detail.notice.as_deref() {
+        rows.push((ProvenanceField::Notice, format!("{web}{path}")));
     }
     rows.push((
         ProvenanceField::Permalink,
@@ -2024,6 +2040,9 @@ pub struct PublicationNotice {
     /// The norm this publication carries, when it is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub norm: Option<LinkedTextRef>,
+    /// The decisions this publication prints, in printed order: its court and its date.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<LinkedTextRef>,
     /// What a register printed as named fields, in printed order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<NoticeField>,

@@ -295,6 +295,11 @@ async fn ingest_jorf_archive(
         .moved_text_uids("jorf")
         .await
         .map_err(|e| anyhow!("moved_text_uids: {e}"))?;
+    moved.extend(
+        repo.journal_ruling_texts("jorf")
+            .await
+            .map_err(|e| anyhow!("journal_ruling_texts: {e}"))?,
+    );
     // Passe 1 : textes.
     let mut texts = ingest_jorf_texts(repo, path, &moved).await?;
     let dispositif = std::mem::take(&mut texts.dispositif);
@@ -324,6 +329,11 @@ async fn ingest_jorf_archive(
         .await?
         .into_iter()
         .collect();
+    let sorted: Vec<String> = std::mem::take(&mut texts.sorted).into_iter().collect();
+    for ruled in super::journal_rulings::sort_written(repo, &sorted).await? {
+        texts.touched.remove(&ruled);
+        moved.insert(ruled);
+    }
     let repeated = super::jorf_pieces::repeated_articles(repo, &with_entries).await?;
     let rekeyed = repo
         .drop_rekeyed_jorf_rows(&repeated.iter().cloned().collect::<Vec<_>>())
@@ -430,6 +440,7 @@ pub async fn sync_jorf() -> Result<()> {
     .await
     .map_err(|e| anyhow!("sync_dila join (jorf): {e}"))?
     .map_err(|e| anyhow!("sync_dila (jorf): {e}"))?;
+    super::dila_cache::stash(&settings, lj_sources::dila::DilaFond::Jorf).await?;
     if batch.archives.is_empty() {
         tracing::info!("sync_jorf: nothing new (<= watermark)");
         return Ok(());
@@ -471,6 +482,8 @@ struct JorfTextCounts {
     /// Texts of a nature that is no norm, and the acts CRPA R. 221-15 and R. 221-16
     /// protect, left to their publication.
     notices: HashSet<String>,
+    /// The texts of a nature the ruling sort reads, sorted once their publication is written.
+    sorted: HashSet<String>,
     links: u64,
     touched: HashSet<String>,
     /// Créneaux `(texte, numéro)` du dispositif propre, lus des `texte/struct`
@@ -730,6 +743,12 @@ async fn flush_jorf_texts(
         Vec<lj_store::repository::LegalLinkRow>,
     )> = Vec::new();
     for msg in texts {
+        if !msg.vehicle
+            && lj_parse::journal_ruling::JORF_NATURES
+                .contains(&msg.row.nature.to_uppercase().as_str())
+        {
+            counts.sorted.insert(msg.row.text_uid.clone());
+        }
         if msg.vehicle {
             repo.upsert_legal_text(&msg.row)
                 .await

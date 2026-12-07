@@ -181,6 +181,22 @@ fn PublicationLoaded(notice: PublicationNotice) -> impl IntoView {
                         <a href=n.href.unwrap_or_default() class="underline underline-offset-4">{n.label}</a>
                     </li>
                 })}
+                {notice
+                    .decisions
+                    .into_iter()
+                    .map(|d| {
+                        let label = match d.date.as_deref().and_then(|day| numeric_date(dates, day)) {
+                            Some(day) => format!("{}, {day}", d.label),
+                            None => d.label,
+                        };
+                        view! {
+                            <li>
+                                {ui.printed_decision}
+                                <a href=d.href.unwrap_or_default() class="underline underline-offset-4">{label}</a>
+                            </li>
+                        }
+                    })
+                    .collect_view()}
                 {notice.source_url.map(|href| view! {
                     <li>
                         <a href=href rel="noopener" class="underline underline-offset-4">{ui.see_official}</a>

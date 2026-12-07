@@ -3,7 +3,7 @@
 # copier dans une base alignée sur la glibc de l'hôte de build. Deux services
 # compose en sortent : `app` sert `lj-server`, `cron` lance supercronic.
 
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:26.04
 
 WORKDIR /app
 ENV LEPTOS_SITE_ROOT=/app/site

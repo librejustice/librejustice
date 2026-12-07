@@ -258,6 +258,17 @@ impl DecisionRepository<'_> {
         Ok(rows > 0)
     }
 
+    #[tracing::instrument(name = "db.rename_pool", skip(self), fields(db.system = "postgresql"))]
+    pub async fn rename_pool(&self, from: &str, to: &str) -> Result<u64> {
+        Ok(self
+            .conn
+            .execute(
+                "UPDATE llm_credential SET provider = $2 WHERE provider = $1",
+                &[&from, &to],
+            )
+            .await?)
+    }
+
     /// Parks a credential. `None` takes the 2nd of next month.
     #[tracing::instrument(
         name = "db.disable_credential",
@@ -350,6 +361,11 @@ impl Credential {
     /// Where the credential is spent, when not at its provider's own endpoint.
     pub fn url(&self) -> Option<&str> {
         self.secret.get("url")?.as_str()
+    }
+
+    /// Calls the key holds at once, when the credential names a count.
+    pub fn in_flight(&self) -> Option<usize> {
+        usize::try_from(self.secret.get("in_flight")?.as_u64()?).ok()
     }
 
     /// The access token, for an OAuth credential.

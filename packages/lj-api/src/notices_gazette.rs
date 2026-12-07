@@ -65,6 +65,7 @@ pub(crate) async fn bodacc(state: &AppState, reference: &str) -> Result<Publicat
         articles: Vec::new(),
         body: None,
         norm: None,
+        decisions: Vec::new(),
         fields: fields(&node),
         entity,
         // A notice names its trader, often a natural person at a home address.
@@ -121,6 +122,7 @@ pub(crate) async fn joafe(state: &AppState, reference: &str) -> Result<Publicati
         articles: Vec::new(),
         body: None,
         norm: None,
+        decisions: Vec::new(),
         fields,
         entity,
         // An association's notice names the persons who declared it.

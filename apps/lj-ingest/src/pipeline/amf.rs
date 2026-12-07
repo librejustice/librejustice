@@ -20,7 +20,7 @@ use super::{
 pub async fn sync_amf(full: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let dir = settings.paths().amf();
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = AmfClient::new()?;
     let mut pages = read_pages(&dir)?;
     let listed = client.listed().await?;

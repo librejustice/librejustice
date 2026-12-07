@@ -162,6 +162,39 @@ async fn an_unknown_start_date_fixed_later_leaves_no_phantom_end() {
 
 #[tokio::test]
 #[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
+async fn a_scheduled_version_turned_stillborn_lets_the_one_before_run_to_its_real_next() {
+    let (_pool, conn) = base().await;
+    let texte = "LEGITEXT_MORT_NE";
+    ecrire(
+        &conn,
+        &version(texte, "LEGIARTI_A", Some("2020-01-01")),
+        Fraicheur::Autoritaire,
+    )
+    .await;
+    let mut prevue = version(texte, "LEGIARTI_B", Some("2025-03-01"));
+    prevue.status = "VIGUEUR_DIFF".to_string();
+    ecrire(&conn, &prevue, Fraicheur::Autoritaire).await;
+    ecrire(
+        &conn,
+        &version(texte, "LEGIARTI_C", Some("2026-01-01")),
+        Fraicheur::Autoritaire,
+    )
+    .await;
+    prevue.status = "MODIFIE_MORT_NE".to_string();
+    prevue.content_checksum += 1;
+    assert!(ecrire(&conn, &prevue, Fraicheur::Autoritaire).await);
+    assert_eq!(
+        fenetres(&conn, texte).await,
+        attendu(&[
+            ("LEGIARTI_A", "2020-01-01", Some("2025-12-31")),
+            ("LEGIARTI_B", "2025-03-01", Some("2025-12-31")),
+            ("LEGIARTI_C", "2026-01-01", None),
+        ])
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs LIBREJUSTICE_TEST_DB_URL, an empty Postgres with ParadeDB and VectorChord"]
 async fn a_replay_older_than_the_base_does_not_bring_the_stale_date_back() {
     let (_pool, conn) = base().await;
     let texte = "LEGITEXT_REJEU";

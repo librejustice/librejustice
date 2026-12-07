@@ -76,6 +76,8 @@ pub struct MissingSummaryRow {
     pub date_lecture: Option<String>,
     pub docket_numbers: Option<Vec<String>>,
     pub lang: String,
+    /// The text already carries a summary, of any generation.
+    pub summarised: bool,
     /// The text the decision is read from, the one its court's commentary fits.
     pub read: bool,
 }

@@ -211,7 +211,7 @@ fn publication(d: &CitedDecision, style: CitationStyle) -> Option<String> {
 
 /// Lowercase name heads, longest first where nested, and their abbreviation; `true` for a
 /// court named after its city, written bare: « CA Paris », « TJ Le Mans ».
-const JURISDICTION_ABBREVIATIONS: [(&str, &str, bool); 35] = [
+const JURISDICTION_ABBREVIATIONS: [(&str, &str, bool); 50] = [
     ("cour administrative d'appel", "CAA", true),
     ("cour nationale du droit d'asile", "CNDA", false),
     ("cour européenne des droits de l'homme", "CEDH", false),
@@ -262,6 +262,53 @@ const JURISDICTION_ABBREVIATIONS: [(&str, &str, bool); 35] = [
         "CADA",
         false,
     ),
+    (
+        "autorité de régulation de la communication audiovisuelle et numérique",
+        "Arcom",
+        false,
+    ),
+    ("conseil supérieur de l'audiovisuel", "CSA", false),
+    ("commission de régulation de l'énergie", "CRE", false),
+    (
+        "autorité de régulation des communications électroniques",
+        "ARCEP",
+        false,
+    ),
+    (
+        "autorité de régulation des télécommunications",
+        "ART",
+        false,
+    ),
+    ("autorité de régulation des transports", "ART", false),
+    (
+        "autorité de régulation des activités ferroviaires et routières",
+        "ARAFER",
+        false,
+    ),
+    (
+        "autorité de régulation des activités ferroviaires",
+        "ARAF",
+        false,
+    ),
+    (
+        "autorité de contrôle prudentiel et de résolution",
+        "ACPR",
+        false,
+    ),
+    ("autorité de contrôle prudentiel", "ACP", false),
+    (
+        "autorité de contrôle des assurances et des mutuelles",
+        "ACAM",
+        false,
+    ),
+    ("autorité nationale des jeux", "ANJ", false),
+    ("autorité de régulation des jeux en ligne", "ARJEL", false),
+    (
+        "conseil national de l'enseignement supérieur et de la recherche",
+        "CNESER",
+        false,
+    ),
+    ("conseil supérieur de l'éducation", "CSE", false),
     ("commission européenne", "Comm. UE", false),
 ];
 

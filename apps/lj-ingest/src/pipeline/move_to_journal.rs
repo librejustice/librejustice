@@ -217,7 +217,29 @@ pub async fn move_to_journal(selection: MoveSelection, apply: bool) -> Result<()
         return Ok(());
     }
 
-    let bucket = settings.bucket()?;
+    let uids: Vec<String> = candidates.into_iter().map(|c| c.text_uid).collect();
+    let moved = move_traced(&repo, &settings, &uids, &rulings).await?;
+    tracing::info!(
+        texts = moved.texts,
+        slugs = moved.slugs,
+        publications = moved.publications,
+        links = moved.links,
+        articles = moved.articles,
+        bodies = moved.bodies,
+        "move-to-journal: moved"
+    );
+    Ok(())
+}
+
+/// Moves `uids` by lots, each lot traced into a file of `backup/` before it is written, the
+/// file then kept in the bucket; a text of `rulings` has its slugs lead to its decision.
+pub(super) async fn move_traced(
+    repo: &DecisionRepository<'_>,
+    settings: &Settings,
+    uids: &[String],
+    rulings: &HashMap<String, i64>,
+) -> Result<JournalMoveCounts> {
+    let bucket = settings.cache()?;
     let name = format!(
         "move-to-journal-{}.jsonl.gz",
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
@@ -230,7 +252,6 @@ pub async fn move_to_journal(selection: MoveSelection, apply: bool) -> Result<()
         .append(true)
         .open(&path)
         .map_err(|e| anyhow!("{}: {e}", path.display()))?;
-    let uids: Vec<String> = candidates.into_iter().map(|c| c.text_uid).collect();
     let mut moved = JournalMoveCounts::default();
     for lot in uids.chunks(LOT) {
         let held: Vec<(String, i64)> = lot
@@ -261,15 +282,6 @@ pub async fn move_to_journal(selection: MoveSelection, apply: bool) -> Result<()
         .put(&format!("backup/{name}"), bytes)
         .await
         .map_err(|e| anyhow!("bucket put {name}: {e}"))?;
-    tracing::info!(
-        texts = moved.texts,
-        slugs = moved.slugs,
-        publications = moved.publications,
-        links = moved.links,
-        articles = moved.articles,
-        bodies = moved.bodies,
-        trace = %path.display(),
-        "move-to-journal: moved"
-    );
-    Ok(())
+    tracing::info!(trace = %path.display(), "move-to-journal: traced");
+    Ok(moved)
 }

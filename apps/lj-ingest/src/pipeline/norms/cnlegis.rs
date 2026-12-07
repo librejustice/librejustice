@@ -495,7 +495,7 @@ impl Run<'_> {
                 Ocr::tenants(&repo, tenant)
                     .await?
                     .ok_or_else(|| anyhow!("no OCR key in the pool for the tenants {tenant:?}"))?,
-                crate::config::Settings::from_env()?.bucket()?,
+                crate::config::Settings::from_env()?.archive()?,
             )),
             None => None,
         };

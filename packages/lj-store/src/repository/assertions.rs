@@ -216,7 +216,7 @@ impl DecisionRepository<'_> {
     }
 
     /// Texts the compiler looks at: every text with articles when `full`,
-    /// otherwise those never compiled or modified within `days`, plus a fifth
+    /// otherwise those never compiled or modified within `days`, then a fifth
     /// of the fund by weekday, `last_modified` being a source date that a
     /// rewrite of the articles does not move.
     pub async fn compile_candidates(
@@ -248,11 +248,12 @@ impl DecisionRepository<'_> {
                 self.conn
                     .query(
                         "SELECT t.text_uid, t.jurisdiction, t.default_scope, t.nature, t.title FROM legal_text t
+                         LEFT JOIN assertion_compile_state s ON s.text_uid = t.text_uid
                          WHERE EXISTS (SELECT 1 FROM legal_article a WHERE a.text_uid = t.text_uid)
-                           AND (NOT EXISTS (SELECT 1 FROM assertion_compile_state s WHERE s.text_uid = t.text_uid)
+                           AND (s.text_uid IS NULL
                                 OR t.last_modified >= CURRENT_DATE - $1::int
                                 OR abs(hashtext(t.text_uid)) % 5 = EXTRACT(DOW FROM CURRENT_DATE)::int - 1)
-                         ORDER BY t.text_uid",
+                         ORDER BY s.text_uid IS NOT NULL AND t.last_modified < CURRENT_DATE - $1::int, t.text_uid",
                         &[&days],
                     )
                     .await?

@@ -107,7 +107,8 @@ pub async fn sync_questions(
         );
     }
     let slugged = super::slugs::assign_text_slugs(&repo).await?;
-    tracing::info!(slugged, "sync_questions slugs");
+    let (ranked, _) = repo.refresh_reading_ranks().await?;
+    tracing::info!(slugged, ranked, "sync_questions slugs and reading ranks");
     Ok(())
 }
 

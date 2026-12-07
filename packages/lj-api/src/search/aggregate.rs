@@ -127,9 +127,13 @@ fn compose(parts: &PredicateParts) -> String {
         must.push(COUNTED.to_string());
     }
     must.extend(parts.filters.iter().cloned());
+    let must_not: Vec<String> = std::iter::once("paradedb.exists('deleted_at')".to_string())
+        .chain(lj_store::held::bm25())
+        .collect();
     format!(
-        "paradedb.boolean(must => ARRAY[{}], must_not => ARRAY[paradedb.exists('deleted_at')])",
-        must.join(", ")
+        "paradedb.boolean(must => ARRAY[{}], must_not => ARRAY[{}])",
+        must.join(", "),
+        must_not.join(", ")
     )
 }
 
@@ -148,8 +152,9 @@ fn compose_ids(filters: &[String], ids: &[i64], except: Option<&str>) -> String 
         COUNTED.to_string(),
     ];
     must.extend(filters.iter().cloned());
-    let mut must_not: Vec<&str> = except.into_iter().collect();
-    must_not.push("paradedb.exists('deleted_at')");
+    let mut must_not: Vec<String> = except.into_iter().map(str::to_string).collect();
+    must_not.push("paradedb.exists('deleted_at')".to_string());
+    must_not.extend(lj_store::held::bm25());
     format!(
         "paradedb.boolean(must => ARRAY[{}], must_not => ARRAY[{}])",
         must.join(", "),
@@ -552,7 +557,8 @@ mod tests {
             p,
             "paradedb.boolean(must => ARRAY[paradedb.term('counted', true), \
              paradedb.term('kind', 'decision')], \
-             must_not => ARRAY[paradedb.exists('deleted_at')])"
+             must_not => ARRAY[paradedb.exists('deleted_at'), \
+             paradedb.term_set(terms => ARRAY[paradedb.term('seat_paths', 'US')])])"
         );
     }
 
@@ -617,7 +623,7 @@ mod tests {
             "{p}"
         );
         assert!(
-            p.contains("must_not => ARRAY[paradedb.exists('deleted_at')]"),
+            p.contains("must_not => ARRAY[paradedb.exists('deleted_at'), "),
             "{p}"
         );
     }
@@ -642,9 +648,10 @@ mod tests {
                 &mut Vec::new(),
             );
             assert!(
-                p.contains("must_not => ARRAY[paradedb.exists('deleted_at')]"),
+                p.contains("must_not => ARRAY[paradedb.exists('deleted_at'), "),
                 "{p}"
             );
+            assert!(p.contains("paradedb.term('seat_paths', 'US')"), "{p}");
         }
     }
 

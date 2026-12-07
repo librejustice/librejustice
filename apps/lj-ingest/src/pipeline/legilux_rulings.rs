@@ -144,7 +144,7 @@ async fn issue_pdf(
 pub async fn sync_legilux_rulings(full: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let client = LegiluxClient::new(&settings.egress_proxy)?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
     if !DecisionRepository::new(&conn)

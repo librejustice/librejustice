@@ -675,6 +675,8 @@ mod tests {
             citantes_total: None,
             lang: None,
             texts: Vec::new(),
+            notice: None,
+            unindexed: false,
         }
     }
 

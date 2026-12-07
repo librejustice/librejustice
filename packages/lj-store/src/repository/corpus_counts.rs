@@ -16,7 +16,7 @@ const REBUILD_TAIL: &str = r#"
         SELECT paradedb.aggregate('decision_text_bm25',
                  paradedb.boolean(must => ARRAY[paradedb.term('counted', true),
                                                 paradedb.term('kind', 'decision')],
-                                  must_not => ARRAY[paradedb.exists('deleted_at')]),
+                                  must_not => ARRAY[paradedb.exists('deleted_at')@held_bm25@]),
                  '{"inst": {"terms": {"field": "legal_instruments", "size": 30}},
                    "art": {"terms": {"field": "legal_article_composite", "size": 300}}}'::json,
                  bucket_limit => 1000000)::jsonb AS j
@@ -31,42 +31,42 @@ const REBUILD_TAIL: &str = r#"
     ), fresh AS (
             SELECT 'total'::text AS dimension, ''::text AS value,
                    NULL::text AS parent, count(*) AS n
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision'
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@
         UNION ALL
             SELECT 'jurisdiction_type', jurisdiction_type, NULL, count(*)
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision'
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@
             GROUP BY jurisdiction_type
         UNION ALL
             SELECT 'jurisdiction_code', jurisdiction_code, jurisdiction_type, count(*)
             FROM decisions
-            WHERE deleted_at IS NULL AND kind = 'decision' AND jurisdiction_code IS NOT NULL
+            WHERE deleted_at IS NULL AND kind = 'decision' AND @served@ AND jurisdiction_code IS NOT NULL
             GROUP BY jurisdiction_code, jurisdiction_type
         UNION ALL
             SELECT 'seat', p, nullif(regexp_replace(p, '\.[^.]+$', ''), p), count(*)
             FROM decisions d, unnest(d.seat_paths) p
-            WHERE d.deleted_at IS NULL AND d.kind = 'decision'
+            WHERE d.deleted_at IS NULL AND d.kind = 'decision' AND @served_d@
             GROUP BY p
         UNION ALL
             SELECT 'formation', p, NULL, count(*)
             FROM decisions d, unnest(d.formation_paths) p
-            WHERE d.deleted_at IS NULL AND d.kind = 'decision'
+            WHERE d.deleted_at IS NULL AND d.kind = 'decision' AND @served_d@
             GROUP BY p
         UNION ALL
             SELECT 'legal_domain', legal_domain_uid, NULL, count(*)
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND legal_domain_uid IS NOT NULL
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@ AND legal_domain_uid IS NOT NULL
             GROUP BY legal_domain_uid
         UNION ALL
             SELECT 'solution', solution_uid, NULL, count(*)
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND solution_uid IS NOT NULL
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@ AND solution_uid IS NOT NULL
             GROUP BY solution_uid
         UNION ALL
             SELECT 'year', extract(year FROM date_lecture)::int::text, NULL, count(*)
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND date_lecture IS NOT NULL
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@ AND date_lecture IS NOT NULL
             GROUP BY 2
         UNION ALL
             SELECT 'publication_codes',
                    array_to_string(publication_codes, ','), NULL, count(*)
-            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND publication_codes <> '{}'
+            FROM decisions WHERE deleted_at IS NULL AND kind = 'decision' AND @served@ AND publication_codes <> '{}'
             GROUP BY 2
         UNION ALL
             SELECT 'legal_text_total', '', NULL, count(*) FROM legal_text
@@ -91,6 +91,18 @@ const REBUILD_TAIL: &str = r#"
     SET n = excluded.n
     WHERE corpus_counts.n <> excluded.n
 "#;
+
+/// [`REBUILD_TAIL`] counting no held decision, whatever this process serves.
+fn rebuild_tail() -> String {
+    let held = crate::held::HELD_SEATS;
+    REBUILD_TAIL
+        .replace("@served_d@", &crate::held::served_in("d.seat_paths", held))
+        .replace("@served@", &crate::held::served_in("seat_paths", held))
+        .replace(
+            "@held_bm25@",
+            &crate::held::bm25_in(held).map_or(String::new(), |q| format!(", {q}")),
+        )
+}
 
 impl DecisionRepository<'_> {
     /// The three home-page totals, read in one go. Migration 0275 seeds the two
@@ -134,7 +146,8 @@ impl DecisionRepository<'_> {
                     "WITH art_ids AS (
                         SELECT a.text_uid, a.num_key FROM legal_article a
                          WHERE {valid_a} AND {norm_a} AND a.num <> ''
-                         GROUP BY 1, 2){REBUILD_TAIL}"
+                         GROUP BY 1, 2){tail}",
+                    tail = rebuild_tail()
                 ),
                 &[],
             )

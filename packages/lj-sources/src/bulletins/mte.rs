@@ -38,7 +38,8 @@ pub fn parse_listing(html: &str) -> Vec<BulletinNotice> {
                 .expect("valid regex"),
             Regex::new(r#"(?s)<span class="(NUMERO-NOR|TYPE|DATE_SIGNATURE|DATE_PARUTION)">(.*?)</span>"#)
                 .expect("valid regex"),
-            Regex::new(r#"(?s)href="(documents/[^";"]+)[^"]*"[^>]*>\s*([^<]*)</a>"#).expect("valid regex"),
+            Regex::new(r#"(?s)href="(documents/[^"]+?)(?:;jsessionid=[^"]*)?"[^>]*>\s*([^<]*)</a>"#)
+                .expect("valid regex"),
             Regex::new(r#"href="https?://(?:www\.)?(?:circulaire\.)?legifrance\.gouv\.fr/[^"]*?(?:[?&](?:amp;)?r=|/circulaire/id/)(\d+)"#)
                 .expect("valid regex"),
         ]
@@ -83,7 +84,7 @@ pub fn parse_listing(html: &str) -> Vec<BulletinNotice> {
                 .iter()
                 .find(|d| d[2].contains("principal"))
                 .or(docs.first())
-                .map(|d| format!("{BASE_URL}/{}", &d[1]));
+                .map(|d| format!("{BASE_URL}/{}", decode_entities(&d[1])));
             notice.doctrine = matches!(
                 notice.kind.as_str(),
                 "Circulaire" | "Instruction" | "Note" | "Directive"
@@ -124,9 +125,11 @@ mod tests {
                principal</a>
             <a class="TITRE LIEN" href="notice?id=Bulletinofficiel-0034750"><span>Instruction du 1er octobre 2020</span></a>
             <span class="TYPE">Instruction</span>
-            <a class="notice-lien" href="http://circulaire.legifrance.gouv.fr/index.php?action=afficherCirculaire&amp;hit=1&amp;r=44752"> Lien</a>"#;
+            <a class="notice-lien" href="http://circulaire.legifrance.gouv.fr/index.php?action=afficherCirculaire&amp;hit=1&amp;r=44752"> Lien</a>
+            <a class="TITRE LIEN" href="notice?id=Bulletinofficiel-0032139"><span>Arrêté du 25 novembre 2021</span></a>
+            <a class="notice-lien" href="documents/Bulletinofficiel-0032139/TREL2135256A_carte_d&#39;assemblage.pdf;jsessionid=DB48"> Document1 [TREL2135256A_carte_d&#39;assemblage.pdf]</a>"#;
         let notices = parse_listing(html);
-        assert_eq!(notices.len(), 2);
+        assert_eq!(notices.len(), 3);
         let n = &notices[0];
         assert_eq!(n.text_uid(), "bo_mte_0034749");
         assert_eq!(n.nor.as_deref(), Some("TRAT2533039C"));
@@ -144,5 +147,9 @@ mod tests {
         assert_eq!(notices[1].nor, None);
         assert_eq!(notices[1].body_url, None);
         assert_eq!(notices[1].legifrance_uid.as_deref(), Some("cir_44752"));
+        assert_eq!(
+            notices[2].body_url.as_deref(),
+            Some("https://www.bulletin-officiel.developpement-durable.gouv.fr/documents/Bulletinofficiel-0032139/TREL2135256A_carte_d'assemblage.pdf")
+        );
     }
 }

@@ -293,7 +293,7 @@ pub async fn sync_jort(a: JortArgs) -> Result<()> {
             None => return Ok(()),
         },
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JortClient::new(&settings.egress_proxy)?;
     let only: HashSet<&str> = a.only.iter().map(String::as_str).collect();
     let mut issues: Vec<JortIssue> = once_per_file(client.issues(edition.language).await?)

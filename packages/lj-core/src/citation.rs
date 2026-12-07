@@ -219,8 +219,9 @@ const DESIGNATING_WORDS: &[&str] = &[
     "vs",
 ];
 
-/// The words a name must hold, and whether the query writes a court or a
-/// designating word. A seat counts unless a court is named: « Cassis de Dijon ».
+/// The words a name must hold, and whether the query names a court or writes a
+/// designating word; a lone court word names none, « contrat administratif ». A
+/// seat counts unless a court is named: « Cassis de Dijon ».
 pub fn distinctive_words<'a>(words: &[&'a str], seats: &HashSet<String>) -> (Vec<&'a str>, bool) {
     let (court, rest) = match strip_court(words) {
         Some((_, rest)) => (true, rest),
@@ -228,10 +229,7 @@ pub fn distinctive_words<'a>(words: &[&'a str], seats: &HashSet<String>) -> (Vec
     };
     let no_seat = HashSet::new();
     let seats = if court { seats } else { &no_seat };
-    let designates = court
-        || rest
-            .iter()
-            .any(|w| COURT_WORDS.contains(w) || DESIGNATING_WORDS.contains(w));
+    let designates = court || rest.iter().any(|w| DESIGNATING_WORDS.contains(w));
     let distinctive = rest
         .into_iter()
         .filter(|w| !w.is_empty() && !is_citation_word(w, seats))
@@ -482,6 +480,11 @@ mod tests {
             (
                 "Danthony consultation irrégulière",
                 vec!["danthony", "consultation", "irreguliere"],
+                false,
+            ),
+            (
+                "contrat administratif clause exonératoire",
+                vec!["contrat", "clause", "exoneratoire"],
                 false,
             ),
         ] {

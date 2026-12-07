@@ -235,26 +235,6 @@ impl DecisionRepository<'_> {
         Ok(resolved)
     }
 
-    /// (Ré)écrit les citations de jurisprudence d'un TEXTE du référentiel : DELETE +
-    /// COPY au grain `owner_text_uid` (corps + tous ses articles d'un coup —
-    /// l'extraction passe le texte entier). Les lignes repartent pendantes ; la
-    /// résolution se lance en fin de passe
-    /// ([`Self::resolve_pending_text_case_citations`]). Idempotent.
-    pub async fn replace_text_case_citations(
-        &self,
-        owner_text_uid: &str,
-        rows: &[super::types::TextCaseCitationRow],
-    ) -> Result<()> {
-        self.conn
-            .execute(
-                "DELETE FROM text_case_citation WHERE owner_text_uid = $1",
-                &[&owner_text_uid],
-            )
-            .await?;
-        let rows: Vec<_> = rows.iter().map(|r| (owner_text_uid, r)).collect();
-        self.copy_text_case_citations(&rows).await
-    }
-
     /// COPY of `text_case_citation` rows, each beside its owner `text_uid`.
     pub(super) async fn copy_text_case_citations(
         &self,
@@ -398,11 +378,12 @@ impl DecisionRepository<'_> {
                             d.publication_codes, {summary}, count(*) OVER (), \
                             d.jurisdiction_code, {bounds} AS summary_bounds \
                      FROM citantes ci \
-                     JOIN decisions d ON d.id = ci.id AND d.deleted_at IS NULL \
+                     JOIN decisions d ON d.id = ci.id AND d.deleted_at IS NULL AND {served} \
                      LEFT JOIN jurisdiction j ON j.code = d.jurisdiction_code \
                      WHERE NOT (d.id = ANY($2)) \
                      ORDER BY {rank}, d.date_lecture::text DESC NULLS LAST, d.id \
                      LIMIT $3",
+                    served = crate::held::served("d.seat_paths"),
                     summary = super::pick::summary("d", "$4"),
                     bounds = super::pick::summary_bounds("d", "$4")
                 ),

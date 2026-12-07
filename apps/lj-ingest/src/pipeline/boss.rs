@@ -32,8 +32,8 @@ struct Rubric {
 pub async fn sync_boss(dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let client = BulletinClient::new(
-        (!settings.page_gateway.is_empty()).then(|| settings.page_gateway.clone()),
-        (!settings.egress_proxy.is_empty()).then(|| settings.egress_proxy.clone()),
+        settings.fetch_service.clone(),
+        &settings.egress_proxy,
         settings.cache_dir(),
     )?;
     let versions_dir = settings.cache_dir().join("boss").join("versions");

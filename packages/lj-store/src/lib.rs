@@ -4,5 +4,6 @@
 //! [`repository::DecisionRepository`].
 
 pub mod error;
+pub mod held;
 pub mod migrator;
 pub mod repository;

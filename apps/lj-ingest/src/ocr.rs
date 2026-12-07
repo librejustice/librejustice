@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use bytes::Bytes;
 use lj_bucket::Bucket;
 use lj_llm::mistral::{ocr_layout_with_retry, MistralClient, MistralError};
 use lj_store::repository::DecisionRepository;
@@ -23,6 +24,7 @@ const PAGES_PER_MINUTE: usize = 50;
 /// Pages sent in one call, so that a call never outgrows the minute.
 pub const BATCH: usize = 16;
 const THROTTLE_WAITS: usize = 3;
+const PDF: &str = "application/pdf";
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// What the OCR writes on a stamp or a blank, and no French page holds.
@@ -356,7 +358,7 @@ impl Ocr {
     /// The pool's keys whose tenant starts with `prefix`, `None` when it holds none.
     pub async fn tenants(repo: &DecisionRepository<'_>, prefix: &str) -> Result<Option<Self>> {
         let mut keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for credential in repo.credentials("mistral-vibe").await? {
+        for credential in repo.credentials("mistral-ocr").await? {
             if !credential.tenant.starts_with(prefix) {
                 continue;
             }
@@ -447,6 +449,50 @@ impl Ocr {
         Ok(())
     }
 
+    /// Mistral's answer for each page of `numbers`, `None` for a page the OCR invented on twice
+    /// or one holding an image too large for it, found by reading alone each page of its batch.
+    pub async fn read_pages(
+        &self,
+        pdf: &Bytes,
+        numbers: &[u32],
+        url: &str,
+        share: f64,
+    ) -> Result<Vec<Option<Value>>> {
+        let too_large = |e: &anyhow::Error| {
+            matches!(
+                e.downcast_ref::<MistralError>(),
+                Some(MistralError::ImageTooLarge)
+            )
+        };
+        let subset = pages_of(pdf, numbers, url).await?;
+        match self
+            .layout_pages_above(&subset, numbers.len(), url, share)
+            .await
+        {
+            Ok(answers) => Ok(answers.into_iter().map(Result::ok).collect()),
+            Err(e) if too_large(&e) => {
+                let mut answers = Vec::with_capacity(numbers.len());
+                for &n in numbers {
+                    let one = pages_of(pdf, &[n], url).await?;
+                    answers.push(match self.layout_pages_above(&one, 1, url, share).await {
+                        Ok(mut answer) => answer.pop().and_then(Result::ok),
+                        Err(e) if too_large(&e) => {
+                            tracing::warn!(
+                                url,
+                                page = n,
+                                "ocr: an image too large for the OCR, page left empty"
+                            );
+                            None
+                        }
+                        Err(e) => return Err(e),
+                    });
+                }
+                Ok(answers)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// The pages of `pdf` as the OCR returns them, each with its blocks and their boxes. A page
     /// the OCR [`invented`] on is read once more, then refused as [`Invented`].
     pub async fn layout(&self, pdf: &[u8], pages: usize, label: &str) -> Result<Vec<Value>> {
@@ -510,7 +556,7 @@ impl Ocr {
         pages: usize,
         label: &str,
     ) -> Result<Vec<Result<Value, Invented>>> {
-        let read = self.read(pdf, pages, label).await?;
+        let read = self.read(pdf, PDF, pages, label).await?;
         if read.len() != pages {
             bail!("ocr {label}: {} pages read for {pages}", read.len());
         }
@@ -534,7 +580,7 @@ impl Ocr {
                 .await
                 .map_err(|e| anyhow!("pages task: {e}"))??
         };
-        let reread = self.read(&subset, again.len(), label).await?;
+        let reread = self.read(&subset, PDF, again.len(), label).await?;
         if reread.len() != again.len() {
             bail!(
                 "ocr {label}: {} pages read again for {}",
@@ -556,7 +602,8 @@ impl Ocr {
 
     async fn read(
         &self,
-        pdf: &[u8],
+        file: &[u8],
+        media_type: &str,
         pages: usize,
         label: &str,
     ) -> Result<Vec<Value>, MistralError> {
@@ -565,7 +612,7 @@ impl Ocr {
             let Some(account) = self.admit(pages).await else {
                 return Err(MistralError::Status(402));
             };
-            match ocr_layout_with_retry(&account.client, pdf, label).await {
+            match ocr_layout_with_retry(&account.client, file, media_type, label).await {
                 Ok(read) => {
                     tracing::info!(label, pages = read.len(), "ocr: pages read");
                     return Ok(read);
@@ -582,6 +629,23 @@ impl Ocr {
                 other => return other,
             }
         }
+    }
+
+    /// The page a PNG image shows as the OCR returns it, `None` when the OCR [`invented`] on it.
+    pub async fn image(&self, png: &[u8], label: &str) -> Result<Option<Value>> {
+        let page = self
+            .read(png, "image/png", 1, label)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("ocr {label}: no page read"))?;
+        Ok(match invented_page(&page) {
+            Some(why) => {
+                tracing::warn!(label, why, "ocr: invented on a page, left out");
+                None
+            }
+            None => Some(page),
+        })
     }
 
     /// The [`text`] of the whole of `pdf`.
@@ -661,10 +725,7 @@ impl Ocr {
             }
         }
         if refused.is_empty() {
-            keep(bucket, key, &pages).await?;
-            for n in on_bucket {
-                bucket.delete(&page_key(stem, n)).await?;
-            }
+            keep_whole(bucket, key, &pages, on_bucket).await?;
         } else {
             tracing::warn!(label, refused = ?refused, "ocr: pages invented on twice, the document kept without them");
         }
@@ -781,6 +842,21 @@ fn field<'a>(stream: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(&rest[..end])
 }
 
+/// Keeps `pages` as the whole answer at `key`, then drops its pages `apart` kept beside it.
+pub async fn keep_whole(
+    bucket: &Bucket,
+    key: &str,
+    pages: &[Value],
+    apart: impl IntoIterator<Item = u32>,
+) -> Result<()> {
+    keep(bucket, key, &pages).await?;
+    let stem = key.trim_end_matches(".json.zst");
+    for n in apart {
+        bucket.delete(&page_key(stem, n)).await?;
+    }
+    Ok(())
+}
+
 /// Page `page` of the answer at `<stem>.json.zst`, kept apart until the whole answer is.
 pub fn page_key(stem: &str, page: u32) -> String {
     format!("{stem}/{page}.json.zst")
@@ -865,6 +941,14 @@ pub fn markdown(page: &Value) -> String {
         }
     }
     text
+}
+
+async fn pages_of(pdf: &Bytes, numbers: &[u32], url: &str) -> Result<Vec<u8>> {
+    let (pdf, numbers) = (pdf.clone(), numbers.to_vec());
+    tokio::task::spawn_blocking(move || lj_sources::pdf::pages_extract(&pdf, &numbers))
+        .await
+        .map_err(|e| anyhow!("pages task: {e}"))?
+        .map_err(|e| anyhow!("pages_extract {url}: {e}"))
 }
 
 #[cfg(test)]

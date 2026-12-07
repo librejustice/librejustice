@@ -233,15 +233,15 @@ impl DecisionRepository<'_> {
 
     /// The espece leg: top-k neighbours of the edge chunks' embeddings (first and
     /// last, max-pooled per decision) among the decisions in `seats`, overfetched to
-    /// absorb the exclusions. Exact under [`ESPECE_EXACT_MAX_DECISIONS`], ANN under
-    /// `probes` above.
-    #[tracing::instrument(name = "db.similar_espece_knn", skip(self, seats), fields(db.system = "postgresql"))]
+    /// absorb the exclusions. Exact under [`ESPECE_EXACT_MAX_DECISIONS`], above it
+    /// the union of the vector indexes of `arms`, the seats of `seats` that have one.
+    #[tracing::instrument(name = "db.similar_espece_knn", skip(self, seats, arms), fields(db.system = "postgresql"))]
     pub async fn similar_espece_knn(
         &self,
         source_id: i64,
         seats: &[String],
+        arms: &[String],
         limit: usize,
-        probes: u32,
     ) -> Result<Vec<i64>> {
         let scope_decisions: i64 = self
             .conn
@@ -252,20 +252,41 @@ impl DecisionRepository<'_> {
             )
             .await?
             .get(0);
-        // `+ 0` keeps the order off the vector index, whose scan would walk past the scope.
-        let (from, order) = if scope_decisions < ESPECE_EXACT_MAX_DECISIONS {
-            (
-                "decisions dn JOIN decision_chunks c ON c.decision_id = dn.id",
-                "(c.embedding <=> src.embedding) + 0",
-            )
-        } else {
-            (
-                "decision_chunks c JOIN decisions dn ON dn.id = c.decision_id",
-                "distance",
-            )
-        };
         let outer_limit = (limit as i64) * ESPECE_OVERFETCH_FACTOR;
         let inner_limit = (limit as i64) * SIMILAR_INNER_LIMIT_FACTOR;
+        let exact = scope_decisions < ESPECE_EXACT_MAX_DECISIONS;
+        let candidates = if exact {
+            // `+ 0` keeps the order off the vector index, whose scan would walk past the scope.
+            format!(
+                "SELECT c.decision_id, c.embedding <=> src.embedding AS distance
+                 FROM decisions dn JOIN decision_chunks c ON c.decision_id = dn.id
+                 WHERE c.embedding IS NOT NULL
+                   AND c.decision_id <> $1
+                   AND dn.seat_paths && $2::text[]
+                   AND dn.deleted_at IS NULL
+                 ORDER BY (c.embedding <=> src.embedding) + 0
+                 LIMIT {inner_limit}"
+            )
+        } else {
+            if arms.is_empty() {
+                return Ok(Vec::new());
+            }
+            let union: Vec<String> = arms
+                .iter()
+                .map(|seat| {
+                    super::chunks::vector_arm(
+                        seat,
+                        "c.decision_id, c.embedding <=> src.embedding AS distance",
+                        " AND c.decision_id <> $1",
+                        &inner_limit.to_string(),
+                    )
+                })
+                .collect();
+            format!(
+                "SELECT decision_id, distance FROM ({}) u ORDER BY distance LIMIT {inner_limit}",
+                union.join(" UNION ALL ")
+            )
+        };
         let query = format!(
             "{SOURCE_EMBEDDINGS},
             neighbors AS MATERIALIZED (
@@ -273,18 +294,7 @@ impl DecisionRepository<'_> {
                 cand.decision_id,
                 1 - cand.distance AS score
               FROM source src
-              JOIN LATERAL (
-                SELECT
-                  c.decision_id,
-                  c.embedding <=> src.embedding AS distance
-                FROM {from}
-                WHERE c.embedding IS NOT NULL
-                  AND c.decision_id <> $1
-                  AND dn.seat_paths && $2::text[]
-                  AND dn.deleted_at IS NULL
-                ORDER BY {order}
-                LIMIT {inner_limit}
-              ) cand ON TRUE
+              JOIN LATERAL ({candidates}) cand ON TRUE
             )
             SELECT n.decision_id
             FROM neighbors n
@@ -292,8 +302,11 @@ impl DecisionRepository<'_> {
             ORDER BY MAX(n.score) DESC, n.decision_id
             LIMIT {outer_limit}"
         );
-        self.similar_knn(&query, &[&source_id, &seats], probes)
-            .await
+        if exact {
+            self.similar_knn(&query, &[&source_id, &seats], None).await
+        } else {
+            self.similar_knn(&query, &[&source_id], None).await
+        }
     }
 
     /// The principe KNN leg: the same ANN over the notable decisions' passages,
@@ -327,20 +340,21 @@ impl DecisionRepository<'_> {
             LIMIT {limit}",
             notable = notable_array(),
         );
-        self.similar_knn(&query, &[&source_id], PRINCIPE_KNN_PROBES)
+        self.similar_knn(&query, &[&source_id], Some(PRINCIPE_KNN_PROBES))
             .await
     }
 
-    /// An ANN query (one `decision_id` column) under `SET LOCAL vchordrq.probes`.
+    /// An ANN query (one `decision_id` column), under `SET LOCAL vchordrq.probes` when given.
     async fn similar_knn(
         &self,
         query: &str,
         params: &[&(dyn ToSql + Sync)],
-        probes: u32,
+        probes: Option<u32>,
     ) -> Result<Vec<i64>> {
-        self.conn
-            .batch_execute(&format!("BEGIN; SET LOCAL vchordrq.probes = {probes}"))
-            .await?;
+        let probes = probes
+            .map(|p| format!("; SET LOCAL vchordrq.probes = {p}"))
+            .unwrap_or_default();
+        self.conn.batch_execute(&format!("BEGIN{probes}")).await?;
         let rows = self.conn.query(query, params).await;
         match &rows {
             Ok(_) => self.conn.batch_execute("COMMIT").await?,

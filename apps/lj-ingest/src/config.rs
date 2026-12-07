@@ -71,7 +71,8 @@ fn bucket_config() -> Result<Option<lj_bucket::Config>> {
     Ok(Some(lj_bucket::Config {
         endpoint,
         region: required("LIBREJUSTICE_S3_REGION")?,
-        bucket: required("LIBREJUSTICE_S3_BUCKET")?,
+        archive: required("LIBREJUSTICE_S3_ARCHIVE_BUCKET")?,
+        cache: required("LIBREJUSTICE_S3_CACHE_BUCKET")?,
         access_key_id: required("LIBREJUSTICE_S3_ACCESS_KEY_ID")?,
         secret_access_key: required("LIBREJUSTICE_S3_SECRET_ACCESS_KEY")?,
     }))
@@ -117,8 +118,9 @@ pub struct Settings {
     pub egress_proxy: String,
     /// An extra header sent with every Mistral OCR and rerank call, `None` when unset.
     pub mistral_call_tag: Option<lj_llm::mistral::CallTag>,
-    /// The page gateway's `http://` base, for the hosts read through it.
-    pub page_gateway: String,
+    /// The model a Mistral pool key is probed on.
+    pub mistral_probe_model: Option<String>,
+    pub fetch_service: lj_sources::fetch_service::FetchService,
     /// `None` when `LIBREJUSTICE_S3_ENDPOINT` is unset.
     pub bucket: Option<lj_bucket::Config>,
     /// The INPI account the RNE API logs in with.
@@ -175,7 +177,12 @@ impl Settings {
             mistral_call_tag: env_opt("LIBREJUSTICE_MISTRAL_CALL_TAG")
                 .map(|line| lj_llm::mistral::CallTag::parse(&line))
                 .transpose()?,
-            page_gateway: env_or("LIBREJUSTICE_PAGE_GATEWAY", ""),
+            mistral_probe_model: env_opt("LIBREJUSTICE_MISTRAL_PROBE_MODEL"),
+            fetch_service: lj_sources::fetch_service::FetchService::new(
+                &env_or("LIBREJUSTICE_FETCH_SERVICE", ""),
+                &env_or("LIBREJUSTICE_FETCH_SERVICE_HOSTS", ""),
+                &env_or("LIBREJUSTICE_FETCH_SERVICE_FILE_HOSTS", ""),
+            ),
             bucket: bucket_config()?,
             inpi_username: env_or("LIBREJUSTICE_INPI_USERNAME", ""),
             inpi_password: env_or("LIBREJUSTICE_INPI_PASSWORD", ""),
@@ -183,13 +190,20 @@ impl Settings {
         })
     }
 
-    /// The bucket the files no query reads live in.
-    pub fn bucket(&self) -> Result<lj_bucket::Bucket> {
-        let config = self
-            .bucket
+    /// The bucket of the files as their sources served them, and what was read from them.
+    pub fn archive(&self) -> Result<lj_bucket::Bucket> {
+        Ok(lj_bucket::Bucket::archive(self.bucket_config()?)?)
+    }
+
+    /// The bucket of what a source serves again: stagings, rollback rows, bulk stocks.
+    pub fn cache(&self) -> Result<lj_bucket::Bucket> {
+        Ok(lj_bucket::Bucket::cache(self.bucket_config()?)?)
+    }
+
+    fn bucket_config(&self) -> Result<&lj_bucket::Config> {
+        self.bucket
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("LIBREJUSTICE_S3_ENDPOINT is unset"))?;
-        Ok(lj_bucket::Bucket::new(config)?)
+            .ok_or_else(|| anyhow::anyhow!("LIBREJUSTICE_S3_ENDPOINT is unset"))
     }
 
     /// Chemins sous `state_dir` (`lj_sources::state_paths::StatePaths`).
@@ -314,7 +328,8 @@ mod tests {
             watchdog_secs: 60,
             egress_proxy: String::new(),
             mistral_call_tag: None,
-            page_gateway: String::new(),
+            mistral_probe_model: None,
+            fetch_service: Default::default(),
             bucket: None,
             inpi_username: String::new(),
             inpi_password: String::new(),

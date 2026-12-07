@@ -35,6 +35,7 @@ class MethodNotFound(Exception):
 class UnknownTool(Exception):
     pass
 
+
 def search_decisions(args):
     return "/api/search", [], args
 
@@ -45,6 +46,8 @@ def search_norms(args):
 
 def get_decision(args):
     url = args.get("url") or ""
+    if url[:5].lower() == "ecli:":
+        return f"/api/decision/{urllib.parse.quote(url, safe='')}", [], None
     _, sep, tail = url.rpartition("/decision/")
     key = tail.strip("/").rpartition("/")[2]
     if not sep or not key:

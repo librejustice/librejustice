@@ -756,14 +756,17 @@ impl DecisionRepository<'_> {
         let row = self
             .conn
             .query_one(
-                "SELECT count(DISTINCT x.decision_id), \
+                &format!(
+                    "SELECT count(DISTINCT x.decision_id), \
                         count(DISTINCT x.decision_id) FILTER (WHERE p.side = 'applicant'), \
                         count(DISTINCT x.decision_id) FILTER (WHERE p.side = 'defendant') \
                  FROM decision_actors x \
                  CROSS JOIN LATERAL public.lj_actor_rows(x.actors) p \
                  JOIN decisions d ON d.id = x.decision_id \
                  WHERE public.lj_actor_terms(x.actors) @> ARRAY['e|' || $1] \
-                   AND p.entity_uid = $1 AND d.deleted_at IS NULL",
+                   AND p.entity_uid = $1 AND d.deleted_at IS NULL AND {served}",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&uid],
             )
             .await?;
@@ -779,15 +782,18 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT EXTRACT(YEAR FROM d.date_lecture)::int AS year, \
+                &format!(
+                    "SELECT EXTRACT(YEAR FROM d.date_lecture)::int AS year, \
                         count(DISTINCT x.decision_id) \
                  FROM decision_actors x \
                  CROSS JOIN LATERAL public.lj_actor_rows(x.actors) p \
                  JOIN decisions d ON d.id = x.decision_id \
                  WHERE public.lj_actor_terms(x.actors) @> ARRAY['e|' || $1] \
-                   AND p.entity_uid = $1 AND d.deleted_at IS NULL \
+                   AND p.entity_uid = $1 AND d.deleted_at IS NULL AND {served} \
                    AND d.date_lecture IS NOT NULL \
                  GROUP BY year ORDER BY year",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&uid],
             )
             .await?;
@@ -808,14 +814,17 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT d.jurisdiction_code, d.jurisdiction_type, count(DISTINCT x.decision_id) AS n \
+                &format!(
+                    "SELECT d.jurisdiction_code, d.jurisdiction_type, count(DISTINCT x.decision_id) AS n \
                  FROM decision_actors x \
                  CROSS JOIN LATERAL public.lj_actor_rows(x.actors) p \
                  JOIN decisions d ON d.id = x.decision_id \
                  WHERE public.lj_actor_terms(x.actors) @> ARRAY['e|' || $1] \
-                   AND p.entity_uid = $1 AND d.deleted_at IS NULL \
+                   AND p.entity_uid = $1 AND d.deleted_at IS NULL AND {served} \
                  GROUP BY d.jurisdiction_code, d.jurisdiction_type \
                  ORDER BY n DESC, d.jurisdiction_type",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&uid],
             )
             .await?;
@@ -842,12 +851,15 @@ impl DecisionRepository<'_> {
         let total: i64 = self
             .conn
             .query_one(
-                "SELECT count(DISTINCT x.decision_id) \
+                &format!(
+                    "SELECT count(DISTINCT x.decision_id) \
                  FROM decision_actors x \
                  CROSS JOIN LATERAL public.lj_actor_rows(x.actors) p \
                  JOIN decisions d ON d.id = x.decision_id \
                  WHERE public.lj_actor_terms(x.actors) @> ARRAY['e|' || $1] \
-                   AND p.entity_uid = $1 AND d.deleted_at IS NULL",
+                   AND p.entity_uid = $1 AND d.deleted_at IS NULL AND {served}",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&uid],
             )
             .await?
@@ -856,7 +868,8 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT pr.decision_id, pr.quality, pr.side \
+                &format!(
+                    "SELECT pr.decision_id, pr.quality, pr.side \
                  FROM ( \
                      SELECT DISTINCT ON (x.decision_id) x.decision_id, a.quality, a.side \
                      FROM decision_actors x \
@@ -868,9 +881,11 @@ impl DecisionRepository<'_> {
                                       WHEN 'counsel_name' THEN 2 ELSE 3 END, a.ord \
                  ) pr \
                  JOIN decisions d ON d.id = pr.decision_id \
-                 WHERE d.deleted_at IS NULL \
+                 WHERE d.deleted_at IS NULL AND {served} \
                  ORDER BY d.date_lecture DESC NULLS LAST, d.public_id \
                  LIMIT $2 OFFSET $3",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&uid, &limit, &offset],
             )
             .await?;
@@ -896,7 +911,10 @@ impl DecisionRepository<'_> {
         let exists = self
             .conn
             .query_opt(
-                "SELECT 1 FROM decisions WHERE public_id = $1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT 1 FROM decisions WHERE public_id = $1 AND deleted_at IS NULL AND {}",
+                    crate::held::served("seat_paths")
+                ),
                 &[&public_id],
             )
             .await?;
@@ -956,7 +974,8 @@ impl DecisionRepository<'_> {
             let n = self
                 .conn
                 .execute(
-                    "WITH touched AS ( \
+                    &format!(
+                        "WITH touched AS ( \
                          SELECT DISTINCT a.entity_uid AS uid \
                          FROM decision_actors x \
                          CROSS JOIN LATERAL public.lj_actor_rows(x.actors) a \
@@ -966,7 +985,7 @@ impl DecisionRepository<'_> {
                              SELECT count(*) FROM decision_actors x \
                              JOIN decisions d ON d.id = x.decision_id \
                              WHERE public.lj_actor_terms(x.actors) @> ARRAY['e|' || t.uid] \
-                               AND d.deleted_at IS NULL \
+                               AND d.deleted_at IS NULL AND {served} \
                          ) AS n \
                          FROM touched t \
                      ) \
@@ -974,6 +993,8 @@ impl DecisionRepository<'_> {
                      SET decision_count = cnt.n \
                      FROM cnt \
                      WHERE e.uid = cnt.uid AND e.decision_count <> cnt.n",
+                        served = crate::held::served_in("d.seat_paths", crate::held::HELD_SEATS)
+                    ),
                     &[&decision_ids],
                 )
                 .await?;
@@ -1000,12 +1021,12 @@ impl DecisionRepository<'_> {
                 .batch_execute("SET LOCAL statement_timeout = 0")
                 .await?;
             self.conn
-                .batch_execute(
+                .batch_execute(&format!(
                     "CREATE TEMP TABLE lj_annuaire_counts ON COMMIT DROP AS \
                      SELECT a.entity_uid AS uid, count(DISTINCT a.decision_id) AS n \
                      FROM decision_actor a \
                      JOIN decisions d ON d.id = a.decision_id \
-                     WHERE a.entity_uid IS NOT NULL AND d.deleted_at IS NULL \
+                     WHERE a.entity_uid IS NOT NULL AND d.deleted_at IS NULL AND {served} \
                      GROUP BY a.entity_uid; \
                      ANALYZE lj_annuaire_counts; \
                      UPDATE entity e SET decision_count = c.n \
@@ -1014,7 +1035,8 @@ impl DecisionRepository<'_> {
                      UPDATE entity e SET decision_count = 0 \
                      WHERE e.decision_count > 0 \
                        AND NOT EXISTS (SELECT 1 FROM lj_annuaire_counts c WHERE c.uid = e.uid)",
-                )
+                    served = crate::held::served_in("d.seat_paths", crate::held::HELD_SEATS)
+                ))
                 .await?;
             self.conn
                 .batch_execute("TRUNCATE annuaire_registre")
@@ -1121,6 +1143,20 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
+    /// The uids of up to `limit` companies whose name, folded, is `folded`.
+    pub async fn companies_named(&self, folded: &str, limit: i64) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT uid FROM entity \
+                 WHERE lj_fold(denomination) = $1 AND category = 'entreprises' \
+                 LIMIT $2",
+                &[&folded, &limit],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
     /// The entity of `uid`, under the same restrictions as [`Self::entity_search`].
     pub async fn entity_by_uid(
         &self,
@@ -1216,18 +1252,21 @@ impl DecisionRepository<'_> {
             let rows = self
                 .conn
                 .query(
-                    "
+                    &format!(
+                        "
                     SELECT split_part(e.uid, ':', 1) AS namespace,
                            substr(e.uid, strpos(e.uid, ':') + 1) AS local_id,
                            MAX(GREATEST(d.date_lecture, d.updated_at::date))::date
                                AS lastmod
                     FROM entity e
                     JOIN decision_actor p ON p.entity_uid = e.uid
-                    JOIN decisions d ON d.id = p.decision_id AND d.deleted_at IS NULL
+                    JOIN decisions d ON d.id = p.decision_id AND d.deleted_at IS NULL AND {served}
                     WHERE e.decision_count > 0 AND e.category <> 'avocats'
                     GROUP BY e.uid
                     ORDER BY e.uid
                     ",
+                        served = crate::held::served_in("d.seat_paths", crate::held::HELD_SEATS)
+                    ),
                     &[],
                 )
                 .await?;

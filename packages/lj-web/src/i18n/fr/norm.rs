@@ -163,6 +163,7 @@ pub const NORM: NormUi = NormUi {
     fact_nature: "Nature",
     fact_issuer: "Émetteur",
     in_force_text: "Le texte en vigueur : ",
+    printed_decision: "La décision : ",
     see_official: "Voir la publication officielle",
     fact_authors: "Auteurs",
     fact_fate: "Sort",

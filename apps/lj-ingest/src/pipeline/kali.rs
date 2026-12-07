@@ -429,6 +429,7 @@ pub async fn sync_kali() -> Result<()> {
         None,
     )
     .map_err(|e| anyhow!("sync_dila kali: {e}"))?;
+    super::dila_cache::stash(&settings, lj_sources::dila::DilaFond::Kali).await?;
 
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 4).map_err(|e| anyhow!("build_pool: {e}"))?;
@@ -618,12 +619,8 @@ async fn requalifier_recueils(
     if cibles.is_empty() {
         return Ok(0);
     }
-    let tarballs = lj_sources::dila::cached_dila_tarballs(
-        &settings.cache_dir(),
-        lj_sources::dila::DilaFond::Kali,
-    )
-    .map_err(|e| anyhow!("cached_dila_tarballs kali: {e}"))?;
-    let mut etats = lire_recueils(&tarballs, &cibles).await?;
+    let replay = super::dila_cache::replay(settings, lj_sources::dila::DilaFond::Kali).await?;
+    let mut etats = lire_recueils(&replay.paths, &cibles).await?;
 
     let (mut recueils, mut requalifies, mut porteuses, mut ecrits, mut incomplets) =
         (0usize, 0u64, 0u64, 0u64, 0usize);

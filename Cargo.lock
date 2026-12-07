@@ -3570,6 +3570,9 @@ dependencies = [
  "lj-workspace-hack",
  "object_store",
  "percent-encoding",
+ "quick-xml",
+ "reqwest",
+ "tokio",
  "zstd",
 ]
 
@@ -3728,6 +3731,7 @@ dependencies = [
  "lj-chunk",
  "lj-core",
  "lj-derive",
+ "lj-draw",
  "lj-dtos",
  "lj-extract",
  "lj-extract-rows",
@@ -3750,11 +3754,13 @@ dependencies = [
  "lj-vocab",
  "lj-workspace-hack",
  "opentelemetry",
+ "png",
  "rayon",
  "regex",
  "reqwest",
  "reqwest-middleware",
  "reqwest-tracing",
+ "resvg",
  "serde",
  "serde_json",
  "tokio",
@@ -3847,11 +3853,13 @@ dependencies = [
  "jiff",
  "lj-core",
  "lj-fold",
+ "lj-summary",
  "lj-vocab",
  "quick-xml",
  "regex",
  "serde_json",
  "unicode-normalization",
+ "xxhash-rust",
 ]
 
 [[package]]

@@ -50,6 +50,9 @@ pub async fn reextract_fields(
     if ids.is_empty() {
         return Ok(());
     }
+    // Built before the workers connect: the build holds this task for minutes, and the server
+    // closes a connection left unauthenticated past `authentication_timeout` (60 s).
+    super::extract_ctx(&pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?).await?;
 
     let started = Instant::now();
     let processed = Arc::new(AtomicUsize::new(0));

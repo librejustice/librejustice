@@ -49,9 +49,10 @@ impl DecisionRepository<'_> {
                 &format!(
                     "SELECT t.decision_id, t.full_text FROM decision_text t
                      WHERE t.decision_id > $1 AND t.decision_id % $2 = 0
-                       AND t.deleted_at IS NULL AND {read}
+                       AND t.deleted_at IS NULL AND {read} AND {served}
                      ORDER BY t.decision_id LIMIT $3",
-                    read = super::pick::read("t")
+                    read = super::pick::read("t"),
+                    served = crate::held::served_in("t.seat_paths", crate::held::HELD_SEATS)
                 ),
                 &[&after_id, &modulo, &limit],
             )

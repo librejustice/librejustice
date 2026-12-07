@@ -163,6 +163,7 @@ pub const NORM: NormUi = NormUi {
     fact_nature: "Soort",
     fact_issuer: "Uitgevaardigd door",
     in_force_text: "De geldende tekst: ",
+    printed_decision: "De beslissing: ",
     see_official: "De officiële bekendmaking bekijken",
     fact_authors: "Indieners",
     fact_fate: "Uitkomst",

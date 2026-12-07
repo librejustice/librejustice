@@ -15,6 +15,7 @@ pub enum LocalActLock {
     List,
     Fetch,
     Place,
+    Ocr,
 }
 
 impl LocalActLock {
@@ -24,6 +25,7 @@ impl LocalActLock {
             Self::List => 0x6c6a_5f61_6374_5f6c,     // « lj_act_l »
             Self::Fetch => 0x6c6a_5f61_6374_5f66,    // « lj_act_f »
             Self::Place => 0x6c6a_5f61_6374_5f70,    // « lj_act_p »
+            Self::Ocr => 0x6c6a_5f61_6374_5f6f,      // « lj_act_o »
         }
     }
 }
@@ -66,6 +68,16 @@ pub struct LocalActListed {
 pub struct LocalActQueued {
     pub id: i64,
     pub url: String,
+}
+
+/// A read act whose scanned pages the OCR reads.
+pub struct LocalActScanned {
+    pub id: i64,
+    pub url: String,
+    pub pdf_checksum: i64,
+    pub page_count: i32,
+    /// The numbers of the pages awaiting the OCR, from 1.
+    pub ocr_pages: Vec<i32>,
 }
 
 /// An act whose PDF was read.
@@ -291,6 +303,36 @@ impl DecisionRepository<'_> {
             .collect())
     }
 
+    /// The acts awaiting the OCR, newest first, through the BM25 index.
+    #[tracing::instrument(name = "db.local_act_ocr_queue", skip(self), fields(db.system = "postgresql"))]
+    pub async fn local_act_ocr_queue(&self, limit: i64) -> Result<Vec<LocalActScanned>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT id, url, pdf_checksum, page_count, ocr_pages FROM local_act \
+                 WHERE state @@@ pdb.term_set(ARRAY['ocr']) \
+                 ORDER BY act_date DESC NULLS LAST, id DESC LIMIT $1",
+                &[&limit],
+            )
+            .await?;
+        rows.iter().map(scanned).collect()
+    }
+
+    /// The acts `ids` that hold a PDF, every page of each awaiting the OCR.
+    #[tracing::instrument(name = "db.local_act_scanned", skip(self, ids), fields(db.system = "postgresql", ids = ids.len()))]
+    pub async fn local_act_scanned(&self, ids: &[i64]) -> Result<Vec<LocalActScanned>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT id, url, pdf_checksum, page_count, \
+                   ARRAY(SELECT generate_series(1, page_count)) FROM local_act \
+                 WHERE id = ANY($1) AND state IN ('read', 'ocr') AND pdf_checksum IS NOT NULL",
+                &[&ids],
+            )
+            .await?;
+        rows.iter().map(scanned).collect()
+    }
+
     #[tracing::instrument(name = "db.local_act_read", skip(self, r), fields(db.system = "postgresql", id = r.id))]
     pub async fn local_act_read(&self, r: &LocalActRead<'_>) -> Result<()> {
         self.conn
@@ -434,4 +476,14 @@ impl DecisionRepository<'_> {
             .await?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
+}
+
+fn scanned(r: &tokio_postgres::Row) -> Result<LocalActScanned> {
+    Ok(LocalActScanned {
+        id: r.try_get(0)?,
+        url: r.try_get(1)?,
+        pdf_checksum: r.try_get(2)?,
+        page_count: r.try_get(3)?,
+        ocr_pages: r.try_get(4)?,
+    })
 }

@@ -197,7 +197,7 @@ struct Loader {
 impl Loader {
     async fn new(settings: &Settings, conn: &Connection) -> Result<Self> {
         Ok(Self {
-            bucket: settings.bucket()?,
+            bucket: settings.archive()?,
             ocr: Ocr::from_pool(&DecisionRepository::new(conn)).await?,
             places: HashMap::new(),
             counts: IngestCounts::default(),

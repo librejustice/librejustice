@@ -24,8 +24,9 @@ impl JoTgClient {
         })
     }
 
-    /// Every published issue, newest first, each with the ten first acts its index names.
-    pub async fn issues(&self) -> Result<Vec<JoTgIssue>> {
+    /// The published issues of `oldest` and later, newest first, each with the ten first acts its
+    /// index names: the listing is read down to its first page reaching an older year.
+    pub async fn issues(&self, oldest: i32) -> Result<Vec<JoTgIssue>> {
         let mut out: Vec<JoTgIssue> = Vec::new();
         loop {
             let url = format!(
@@ -36,7 +37,9 @@ impl JoTgClient {
                 .map_err(|e| SourceError::Invalid(format!("{url}: {e}")))?;
             let read = listing.issues.len();
             out.extend(listing.issues);
-            if read == 0 || out.len() >= listing.total {
+            let past = out.last().is_some_and(|i| i.year() < oldest);
+            if read == 0 || past || out.len() >= listing.total {
+                out.retain(|i| i.year() >= oldest);
                 return Ok(out);
             }
         }

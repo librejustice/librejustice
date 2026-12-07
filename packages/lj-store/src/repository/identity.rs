@@ -34,6 +34,11 @@ const DAY_TEXT_DISTINCT_CONTAINMENT: f64 = 0.3;
 /// Measured on the African Court's five pairs at one address: 1.0 for the two it posted twice,
 /// 0.29 at most for the others.
 pub const SOURCE_TWIN_CONTAINMENT: f64 = 0.8;
+/// The sources that post one decision twice, whose second post joins the first one's decision at
+/// its address when its text is held there: of the Revue générale du droit's 78 such pairs, 77
+/// reach 0.8 against that decision's text, and the 78th, 0.05, carries another decision's text.
+/// Two ministries' bulletins print the same rulings of the Conseil supérieur de l'éducation.
+const REPOSTING_SOURCES: [&str; 2] = ["rgd", "bulletin"];
 
 /// The Djibouti Council's two publishers, which date and number one ruling each their own way.
 const COUNCIL_PUBLISHERS: [&str; 2] = ["journalofficiel-dj", "cc-dj"];
@@ -683,7 +688,8 @@ impl DecisionRepository<'_> {
     /// The decisions at the address of a record (same court, same date, a
     /// docket in common), told apart by
     /// [`lj_core::identity::choose`]. A decision already holding a provenance of
-    /// the incoming source is never a target.
+    /// the incoming source is a target only for a [`REPOSTING_SOURCES`] record whose text it
+    /// holds.
     #[tracing::instrument(name = "db.resolve_identity", skip_all, fields(db.system = "postgresql", uid = %decision.source_uid))]
     async fn resolve_identity(
         &self,
@@ -775,6 +781,16 @@ impl DecisionRepository<'_> {
                 }
             }
             Choice::Neither => {}
+        }
+        if REPOSTING_SOURCES.contains(&source) {
+            if let Some((c, id)) = self
+                .best_containment(&decision.texte_integral_clean, &held_by_source)
+                .await?
+            {
+                if c >= SOURCE_TWIN_CONTAINMENT {
+                    return Ok(Identity::Attach(id));
+                }
+            }
         }
         if !is_dila_judicial(source) || held_by_source.is_empty() {
             return self
@@ -950,6 +966,121 @@ impl DecisionRepository<'_> {
             }
         }
         Ok(best)
+    }
+
+    /// The share of `loser`'s text held in `keeper`'s, when both are live and share court, day
+    /// and, unless `by_day`, a docket key, and `loser` holds provenances of `source` alone.
+    #[tracing::instrument(name = "db.twin_containment", skip(self), fields(db.system = "postgresql"))]
+    pub async fn twin_containment(
+        &self,
+        keeper: i64,
+        loser: i64,
+        source: &str,
+        by_day: bool,
+    ) -> Result<Option<f64>> {
+        let at_address = self
+            .conn
+            .query_opt(
+                "SELECT 1 FROM decisions k JOIN decisions l ON l.id = $2 \
+                 WHERE k.id = $1 AND k.id <> l.id AND k.deleted_at IS NULL AND l.deleted_at IS NULL \
+                   AND k.jurisdiction_code = l.jurisdiction_code AND k.date_lecture = l.date_lecture \
+                   AND ($4 OR lj_docket_keys(k.docket_numbers) && lj_docket_keys(l.docket_numbers)) \
+                   AND EXISTS (SELECT 1 FROM decision_sources s \
+                               WHERE s.decision_id = l.id AND s.deleted_at IS NULL) \
+                   AND NOT EXISTS (SELECT 1 FROM decision_sources s \
+                                   WHERE s.decision_id = l.id AND s.deleted_at IS NULL AND s.source <> $3)",
+                &[&keeper, &loser, &source, &by_day],
+            )
+            .await?
+            .is_some();
+        if !at_address {
+            return Ok(None);
+        }
+        let texts: HashMap<i64, String> = self
+            .read_texts(&[keeper, loser])
+            .await?
+            .into_iter()
+            .collect();
+        Ok(match (texts.get(&keeper), texts.get(&loser)) {
+            (Some(k), Some(l)) => Some(text_containment(l, k)),
+            _ => None,
+        })
+    }
+
+    /// Whether `source_uid` is an active provenance of `source` on another decision than the live
+    /// `holder`.
+    #[tracing::instrument(name = "db.held_elsewhere", skip(self), fields(db.system = "postgresql"))]
+    pub async fn held_elsewhere(
+        &self,
+        source_uid: &str,
+        holder: i64,
+        source: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_opt(
+                "SELECT 1 FROM decision_sources s JOIN decisions h ON h.id = $2 \
+                 WHERE s.source_uid = $1 AND s.source = $3 AND s.deleted_at IS NULL \
+                   AND h.deleted_at IS NULL AND s.decision_id <> h.id",
+                &[&source_uid, &holder, &source],
+            )
+            .await?
+            .is_some())
+    }
+
+    /// Whether `loser` is gone and the live `keeper` holds a provenance of `source`: a pair an
+    /// earlier run merged.
+    #[tracing::instrument(name = "db.absorbed", skip(self), fields(db.system = "postgresql"))]
+    pub async fn absorbed(&self, keeper: i64, loser: i64, source: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_opt(
+                "SELECT 1 FROM decisions k WHERE k.id = $1 AND k.deleted_at IS NULL \
+                   AND NOT EXISTS (SELECT 1 FROM decisions l WHERE l.id = $2) \
+                   AND EXISTS (SELECT 1 FROM decision_sources s \
+                               WHERE s.decision_id = k.id AND s.deleted_at IS NULL AND s.source = $3)",
+                &[&keeper, &loser, &source],
+            )
+            .await?
+            .is_some())
+    }
+
+    /// `(source_uid, source_fields)` of these provenances, tombstoned ones included.
+    #[tracing::instrument(name = "db.provenance_fields", skip_all, fields(db.system = "postgresql", n = uids.len()))]
+    pub async fn provenance_fields(&self, uids: &[String]) -> Result<Vec<(String, Value)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT source_uid, source_fields FROM decision_sources WHERE source_uid = ANY($1)",
+                &[&uids],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// Whether a live decision of `court` on `date` sharing a docket key with `dockets` holds a
+    /// live provenance of another source than `source`.
+    #[tracing::instrument(name = "db.held_by_another_source_at", skip(self), fields(db.system = "postgresql"))]
+    pub async fn held_by_another_source_at(
+        &self,
+        court: &str,
+        date: NaiveDate,
+        dockets: &[String],
+        source: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_opt(
+                "SELECT 1 FROM decisions d \
+                 WHERE d.deleted_at IS NULL AND d.jurisdiction_code = $1 AND d.date_lecture = $2 \
+                   AND lj_docket_keys(d.docket_numbers) && lj_docket_keys($3) \
+                   AND EXISTS (SELECT 1 FROM decision_sources s \
+                               WHERE s.decision_id = d.id AND s.deleted_at IS NULL AND s.source <> $4) \
+                 LIMIT 1",
+                &[&court, &date, &dockets, &source],
+            )
+            .await?
+            .is_some())
     }
 
     /// Those of `ids` whose fields come from several provenances.
@@ -1622,6 +1753,91 @@ impl DecisionRepository<'_> {
     pub async fn absorb_into(&self, copy: i64, keeper: i64) -> Result<()> {
         self.conn.batch_execute("BEGIN").await?;
         let res = self.absorb_into_locked(copy, keeper).await;
+        match res {
+            Ok(()) => {
+                self.conn.batch_execute("COMMIT").await?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self.conn.batch_execute("ROLLBACK").await;
+                Err(e)
+            }
+        }
+    }
+
+    /// `(source_uid, decision_id, source_fields)` of the tombstoned provenances of `source` under
+    /// `prefix` whose decision is soft-deleted.
+    #[tracing::instrument(name = "db.retired_provenances", skip(self), fields(db.system = "postgresql"))]
+    pub async fn retired_provenances(
+        &self,
+        source: &str,
+        prefix: &str,
+    ) -> Result<Vec<(String, i64, Value)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT s.source_uid, s.decision_id, s.source_fields FROM decision_sources s \
+                 JOIN decisions d ON d.id = s.decision_id \
+                 WHERE s.source = $1 AND starts_with(s.source_uid, $2) \
+                   AND s.deleted_at IS NOT NULL AND d.deleted_at IS NOT NULL",
+                &[&source, &prefix],
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
+    }
+
+    /// Moves the live provenance `uid` onto `keeper`, the soft-deleted decision the tombstoned
+    /// provenance `retired` sits on: `retired` is dropped, `uid`'s decision, which holds no other
+    /// provenance, is absorbed into `keeper` as [`absorb_into`](Self::absorb_into) does, and `uid`'s
+    /// checksum is cleared, so that its next write rewrites `keeper`.
+    #[tracing::instrument(name = "db.restore_onto", skip(self), fields(db.system = "postgresql"))]
+    pub async fn restore_onto(&self, retired: &str, keeper: i64, uid: &str) -> Result<()> {
+        self.conn.batch_execute("BEGIN").await?;
+        let res = async {
+            let copy: i64 = self
+                .conn
+                .query_one(
+                    "SELECT s.decision_id FROM decision_sources s \
+                     WHERE s.source_uid = $1 AND s.deleted_at IS NULL \
+                       AND NOT EXISTS (SELECT 1 FROM decision_sources o \
+                                       WHERE o.decision_id = s.decision_id AND o.source_uid <> $1)",
+                    &[&uid],
+                )
+                .await?
+                .get(0);
+            let dropped = self
+                .conn
+                .execute(
+                    "DELETE FROM decision_sources s USING decisions d \
+                     WHERE s.source_uid = $1 AND s.decision_id = $2 AND s.deleted_at IS NOT NULL \
+                       AND d.id = s.decision_id AND d.deleted_at IS NOT NULL",
+                    &[&retired, &keeper],
+                )
+                .await?;
+            if dropped != 1 {
+                return Err(crate::error::StoreError::Invalid(format!(
+                    "restore_onto {retired} on {keeper}: {dropped} rows"
+                )));
+            }
+            self.conn
+                .execute(
+                    "DELETE FROM decision_text WHERE decision_id = $1 AND source_uid = $2",
+                    &[&keeper, &retired],
+                )
+                .await?;
+            self.absorb_into_locked(copy, keeper).await?;
+            self.conn
+                .execute(
+                    "UPDATE decision_sources SET content_checksum = '' WHERE source_uid = $1",
+                    &[&uid],
+                )
+                .await?;
+            Ok(())
+        }
+        .await;
         match res {
             Ok(()) => {
                 self.conn.batch_execute("COMMIT").await?;

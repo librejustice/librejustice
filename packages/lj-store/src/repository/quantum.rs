@@ -142,20 +142,23 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "WITH best AS (
+                &format!(
+                    "WITH best AS (
                    SELECT decision_id, max(pc_extract_version) AS v FROM decision_quantum GROUP BY 1)
                  SELECT o.poste, d.public_id, d.search_title, d.date_lecture, o.juridiction,
                         o.pc_extract_version, o.montant_cents, o.valeur_unitaire_cents, o.quantite,
                         o.unite, o.taux_pct, o.cotation, o.taux_dfp_pct, o.age, o.sexe, o.annee,
-                        coalesce(ARRAY(SELECT jsonb_array_elements_text(q.quantum->'regimes')), '{}')
+                        coalesce(ARRAY(SELECT jsonb_array_elements_text(q.quantum->'regimes')), '{{}}')
                  FROM quantum_observation o
                  JOIN best b ON b.decision_id = o.decision_id AND b.v = o.pc_extract_version
                  JOIN decision_quantum q
                    ON q.decision_id = o.decision_id AND q.pc_extract_version = o.pc_extract_version
                  JOIN decisions d ON d.id = o.decision_id
                  WHERE o.poste = ANY($1) AND o.hors_table IS NULL AND o.axe IS NOT NULL
-                   AND o.preuve IN ('confirmee', 'sommee') AND d.deleted_at IS NULL
+                   AND o.preuve IN ('confirmee', 'sommee') AND d.deleted_at IS NULL AND {served}
                  ORDER BY d.public_id, o.victime_ord, o.poste_ord",
+                    served = crate::held::served("d.seat_paths")
+                ),
                 &[&postes],
             )
             .await?;

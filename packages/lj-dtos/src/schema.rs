@@ -309,8 +309,10 @@ pub enum DecisionType {
 /// `AMF` (the Autorité des marchés financiers' Commission des sanctions), `CADA` (the Commission
 /// d'accès aux documents administratifs), `CCOMPTES` `CAF` `CRTC` `CDBF` (the Cour des comptes,
 /// the Cour d'appel financière, the regional and territorial chambers of accounts, the Cour de
-/// discipline budgétaire et financière), `COMEU` (the European Commission's competition
-/// decisions), then the families of the foreign courts, whose code starts with their place.
+/// discipline budgétaire et financière), `ARCOM` `CRE` `ARCEP` `ART` `ACPR` `ANJ` (the regulators
+/// whose rulings the journals print), `CNESER` `CSE` (the education councils sitting on
+/// discipline), `COMEU` (the European Commission's competition decisions), then the families of
+/// the foreign courts, whose code starts with their place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum JurisdictionType {
     #[serde(rename = "TA")]
@@ -367,6 +369,22 @@ pub enum JurisdictionType {
     Crtc,
     #[serde(rename = "CDBF")]
     Cdbf,
+    #[serde(rename = "ARCOM")]
+    Arcom,
+    #[serde(rename = "CRE")]
+    Cre,
+    #[serde(rename = "ARCEP")]
+    Arcep,
+    #[serde(rename = "ART")]
+    Art,
+    #[serde(rename = "ACPR")]
+    Acpr,
+    #[serde(rename = "ANJ")]
+    Anj,
+    #[serde(rename = "CNESER")]
+    Cneser,
+    #[serde(rename = "CSE")]
+    Cse,
     #[serde(rename = "COMEU")]
     Comeu,
     #[serde(rename = "COUR_SUPREME")]
@@ -399,7 +417,7 @@ pub enum JurisdictionType {
 
 impl JurisdictionType {
     /// Toutes les variantes, dans l'ordre de déclaration.
-    pub const ALL: [JurisdictionType; 41] = [
+    pub const ALL: [JurisdictionType; 49] = [
         JurisdictionType::Ta,
         JurisdictionType::Caa,
         JurisdictionType::Ce,
@@ -427,6 +445,14 @@ impl JurisdictionType {
         JurisdictionType::Caf,
         JurisdictionType::Crtc,
         JurisdictionType::Cdbf,
+        JurisdictionType::Arcom,
+        JurisdictionType::Cre,
+        JurisdictionType::Arcep,
+        JurisdictionType::Art,
+        JurisdictionType::Acpr,
+        JurisdictionType::Anj,
+        JurisdictionType::Cneser,
+        JurisdictionType::Cse,
         JurisdictionType::Comeu,
         JurisdictionType::CourSupreme,
         JurisdictionType::CourCassation,
@@ -473,7 +499,15 @@ impl JurisdictionType {
             | JurisdictionType::Ccomptes
             | JurisdictionType::Caf
             | JurisdictionType::Crtc
-            | JurisdictionType::Cdbf => "fr".to_string(),
+            | JurisdictionType::Cdbf
+            | JurisdictionType::Arcom
+            | JurisdictionType::Cre
+            | JurisdictionType::Arcep
+            | JurisdictionType::Art
+            | JurisdictionType::Acpr
+            | JurisdictionType::Anj
+            | JurisdictionType::Cneser
+            | JurisdictionType::Cse => "fr".to_string(),
             foreign => lj_vocab::url_segment(&lj_vocab::courts::foreign_order(
                 jurisdiction_code
                     .unwrap_or_else(|| panic!("a foreign court without a code: {foreign:?}")),

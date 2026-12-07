@@ -19,7 +19,7 @@
 0 21 * * * cd /app && LIBREJUSTICE_INGEST_WATCHDOG_SECS=21000 lj-ingest raa --minutes 340
 
 # A company's deeds from the INPI.
-20 23 * * * cd /app && lj-ingest inpi-deeds --calls 8500
+20 23 * * * cd /app && lj-ingest inpi-deeds --calls 8500 --minutes 190
 
 0 3 * * 1-6 cd /app && lj-ingest chain daily
 

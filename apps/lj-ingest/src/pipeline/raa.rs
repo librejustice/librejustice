@@ -11,7 +11,6 @@ use bytes::Bytes;
 use chrono::{Days, NaiveDate, Utc};
 use futures::{StreamExt, TryStreamExt};
 use lj_bucket::{key, Bucket};
-use lj_llm::mistral::MistralError;
 use regex::Regex;
 
 use lj_sources::raa::{self, Fetched, RaaClient};
@@ -69,10 +68,7 @@ pub async fn sync_raa(
     if settings.egress_proxy.is_empty() {
         bail!("LIBREJUSTICE_EGRESS_PROXY is empty");
     }
-    let client = RaaClient::new(
-        &settings.egress_proxy,
-        (!settings.page_gateway.is_empty()).then(|| settings.page_gateway.clone()),
-    )?;
+    let client = RaaClient::new(&settings.egress_proxy, settings.fetch_service.clone())?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -91,7 +87,7 @@ pub async fn sync_raa(
         list(&repo, &client, since, today).await?;
     }
     if !list_only {
-        let bucket = settings.bucket()?;
+        let bucket = settings.archive()?;
         let ocr = Ocr::from_pool(&repo).await?;
         if ocr.is_none() {
             tracing::warn!("raa: the OCR pool is empty, scanned pages wait");
@@ -512,61 +508,8 @@ async fn read_scans(
     }
 }
 
-/// Mistral's answer for each page of `numbers`, `None` for a page the OCR invented on twice
-/// or one holding an image too large for it, found by reading alone each page of its batch.
-async fn read_pages(
-    reader: &Ocr,
-    pdf: &Bytes,
-    numbers: &[u32],
-    url: &str,
-) -> Result<Vec<Option<serde_json::Value>>> {
-    let too_large = |e: &anyhow::Error| {
-        matches!(
-            e.downcast_ref::<MistralError>(),
-            Some(MistralError::ImageTooLarge)
-        )
-    };
-    let subset = pages_of(pdf, numbers, url).await?;
-    match reader
-        .layout_pages_above(&subset, numbers.len(), url, ABOVE_FOOTER)
-        .await
-    {
-        Ok(answers) => Ok(answers.into_iter().map(Result::ok).collect()),
-        Err(e) if too_large(&e) => {
-            let mut answers = Vec::with_capacity(numbers.len());
-            for &n in numbers {
-                let one = pages_of(pdf, &[n], url).await?;
-                answers.push(
-                    match reader.layout_pages_above(&one, 1, url, ABOVE_FOOTER).await {
-                        Ok(mut answer) => answer.pop().and_then(Result::ok),
-                        Err(e) if too_large(&e) => {
-                            tracing::warn!(
-                                url,
-                                page = n,
-                                "raa: an image too large for the OCR, page left empty"
-                            );
-                            None
-                        }
-                        Err(e) => return Err(e),
-                    },
-                );
-            }
-            Ok(answers)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-async fn pages_of(pdf: &Bytes, numbers: &[u32], url: &str) -> Result<Vec<u8>> {
-    let (pdf, numbers) = (pdf.clone(), numbers.to_vec());
-    tokio::task::spawn_blocking(move || lj_sources::pdf::pages_extract(&pdf, &numbers))
-        .await
-        .map_err(|e| anyhow!("pages task: {e}"))?
-        .map_err(|e| anyhow!("pages_extract {url}: {e}"))
-}
-
 /// False when the OCR failed: the recueil keeps the pages read so far, and goes
-/// to the back of the queue. A page [`read_pages`] gives nothing of is left empty.
+/// to the back of the queue. A page [`Ocr::read_pages`] gives nothing of is left empty.
 /// Mistral's answer for each page read is kept beside the PDF.
 async fn read_scan(
     repo: &DecisionRepository<'_>,
@@ -596,7 +539,10 @@ async fn read_scan(
             break;
         }
         let numbers: Vec<u32> = batch.iter().map(|i| i + 1).collect();
-        match read_pages(reader, &bytes, &numbers, &url).await {
+        match reader
+            .read_pages(&bytes, &numbers, &url, ABOVE_FOOTER)
+            .await
+        {
             Ok(answers) => {
                 futures::future::try_join_all(batch.iter().zip(&answers).filter_map(
                     |(&i, page)| {
@@ -648,7 +594,7 @@ async fn read_scan(
 /// Rewrites every page the OCR read from the answer kept beside the PDF, and the body.
 pub async fn rebuild_raa_ocr() -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -707,7 +653,7 @@ pub async fn rebuild_raa_ocr() -> Result<()> {
 /// [`ocr::suspect`] ones, in the kept answers and the recueils' pages and body.
 pub async fn blank_raa_ocr(dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -797,7 +743,7 @@ struct Resplit {
 /// split in its log.
 pub async fn resplit_raa(after: Option<i64>, minutes: Option<u64>, dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;

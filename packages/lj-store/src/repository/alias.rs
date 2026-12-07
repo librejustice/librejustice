@@ -31,14 +31,25 @@ pub struct AliasRevue {
 }
 
 impl DecisionRepository<'_> {
-    /// Renvois officiels d'un lot de bundles ArianeWeb, par décision commentée,
-    /// paginé sur `decision_id` croissant. L'ordre du bundle est conservé : c'est
-    /// lui qui donne au renvoi son rang, et donc son identité.
-    pub async fn ariane_renvois_batch(
-        &self,
-        apres: i64,
-        taille: i64,
-    ) -> Result<Vec<(i64, Vec<String>)>> {
+    /// The decisions an ArianeWeb bundle comments. Paging the bundles on
+    /// `decision_id` walked all 7.2 million source rows in that order, 93 s.
+    pub async fn ariane_decisions(&self) -> Result<Vec<i64>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT DISTINCT ds.decision_id
+                 FROM decision_sources ds
+                 WHERE ds.source = 'ariane-web' AND ds.deleted_at IS NULL
+                 ORDER BY ds.decision_id",
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| r.get(0)).collect())
+    }
+
+    /// The renvois of these decisions' ArianeWeb bundles, in the bundle's order,
+    /// which gives a renvoi its rank and so its identity.
+    pub async fn ariane_renvois(&self, decisions: &[i64]) -> Result<Vec<(i64, Vec<String>)>> {
         let rows = self
             .conn
             .query(
@@ -51,11 +62,35 @@ impl DecisionRepository<'_> {
                  WHERE ds.source = 'ariane-web'
                    AND ds.deleted_at IS NULL
                    AND jsonb_typeof(ci.c->'meta'->'renvois') = 'array'
-                   AND ds.decision_id > $1
+                   AND ds.decision_id = ANY($1)
                  GROUP BY ds.decision_id
-                 ORDER BY ds.decision_id
-                 LIMIT $2",
-                &[&apres, &taille],
+                 ORDER BY ds.decision_id",
+                &[&decisions],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
+    /// The `CITATION_JP` analysis notes JADE gives a court's decisions.
+    pub async fn jade_notes_batch(
+        &self,
+        court: &str,
+        after: i64,
+        size: i64,
+    ) -> Result<Vec<(i64, String)>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT d.id, ds.source_fields->>'CITATION_JP'
+                 FROM decisions d
+                 JOIN decision_sources ds ON ds.decision_id = d.id
+                 WHERE d.jurisdiction_code = $1 AND d.deleted_at IS NULL
+                   AND ds.source = 'dila-jade' AND ds.deleted_at IS NULL
+                   AND ds.source_fields->>'CITATION_JP' <> ''
+                   AND d.id > $2
+                 ORDER BY d.id
+                 LIMIT $3",
+                &[&court, &after, &size],
             )
             .await?;
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())

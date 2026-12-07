@@ -410,7 +410,7 @@ pub async fn sync_cce(
     let mut run = Run {
         client,
         conn: &conn,
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         refused: read_refused(&dir)?,
         dir,
         shard: shard.unwrap_or((0, 1)),
@@ -450,7 +450,7 @@ pub async fn sync_cce(
 /// months, its checksum unchanged.
 async fn reread(settings: &Settings, numbers: &[u32]) -> Result<()> {
     let dir = settings.state_dir.join("ingest/cce");
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let wanted: HashSet<u32> = numbers.iter().copied().collect();
     let mut found = HashSet::new();
     let mut batch = Vec::new();

@@ -70,7 +70,7 @@ pub async fn sync_parliament_texts(
     let settings = Settings::from_env()?;
     let client = ParliamentClient::new(&settings.egress_proxy)
         .map_err(|e| anyhow!("parliament client: {e}"))?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 2).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;

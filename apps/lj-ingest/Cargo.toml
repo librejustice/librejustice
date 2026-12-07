@@ -32,6 +32,7 @@ lj-pg = { workspace = true }
 lj-sources = { workspace = true }
 lj-sources-annonces = { workspace = true }
 lj-office = { workspace = true }
+lj-draw = { workspace = true }
 lj-llm = { workspace = true }
 lj-summary = { workspace = true }
 lj-suggest = { workspace = true }
@@ -49,6 +50,9 @@ flate2 = { workspace = true }
 csv = { workspace = true }
 xxhash-rust = { workspace = true }
 zstd = { workspace = true }
+# Draws the laid out pages of a scan converted to Word, for the OCR.
+resvg = "0.48"
+png = "0.18"
 regex = { workspace = true }
 chrono = { workspace = true }
 # Jour courant en Europe/Paris pour la moisson d'annonces.

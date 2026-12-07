@@ -105,8 +105,9 @@ async fn window_ids(
         }
         None => format!(
             "SELECT d.id, d.public_id, d.jurisdiction_type, d.jurisdiction_code \
-             FROM decisions d WHERE d.deleted_at IS NULL \
+             FROM decisions d WHERE d.deleted_at IS NULL AND {} \
              ORDER BY {} LIMIT ${li} OFFSET ${oi}",
+            lj_store::held::served("d.seat_paths"),
             order_by(req.sort, "d.date_lecture", "d.id"),
         ),
     };

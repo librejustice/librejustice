@@ -74,6 +74,13 @@ pub struct TransitRecueil {
     pub inchanges: u64,
 }
 
+/// The scope seat of each valid vchordrq index partial on `scope_seat`.
+const VECTOR_SCOPE_SEATS: &str = "SELECT substring(pg_get_expr(i.indpred, i.indrelid) FROM '^\\(scope_seat = ''(.+)''::text\\)$') AS seat \
+     FROM pg_index i \
+     JOIN pg_class x ON x.oid = i.indexrelid \
+     JOIN pg_am a ON a.oid = x.relam \
+     WHERE i.indrelid = 'decision_chunks'::regclass AND a.amname = 'vchordrq' AND i.indisvalid";
+
 impl DecisionRepository<'_> {
     /// Lit le référentiel `facet_value` entier : labels FR, hiérarchie
     /// (`parent_uid`) et ordre d'affichage, dans l'ordre du seed (`facet, sort`).
@@ -222,6 +229,34 @@ impl DecisionRepository<'_> {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
+    /// The scope seats whose passages have a valid vector index of their own.
+    pub async fn load_vector_scope_seats(&self) -> Result<Vec<String>> {
+        let rows = self.conn.query(VECTOR_SCOPE_SEATS, &[]).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| r.get::<_, Option<String>>(0))
+            .collect())
+    }
+
+    /// The scope seats holding decisions by last night's counts whose passages
+    /// have no vector index, with their decisions.
+    pub async fn unindexed_scope_seats(&self) -> Result<Vec<(String, i64)>> {
+        let rows = self
+            .conn
+            .query(
+                &format!(
+                    "WITH indexed AS ({VECTOR_SCOPE_SEATS}) \
+                     SELECT value, n FROM corpus_counts \
+                     WHERE dimension = 'seat' AND n > 0 AND scope_seat(ARRAY[value]) = value \
+                       AND value NOT IN (SELECT seat FROM indexed WHERE seat IS NOT NULL) \
+                     ORDER BY n DESC"
+                ),
+                &[],
+            )
+            .await?;
+        Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    }
+
     /// Idempotent upsert of a text on its `text_uid`. `title_key`
     /// (`normalize_instrument(title)`) comes from the caller. Never touches `slug`,
     /// set by [`Self::set_text_slugs`]; a body is written by
@@ -291,6 +326,20 @@ impl DecisionRepository<'_> {
             .into_iter()
             .map(|r| (r.get(0), r.get(1), r.get(2)))
             .collect())
+    }
+
+    /// The text an instrument key names, `loi|2011-05-17|2011-525`.
+    #[tracing::instrument(name = "db.text_of_instrument", skip(self), fields(db.system = "postgresql"))]
+    pub async fn text_of_instrument(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_opt(
+                "SELECT text_uid FROM legal_text WHERE instrument_key = $1 \
+                 ORDER BY text_uid LIMIT 1",
+                &[&key],
+            )
+            .await?
+            .map(|r| r.get(0)))
     }
 
     /// Hands the slug of `from_uid` to `into_uid` when the latter has none.
@@ -968,6 +1017,7 @@ impl DecisionRepository<'_> {
     /// A DILA version id moved to another start date by an authoritative delivery
     /// leaves no row nor edge at its old date, and the ends that date capped
     /// reopen; a replay never writes a version the base holds at another date.
+    /// A version written stillborn reopens the ends its start capped the same way.
     ///
     /// Renvoie `true` si la ligne a été insérée, modifiée ou dédoublonnée.
     #[tracing::instrument(name = "db.upsert_legal_article", skip(self, art), fields(db.system = "postgresql"))]
@@ -1161,7 +1211,10 @@ impl DecisionRepository<'_> {
             )
             .await?;
         let written: i32 = row.get("written");
-        let redatees: Vec<NaiveDate> = row.get("redatees");
+        let mut redatees: Vec<NaiveDate> = row.get("redatees");
+        if art.status == "MODIFIE_MORT_NE" && written > 0 {
+            redatees.extend(art.date_debut);
+        }
         if !redatees.is_empty() {
             self.rouvrir_fins_redatees(art, &redatees).await?;
         }
@@ -1199,9 +1252,10 @@ impl DecisionRepository<'_> {
         Ok(written > 0)
     }
 
-    /// Reopens the ends the stale dates of a moved version capped: each row of the
-    /// article closed the day before one of `redatees` ends the day before its
-    /// real next one, the moved version itself no later than its source end.
+    /// Reopens the ends capped by starts that open no applicable version any more,
+    /// a moved version's stale dates or a stillborn's: each row of the article
+    /// closed the day before one of `redatees` ends the day before its real next
+    /// one, the moved version itself no later than its source end.
     async fn rouvrir_fins_redatees(
         &self,
         art: &LegalArticleRow,
@@ -2315,23 +2369,23 @@ impl DecisionRepository<'_> {
         // a seq scan, on the hot path of every `/texte` page. `rang` makes the
         // live slug win when a string is both live and redirected.
         //
-        // With no jurisdiction, France wins: `code-civil` lives under several of
-        // them since the country suffix left the slugs, and the URLs indexed
-        // under the shape that carried none all name a French text.
+        // With no jurisdiction, France wins (the URLs indexed without one all name
+        // a French text), then the text that held the slug first: a later text
+        // sharing it never takes over an address already served.
         let row = self
             .conn
             .query_opt(
                 "SELECT text_uid, slug, title, jurisdiction FROM ( \
-                   SELECT t.text_uid, t.slug, t.title, t.jurisdiction, 0 AS rang \
+                   SELECT t.text_uid, t.slug, t.title, t.jurisdiction, 0 AS rang, t.id \
                      FROM legal_text t WHERE t.slug = $1 \
                        AND ($2::text IS NULL OR t.jurisdiction = $2) \
                    UNION ALL \
-                   SELECT t.text_uid, t.slug, t.title, t.jurisdiction, 1 \
+                   SELECT t.text_uid, t.slug, t.title, t.jurisdiction, 1, t.id \
                      FROM legal_text_slug_redirect r \
                      JOIN legal_text t ON t.text_uid = r.text_uid \
                     WHERE r.ancien_slug = $1 \
                       AND ($2::text IS NULL OR t.jurisdiction = $2) \
-                 ) c ORDER BY rang, (jurisdiction <> 'FR') LIMIT 1",
+                 ) c ORDER BY rang, (jurisdiction <> 'FR'), id LIMIT 1",
                 &[&slug, &jurisdiction],
             )
             .await?;
@@ -2596,69 +2650,50 @@ impl DecisionRepository<'_> {
     #[tracing::instrument(name = "db.situer_versions_articles", skip(self), fields(db.system = "postgresql"))]
     pub async fn situer_versions_articles(&self) -> Result<(u64, u64)> {
         const LOT: i64 = 50_000;
-        let mut purgees = 0;
-        loop {
-            let n = self
-                .conn
-                .execute(
-                    &format!(
-                        "DELETE FROM legal_article a USING ({} LIMIT {LOT}) c \
-                          WHERE a.ctid = c.ctid",
-                        Self::SENTINELLES_DOUBLONS
-                    ),
-                    &[],
-                )
-                .await?;
-            purgees += n;
-            if n == 0 {
-                break;
-            }
-        }
-        let mut reopened_stillborn = 0;
-        loop {
-            let n = self
-                .conn
-                .execute(
-                    &format!(
-                        "UPDATE legal_article a SET date_fin = NULL \
-                           FROM (SELECT a2.ctid FROM legal_article a2 \
-                                   JOIN legal_article m \
-                                     ON m.text_uid = a2.text_uid AND m.num_key = a2.num_key \
-                                  WHERE m.status = 'MODIFIE_MORT_NE' \
-                                    AND a2.status <> 'MODIFIE_MORT_NE' \
-                                    AND a2.date_fin = m.date_debut - 1 \
-                                  LIMIT {LOT}) f \
-                          WHERE a.ctid = f.ctid"
-                    ),
-                    &[],
-                )
-                .await?;
-            reopened_stillborn += n;
-            if n == 0 {
-                break;
-            }
-        }
-        let mut reopened_inverted = 0;
-        loop {
-            let n = self
-                .conn
-                .execute(
-                    &format!(
-                        "UPDATE legal_article a SET date_fin = NULL \
-                           FROM (SELECT ctid FROM legal_article \
-                                  WHERE date_fin IS NOT NULL AND date_fin < date_debut \
-                                    AND status <> 'MODIFIE_MORT_NE' \
-                                  LIMIT {LOT}) f \
-                          WHERE a.ctid = f.ctid"
-                    ),
-                    &[],
-                )
-                .await?;
-            reopened_inverted += n;
-            if n == 0 {
-                break;
-            }
-        }
+        const NAMED: &str = "RETURNING a.text_uid, a.num_key, a.date_debut";
+        let mut named = Vec::new();
+        let purgees = self
+            .repair_until_none(
+                &format!(
+                    "DELETE FROM legal_article a USING ({} LIMIT {LOT}) c \
+                      WHERE a.ctid = c.ctid {NAMED}",
+                    Self::SENTINELLES_DOUBLONS
+                ),
+                "purged",
+                &mut named,
+            )
+            .await?;
+        let reopened_stillborn = self
+            .repair_until_none(
+                &format!(
+                    "UPDATE legal_article a SET date_fin = NULL \
+                       FROM (SELECT a2.ctid FROM legal_article a2 \
+                               JOIN legal_article m \
+                                 ON m.text_uid = a2.text_uid AND m.num_key = a2.num_key \
+                              WHERE m.status = 'MODIFIE_MORT_NE' \
+                                AND a2.status <> 'MODIFIE_MORT_NE' \
+                                AND a2.date_fin = m.date_debut - 1 \
+                              LIMIT {LOT}) f \
+                      WHERE a.ctid = f.ctid {NAMED}"
+                ),
+                "reopened on a stillborn",
+                &mut named,
+            )
+            .await?;
+        let reopened_inverted = self
+            .repair_until_none(
+                &format!(
+                    "UPDATE legal_article a SET date_fin = NULL \
+                       FROM (SELECT ctid FROM legal_article \
+                              WHERE date_fin IS NOT NULL AND date_fin < date_debut \
+                                AND status <> 'MODIFIE_MORT_NE' \
+                              LIMIT {LOT}) f \
+                      WHERE a.ctid = f.ctid {NAMED}"
+                ),
+                "reopened inverted",
+                &mut named,
+            )
+            .await?;
         if reopened_stillborn + reopened_inverted > 0 {
             tracing::info!(
                 reopened_stillborn,
@@ -2666,25 +2701,47 @@ impl DecisionRepository<'_> {
                 "ends reopened before reclosing on the real next one"
             );
         }
-        let mut fermees = 0;
-        loop {
-            let n = self
-                .conn
-                .execute(
-                    &format!(
-                        "UPDATE legal_article a SET date_fin = f.suivante - 1 \
-                           FROM ({} LIMIT {LOT}) f WHERE a.ctid = f.ctid",
-                        Self::VERSIONS_NON_FERMEES
-                    ),
-                    &[],
-                )
-                .await?;
-            fermees += n;
-            if n == 0 {
-                break;
-            }
+        let fermees = self
+            .repair_until_none(
+                &format!(
+                    "UPDATE legal_article a SET date_fin = f.suivante - 1 \
+                       FROM ({} LIMIT {LOT}) f WHERE a.ctid = f.ctid {NAMED}",
+                    Self::VERSIONS_NON_FERMEES
+                ),
+                "closed",
+                &mut named,
+            )
+            .await?;
+        if !named.is_empty() {
+            tracing::warn!(rows = ?named, "article versions the net repaired, the first twenty");
         }
         Ok((purgees, fermees))
+    }
+
+    /// Runs `sql` until it touches no row, naming in `named` the first twenty rows of all the
+    /// calls, `(text_uid, num_key, date_debut)` from its `RETURNING`.
+    async fn repair_until_none(
+        &self,
+        sql: &str,
+        repair: &str,
+        named: &mut Vec<String>,
+    ) -> Result<u64> {
+        let mut total = 0;
+        loop {
+            let rows = self.conn.query(sql, &[]).await?;
+            if rows.is_empty() {
+                return Ok(total);
+            }
+            total += rows.len() as u64;
+            for r in rows.iter().take(20usize.saturating_sub(named.len())) {
+                named.push(format!(
+                    "{repair} {} {} {}",
+                    r.get::<_, String>(0),
+                    r.get::<_, String>(1),
+                    r.get::<_, NaiveDate>(2)
+                ));
+            }
+        }
     }
 
     /// Of the given uids, those naming no text with something to read: a uid does
@@ -3023,9 +3080,11 @@ impl DecisionRepository<'_> {
                       AND EXISTS (
                           SELECT 1 FROM jsonb_array_elements(lc.spans) AS el
                           WHERE el->>2 = $1 AND el->>3 = $2)
+                    AND {served}
                     ORDER BY d.date_lecture DESC, d.id
                     LIMIT $3 OFFSET $4
                     ",
+                        served = crate::held::served("d.seat_paths"),
                         summary = super::pick::summary("d", "$7"),
                         bounds = super::pick::summary_bounds("d", "$7")
                     ),
@@ -3055,9 +3114,11 @@ impl DecisionRepository<'_> {
                           AND ($6::date IS NULL OR d.date_lecture < $6)
                         -- Texte ISO 'YYYY-MM-DD' → tri == chronologique. Une ligne
                         -- blob par décision : pas de doublons à dédupliquer.
+                        AND {served}
                         ORDER BY authority_rank, d.date_lecture::text DESC NULLS LAST, d.id
                         LIMIT $3 OFFSET $4
                         ",
+                        served = crate::held::served("d.seat_paths"),
                         summary = super::pick::summary("d", "$7"),
                         bounds = super::pick::summary_bounds("d", "$7")
                     ),
@@ -6310,7 +6371,7 @@ const ARTICLE_VECTOR_WEIGHT: &str = "1.0";
 /// 1,000: 29 to 43% fewer pages read, nDCG@10 0.571 against 0.576 on the judged queries.
 const NORM_VECTOR_FETCH: i64 = 300;
 /// Lists the vector index probes, of its 2,000.
-const NORM_VECTOR_PROBES: u32 = 20;
+pub(super) const NORM_VECTOR_PROBES: u32 = 20;
 /// Candidates a cited reference confronts with its title. Wide enough for the
 /// homonymous codes a jurisdiction filter leaves, narrow enough to stay a Top-K.
 const CITED_ARTICLE_CANDIDATES: i64 = 20;

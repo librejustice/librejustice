@@ -12,7 +12,7 @@ use crate::ocr::{self, Ocr};
 /// An answer the bucket keeps beside the PDF is read again without calling the OCR.
 pub async fn ocr_pdf(key: &str, out: &Path, tenant: &str) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let stem = key
         .strip_suffix(".pdf")
         .ok_or_else(|| anyhow!("{key}: not a PDF's key"))?;

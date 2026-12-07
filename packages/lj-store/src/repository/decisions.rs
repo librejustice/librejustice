@@ -502,8 +502,11 @@ impl DecisionRepository<'_> {
         let row = self
             .conn
             .query_opt(
-                "SELECT jurisdiction_type, jurisdiction_code FROM decisions \
-                 WHERE public_id = $1 AND deleted_at IS NULL",
+                &format!(
+                    "SELECT jurisdiction_type, jurisdiction_code FROM decisions \
+                     WHERE public_id = $1 AND deleted_at IS NULL AND {}",
+                    crate::held::served("seat_paths")
+                ),
                 &[&public_id],
             )
             .await?;
@@ -723,6 +726,23 @@ impl DecisionRepository<'_> {
         Ok(())
     }
 
+    /// Those of these provenances whose decision holds a live provenance of another source.
+    #[tracing::instrument(name = "db.shared_provenances", skip_all, fields(db.system = "postgresql", n = uids.len()))]
+    pub async fn shared_provenances(&self, uids: &[String]) -> Result<Vec<String>> {
+        let rows = self
+            .conn
+            .query(
+                "SELECT s.source_uid FROM decision_sources s \
+                 WHERE s.source_uid = ANY($1) AND s.deleted_at IS NULL \
+                   AND EXISTS (SELECT 1 FROM decision_sources o \
+                               WHERE o.decision_id = s.decision_id AND o.deleted_at IS NULL \
+                                 AND o.source <> s.source)",
+                &[&uids],
+            )
+            .await?;
+        Ok(rows.into_iter().map(|r| r.get(0)).collect())
+    }
+
     /// The text each of these provenances serves: `(source_uid, full_text)`.
     #[tracing::instrument(name = "db.provenance_texts", skip_all, fields(db.system = "postgresql", n = uids.len()))]
     pub async fn provenance_texts(&self, uids: &[String]) -> Result<Vec<(String, String)>> {
@@ -918,6 +938,30 @@ impl DecisionRepository<'_> {
             .get(0))
     }
 
+    /// `(public_id, jurisdiction_type, jurisdiction_code)` of the live decisions holding `ecli`.
+    #[tracing::instrument(name = "db.decisions_by_ecli", skip(self), fields(db.system = "postgresql"))]
+    pub async fn decisions_by_ecli(
+        &self,
+        ecli: &str,
+    ) -> Result<Vec<(String, String, Option<String>)>> {
+        let rows = self
+            .conn
+            .query(
+                &format!(
+                    "SELECT public_id, jurisdiction_type, jurisdiction_code FROM decisions \
+                     WHERE ecli = ANY(ARRAY[$1, upper($1)]) AND deleted_at IS NULL AND {} \
+                     ORDER BY public_id",
+                    crate::held::served("seat_paths")
+                ),
+                &[&ecli],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect())
+    }
+
     /// `(source_uid, public_id)` of the active decisions these provenances sit on.
     #[tracing::instrument(name = "db.decisions_by_source_uid", skip(self), fields(db.system = "postgresql"))]
     pub async fn decisions_by_source_uid(
@@ -927,11 +971,14 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "SELECT s.source_uid, d.public_id \
-                 FROM decision_sources s JOIN decisions d ON d.id = s.decision_id \
-                 WHERE s.source_uid = ANY($1) AND s.deleted_at IS NULL \
-                   AND d.deleted_at IS NULL \
-                 ORDER BY s.source_uid",
+                &format!(
+                    "SELECT s.source_uid, d.public_id \
+                     FROM decision_sources s JOIN decisions d ON d.id = s.decision_id \
+                     WHERE s.source_uid = ANY($1) AND s.deleted_at IS NULL \
+                       AND d.deleted_at IS NULL AND {} \
+                     ORDER BY s.source_uid",
+                    crate::held::served("d.seat_paths")
+                ),
                 &[&source_uids],
             )
             .await?;

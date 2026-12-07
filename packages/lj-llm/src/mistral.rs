@@ -258,18 +258,22 @@ impl MistralClient {
         Ok(message_text(&body))
     }
 
-    /// The pages of the PDF as the OCR returns them, each with its blocks and their boxes.
+    /// The pages of the document, of media type `media_type` (a PDF or an image), as the OCR
+    /// returns them, each with its blocks and their boxes.
     pub async fn ocr_layout(
         &self,
-        pdf_bytes: &[u8],
+        bytes: &[u8],
+        media_type: &str,
     ) -> Result<Vec<serde_json::Value>, MistralError> {
-        let b64 = base64::engine::general_purpose::STANDARD.encode(pdf_bytes);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let url = format!("data:{media_type};base64,{b64}");
+        let document = match media_type.starts_with("image/") {
+            true => json!({"type": "image_url", "image_url": url}),
+            false => json!({"type": "document_url", "document_url": url}),
+        };
         let payload = json!({
             "model": self.model,
-            "document": {
-                "type": "document_url",
-                "document_url": format!("data:application/pdf;base64,{b64}"),
-            },
+            "document": document,
             "table_format": "markdown",
             "include_image_base64": false,
             "extract_header": true,
@@ -441,10 +445,11 @@ pub fn rand01() -> f64 {
 
 pub async fn ocr_layout_with_retry(
     client: &MistralClient,
-    pdf_bytes: &[u8],
+    bytes: &[u8],
+    media_type: &str,
     label: &str,
 ) -> Result<Vec<serde_json::Value>, MistralError> {
-    with_retry(client, label, || client.ocr_layout(pdf_bytes)).await
+    with_retry(client, label, || client.ocr_layout(bytes, media_type)).await
 }
 
 /// A 401 or a 402 moves on to the next key at once, a 429 retries at once since admission

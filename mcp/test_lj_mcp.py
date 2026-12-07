@@ -45,6 +45,8 @@ def test_a_decision_is_addressed_by_the_url_of_a_hit():
     asked = lj_mcp.get_decision({"url": "https://librejustice.fr/decision/fr/HrsWxKX8KYyC"})
     assert asked == ("/api/decision/HrsWxKX8KYyC", [], None)
     assert lj_mcp.get_decision({"url": "/decision/HrsWxKX8KYyC"})[0] == "/api/decision/HrsWxKX8KYyC"
+    asked = lj_mcp.get_decision({"url": "ECLI:FR:CCASS:2012:C100123"})
+    assert asked[0] == "/api/decision/ECLI%3AFR%3ACCASS%3A2012%3AC100123"
     with pytest.raises(ValueError, match="not a decision url"):
         lj_mcp.get_decision({"url": "/norm/fr/code-civil/1240"})
 

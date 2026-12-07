@@ -1,7 +1,7 @@
 //! A province's pages kept whole in the cache, read again from its site.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, Result};
@@ -28,11 +28,17 @@ pub(super) async fn keep(site: &SitePages, page: &Page) -> Result<bool> {
     else {
         return Ok(false);
     };
-    std::fs::create_dir_all(page.file.parent().expect("a cached page has a folder"))?;
-    let partial = page.file.with_extension("part");
-    std::fs::write(&partial, zstd::encode_all(&body[..], 10)?)?;
-    std::fs::rename(&partial, &page.file)?;
+    store(&page.file, &body)?;
     Ok(true)
+}
+
+/// Writes `body` into `file`, whole or not at all.
+pub(super) fn store(file: &Path, body: &[u8]) -> Result<()> {
+    std::fs::create_dir_all(file.parent().expect("a cached page has a folder"))?;
+    let partial = file.with_extension("part");
+    std::fs::write(&partial, zstd::encode_all(body, 10)?)?;
+    std::fs::rename(&partial, file)?;
+    Ok(())
 }
 
 /// Reads the pages never kept, then those kept longest ago, none started past `minutes`.

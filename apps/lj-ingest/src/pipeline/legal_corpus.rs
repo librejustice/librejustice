@@ -494,16 +494,35 @@ pub(crate) async fn load_doc(
     label: &str,
     publie_targets: &mut std::collections::HashSet<String>,
 ) -> Result<()> {
+    load_docs(repo, &[doc], read_on, label, publie_targets).await
+}
+
+/// Writes several texts as [`load_doc`] writes one, in one transaction.
+pub(crate) async fn load_docs(
+    repo: &DecisionRepository<'_>,
+    docs: &[&CorpusDoc],
+    read_on: chrono::NaiveDate,
+    label: &str,
+    publie_targets: &mut std::collections::HashSet<String>,
+) -> Result<()> {
+    let first = docs.first().map_or("", |d| d.text_uid.as_str());
     repo.conn
         .batch_execute("BEGIN")
         .await
-        .map_err(|e| anyhow!("BEGIN {}: {e}", doc.text_uid))?;
-    match write_doc(repo, doc, read_on, label, publie_targets).await {
+        .map_err(|e| anyhow!("BEGIN {first}: {e}"))?;
+    let mut written = Ok(());
+    for doc in docs {
+        written = write_doc(repo, doc, read_on, label, publie_targets).await;
+        if written.is_err() {
+            break;
+        }
+    }
+    match written {
         Ok(()) => repo
             .conn
             .batch_execute("COMMIT")
             .await
-            .map_err(|e| anyhow!("COMMIT {}: {e}", doc.text_uid)),
+            .map_err(|e| anyhow!("COMMIT {first}: {e}")),
         Err(e) => {
             let _ = repo.conn.batch_execute("ROLLBACK").await;
             Err(e)

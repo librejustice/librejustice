@@ -503,7 +503,7 @@ impl Run<'_> {
             ),
             None => None,
         };
-        let bucket = crate::config::Settings::from_env()?.bucket()?;
+        let bucket = crate::config::Settings::from_env()?.archive()?;
         let (mut left, mut rows, mut unread, mut scans) = (0usize, 0usize, 0usize, 0usize);
         let mut no_text: HashMap<&str, usize> = HashMap::new();
         let mut read: HashMap<String, Option<Pages>> = HashMap::new();

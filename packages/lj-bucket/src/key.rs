@@ -52,6 +52,11 @@ pub fn bulletin_issue(site: &str, url_hash: u64) -> String {
     format!("bo/{site}/issues/{url_hash:016x}.pdf")
 }
 
+/// A DILA archive, stock or increment, by its fund's infix and the name the DILA gives it.
+pub fn dila(infix: &str, name: &str) -> String {
+    format!("dila/{infix}/{name}")
+}
+
 /// An archived copy of what a JuriCAF page links: `url.zst`, `html.zst`, `pdf`, or the markdown
 /// `ocr.md.zst` of a scan read before its OCR answer was kept.
 pub fn juricaf(slug: &str, ext: &str) -> String {
@@ -125,6 +130,12 @@ pub fn circulaire_ocr(id: &str) -> String {
     format!("circulaires/{id}.ocr.json.zst")
 }
 
+/// Mistral's OCR answer for a company agreement's file of images, whose file stays in the DILA's
+/// archive.
+pub fn acco_ocr(id: &str) -> String {
+    format!("acco/{id}.ocr.json.zst")
+}
+
 /// Mistral's OCR answer for a ConsiliaWeb opinion's scan, whose PDF stays on the site.
 pub fn consiliaweb_ocr(number: &str) -> String {
     format!("consiliaweb/{number}.ocr.json.zst")
@@ -160,4 +171,9 @@ pub fn senat_report(folder: &str) -> String {
 /// An Assemblée document's page from its open data, by its uid, `RAPPANR5L17B0941`.
 pub fn an_document(uid: &str) -> String {
     format!("parlement/an/opendata/{uid}.html.zst")
+}
+
+/// A file a Lexpol text's page links, by the text's and the document's ids, `lexpol/181167/217885.doc`.
+pub fn lexpol(id: u64, document: u64, extension: &str) -> String {
+    format!("lexpol/{id}/{document}.{extension}")
 }

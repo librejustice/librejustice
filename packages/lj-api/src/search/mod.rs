@@ -91,15 +91,9 @@ pub async fn served_rank(
     let resolution = resolve(state, &req)
         .await
         .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
-    let (retrieval, _) = retrieve(
-        state,
-        &req,
-        resolution,
-        state.settings.leg_limit as i64,
-        state.settings.vchord_probes,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    let (retrieval, _) = retrieve(state, &req, resolution, state.settings.leg_limit as i64)
+        .await
+        .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
     Ok(retrieval.fused.into_iter().map(|(d, _, _)| d).collect())
 }
 
@@ -121,15 +115,9 @@ pub async fn served_page(
     let resolution = resolve(state, &req)
         .await
         .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
-    let (retrieval, mode) = retrieve(
-        state,
-        &req,
-        resolution,
-        state.settings.leg_limit as i64,
-        state.settings.vchord_probes,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    let (retrieval, mode) = retrieve(state, &req, resolution, state.settings.leg_limit as i64)
+        .await
+        .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
     Ok(ServedPage {
         mode,
         card: retrieval.pinned,
@@ -156,15 +144,9 @@ pub async fn rerank_fixture(
     let resolution = resolve(state, &req)
         .await
         .map_err(|e| anyhow::anyhow!("resolve: {e}"))?;
-    let (retrieval, mode) = retrieve(
-        state,
-        &req,
-        resolution,
-        state.settings.leg_limit as i64,
-        state.settings.vchord_probes,
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
+    let (retrieval, mode) = retrieve(state, &req, resolution, state.settings.leg_limit as i64)
+        .await
+        .map_err(|e| anyhow::anyhow!("retrieve: {e}"))?;
     let served: Vec<i64> = retrieval.fused.iter().map(|(d, _, _)| *d).collect();
     let head: Vec<i64> = served.iter().take(RERANK_K).copied().collect();
     let conn = client(state).await?;
@@ -223,7 +205,6 @@ pub async fn hybrid_rank_for_arm(
 ) -> anyhow::Result<Vec<i64>> {
     let req = bench_request(query, home)?;
     let leg_limit = state.settings.leg_limit as i64;
-    let vchord_probes = state.settings.vchord_probes;
 
     let query_vec = embed_query_cached(state, &req.query).await?;
     let refs = crate::referential::referential(state).await?;
@@ -234,14 +215,7 @@ pub async fn hybrid_rank_for_arm(
     let title_conn = client(state).await?;
     let (bm25_scores, ann_hits, title_scores) = tokio::try_join!(
         bm25_parse_leg(&bm25_conn, &req, &body_query, None, leg_limit),
-        ann_leg(
-            &mut ann_conn,
-            &refs,
-            &req,
-            &query_vec,
-            leg_limit,
-            vchord_probes
-        ),
+        ann_leg(&mut ann_conn, &refs, &req, &query_vec, leg_limit),
         async {
             match title {
                 TitleLeg::On => title_leg(&title_conn, &req, leg_limit).await,
@@ -292,14 +266,7 @@ pub async fn hybrid_rank_ann_floor_sweep(
     let mut ann_conn = client(state).await?;
     let (bm25_scores, ann_hits) = tokio::try_join!(
         bm25_leg(&bm25_conn, &req, leg_limit),
-        ann_leg(
-            &mut ann_conn,
-            &refs,
-            &req,
-            &query_vec,
-            ann_limit,
-            state.settings.vchord_probes
-        ),
+        ann_leg(&mut ann_conn, &refs, &req, &query_vec, ann_limit),
     )?;
     let title_scores: HashMap<i64, f64> = HashMap::new();
 
@@ -359,7 +326,6 @@ async fn nocache(
     avec_decompte: bool,
 ) -> Result<SearchResponse> {
     let leg_limit = state.settings.leg_limit as i64;
-    let vchord_probes = state.settings.vchord_probes;
     let t0 = std::time::Instant::now();
     let (ranked, retrieval_ms) = {
         let _db_permit = state
@@ -369,7 +335,7 @@ async fn nocache(
             .await
             .map_err(|e| ApiError::Internal(format!("search semaphore: {e}")))?;
         let resolution = resolve(state, req).await?;
-        let (retrieval, mode) = retrieve(state, req, resolution, leg_limit, vchord_probes).await?;
+        let (retrieval, mode) = retrieve(state, req, resolution, leg_limit).await?;
         let retrieval_ms = t0.elapsed().as_secs_f64() * 1000.0;
         (
             std::sync::Arc::new(rank_results(state, retrieval, mode, reader(req)).await?),
@@ -505,10 +471,9 @@ pub async fn time_ann_leg(
 ) -> anyhow::Result<(usize, std::time::Duration)> {
     let req: SearchRequest = serde_json::from_value(serde_json::json!({ "query": query }))?;
     let query_vec = embed_query_cached(state, &req.query).await?;
-    let probes = state.settings.vchord_probes;
     let refs = crate::referential::referential(state).await?;
     let t = std::time::Instant::now();
-    let hits = ann_leg(conn, &refs, &req, &query_vec, leg_limit, probes).await?;
+    let hits = ann_leg(conn, &refs, &req, &query_vec, leg_limit).await?;
     Ok((hits.len(), t.elapsed()))
 }
 
@@ -752,27 +717,18 @@ async fn designation(state: &AppState, query: &str) -> Result<Option<Designation
     let refs = crate::referential::referential(state).await?;
     let folded = lj_core::case_names::case_name_key(query);
     let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
-    let (distinctive, designates) =
-        lj_core::citation::distinctive_words(&words, refs.name_seats(&words));
-    let seated = refs.seats_court(&words);
-    if distinctive.is_empty() && seated {
+    let (distinctive, designates) = naming_words(query, &words, refs.name_seats(&words));
+    if distinctive.is_empty() {
         return Ok(None);
     }
-    let bearers = match distinctive.is_empty() {
-        true => Vec::new(),
-        false => refs.name_bearers(&distinctive, lj_core::case_names::NAME_BEARERS_MAX),
-    };
+    let bearers = refs.name_bearers(&distinctive, lj_core::case_names::NAME_BEARERS_MAX);
     if !bearers.is_empty() && (designates || !all_written_often(state, &distinctive).await?) {
         return Ok(Some(Designation::Name {
             bearers,
             covered: distinctive.iter().map(|w| w.to_string()).collect(),
         }));
     }
-    let day = lj_core::citation::query_day_words(query);
-    let keys: Vec<String> = lj_core::case_names::candidate_keys(query)
-        .into_iter()
-        .filter(|k| !k.split(' ').all(|w| day.iter().any(|d| d == w)))
-        .collect();
+    let keys = fallback_keys(query, &distinctive);
     if !refs.names_a_case(&keys) {
         return Ok(None);
     }
@@ -787,21 +743,94 @@ async fn designation(state: &AppState, query: &str) -> Result<Option<Designation
     if lj_core::citation::key_is_glued(&words, &named.key, &distinctive) {
         return Ok(None);
     }
+    let key_words: Vec<&str> = named.key.split(' ').collect();
+    let mut bearers: Vec<i64> = named.decisions.iter().map(|d| d.id).collect();
+    if !designates && key_written_often(state, &named.key, &key_words).await? {
+        // A year the query writes still picks that year's bearers: « Benjamin 1933 ».
+        let Some(year) = lj_core::citation::query_year(query) else {
+            return Ok(None);
+        };
+        bearers = named
+            .decisions
+            .iter()
+            .filter(|d| {
+                d.date_lecture
+                    .is_some_and(|day| chrono::Datelike::year(&day) == year)
+            })
+            .map(|d| d.id)
+            .collect();
+        if bearers.is_empty() {
+            return Ok(None);
+        }
+    }
     Ok(Some(Designation::Name {
-        bearers: named.decisions.iter().map(|d| d.id).collect(),
-        covered: named.key.split(' ').map(str::to_string).collect(),
+        bearers,
+        covered: key_words.iter().map(|w| w.to_string()).collect(),
     }))
+}
+
+/// Whether a key names nobody for its commonness: each of its words is written often and, of
+/// several indexed words, so is the phrase they make. « Ville nouvelle Est » is rare as a phrase.
+async fn key_written_often(state: &AppState, key: &str, words: &[&str]) -> Result<bool> {
+    if !all_written_often(state, words).await? {
+        return Ok(false);
+    }
+    let indexed = words
+        .iter()
+        .filter(|w| !lj_textsearch::body_tok::is_stopword(w))
+        .count();
+    Ok(indexed <= 1 || phrase_written_often(state, key).await?)
+}
+
+/// The words of a folded query that can name a decision, and whether it writes
+/// a court or a designating word; the day it writes names nobody.
+fn naming_words<'a>(
+    query: &str,
+    words: &[&'a str],
+    seats: &HashSet<String>,
+) -> (Vec<&'a str>, bool) {
+    let day = lj_core::citation::query_day_words(query);
+    let (mut distinctive, designates) = lj_core::citation::distinctive_words(words, seats);
+    distinctive.retain(|w| !day.iter().any(|d| d == w));
+    (distinctive, designates)
+}
+
+/// The keys asked of the corpus once no name holds every naming word: each
+/// holds a naming word the index keeps.
+fn fallback_keys(query: &str, naming: &[&str]) -> Vec<String> {
+    lj_core::case_names::candidate_keys(query)
+        .into_iter()
+        .filter(|k| {
+            k.split(' ')
+                .any(|w| naming.contains(&w) && !lj_textsearch::body_tok::is_stopword(w))
+        })
+        .collect()
 }
 
 /// Without a court or a designating word, a name's words must not all be
 /// common words of the fonds: « harcèlement » alone asks, it names nobody.
 async fn all_written_often(state: &AppState, words: &[&str]) -> Result<bool> {
+    // The index drops a stop word, which then counts 0 where it is the commonest.
+    let indexed: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !lj_textsearch::body_tok::is_stopword(w))
+        .collect();
     let conn = client(state).await?;
     let frequent = DecisionRepository::new(&conn)
-        .frequent_names(words, lj_core::case_names::SHORT_NAME_RARITY)
+        .frequent_names(&indexed, lj_core::case_names::SHORT_NAME_RARITY)
         .await
         .map_err(ApiError::Store)?;
-    Ok(frequent.len() == words.len())
+    Ok(frequent.len() == indexed.len())
+}
+
+async fn phrase_written_often(state: &AppState, key: &str) -> Result<bool> {
+    let conn = client(state).await?;
+    let frequent = DecisionRepository::new(&conn)
+        .frequent_names(&[key], lj_core::case_names::SHORT_NAME_RARITY)
+        .await
+        .map_err(ApiError::Store)?;
+    Ok(!frequent.is_empty())
 }
 
 /// A date order on content lists every decision holding all the words, sorted in
@@ -830,7 +859,6 @@ async fn retrieve(
     req: &SearchRequest,
     resolution: Resolution,
     leg_limit: i64,
-    vchord_probes: u32,
 ) -> Result<(Retrieval, QueryMode)> {
     let mode = resolution.query_mode();
     if query_lacks_searchable_terms(&req.query) {
@@ -845,7 +873,7 @@ async fn retrieve(
     }
     let mut retrieval = match mode {
         QueryMode::Reference => retrieve_reference(state, req, leg_limit, false).await?,
-        QueryMode::Hybrid => retrieve_hybrid(state, req, leg_limit, vchord_probes).await?,
+        QueryMode::Hybrid => retrieve_hybrid(state, req, leg_limit).await?,
         _ => retrieve_boolean(state, req, leg_limit).await?,
     };
     if resolution.with_card() {
@@ -1036,12 +1064,11 @@ async fn retrieve_boolean(
     })
 }
 
-#[tracing::instrument(skip(state, req), fields(leg_limit, vchord_probes))]
+#[tracing::instrument(skip(state, req), fields(leg_limit))]
 async fn retrieve_hybrid(
     state: &AppState,
     req: &SearchRequest,
     leg_limit: i64,
-    vchord_probes: u32,
 ) -> Result<Retrieval> {
     let constraint = quoted_constraint(&req.query);
     let question = match constraint {
@@ -1079,20 +1106,8 @@ async fn retrieve_hybrid(
         let mut ann_conn = client(state).await?;
         tokio::join!(bm25_leg(&bm25_conn, req, leg_limit), async {
             match &constraint {
-                Some(c) => {
-                    ann_within(&mut ann_conn, req, c, &query_vec, leg_limit, vchord_probes).await
-                }
-                None => {
-                    ann_leg(
-                        &mut ann_conn,
-                        &refs,
-                        req,
-                        &query_vec,
-                        leg_limit,
-                        vchord_probes,
-                    )
-                    .await
-                }
+                Some(c) => ann_within(&mut ann_conn, &refs, req, c, &query_vec, leg_limit).await,
+                None => ann_leg(&mut ann_conn, &refs, req, &query_vec, leg_limit).await,
             }
         })
     };
@@ -1784,7 +1799,6 @@ async fn ranked_results_cached(
     state: &AppState,
     req: &SearchRequest,
     leg_limit: i64,
-    vchord_probes: u32,
     budget_key: Option<&crate::ratelimit::CallerKey>,
 ) -> Result<std::sync::Arc<RankedResults>> {
     let key = ranked_cache_key(req);
@@ -1794,7 +1808,7 @@ async fn ranked_results_cached(
         .search_cache
         .optionally_get_with(key, async {
             computed = true;
-            match rank_uncached(state, req, leg_limit, vchord_probes, budget_key).await {
+            match rank_uncached(state, req, leg_limit, budget_key).await {
                 Ok(ranked) if !ranked.partial => Some(ranked),
                 served => {
                     own = Some(served);
@@ -1807,7 +1821,7 @@ async fn ranked_results_cached(
     match (hit, own) {
         (Some(ranked), _) => Ok(ranked),
         (None, Some(served)) => served,
-        (None, None) => rank_uncached(state, req, leg_limit, vchord_probes, budget_key).await,
+        (None, None) => rank_uncached(state, req, leg_limit, budget_key).await,
     }
 }
 
@@ -1817,7 +1831,6 @@ async fn rank_uncached(
     state: &AppState,
     req: &SearchRequest,
     leg_limit: i64,
-    vchord_probes: u32,
     budget_key: Option<&crate::ratelimit::CallerKey>,
 ) -> Result<std::sync::Arc<RankedResults>> {
     if state.budgets.take(budget_cost(req), budget_key).await
@@ -1833,7 +1846,7 @@ async fn rank_uncached(
         .await
         .map_err(|e| ApiError::Internal(format!("search semaphore: {e}")))?;
     let resolution = resolve(state, req).await?;
-    let (retrieval, mode) = retrieve(state, req, resolution, leg_limit, vchord_probes).await?;
+    let (retrieval, mode) = retrieve(state, req, resolution, leg_limit).await?;
     Ok(std::sync::Arc::new(
         rank_results(state, retrieval, mode, reader(req)).await?,
     ))
@@ -1898,9 +1911,8 @@ pub async fn search(
     }
 
     let leg_limit = state.settings.leg_limit as i64;
-    let vchord_probes = state.settings.vchord_probes;
     let t = std::time::Instant::now();
-    let ranked = ranked_results_cached(state, req, leg_limit, vchord_probes, budget_key).await?;
+    let ranked = ranked_results_cached(state, req, leg_limit, budget_key).await?;
     let retrieval = t.elapsed();
     let t = std::time::Instant::now();
     // Channel-scoped, and the order cache is single-flight: two channels landing on
@@ -1964,14 +1976,8 @@ pub async fn count(
             facets: counts.1.clone(),
         });
     }
-    let ranked = ranked_results_cached(
-        state,
-        req,
-        state.settings.leg_limit as i64,
-        state.settings.vchord_probes,
-        budget_key,
-    )
-    .await?;
+    let ranked =
+        ranked_results_cached(state, req, state.settings.leg_limit as i64, budget_key).await?;
     let (total, facets) = comptage(state, req, &ranked).await?;
     Ok(lj_dtos::SearchCountResponse {
         total: *total,
@@ -2000,14 +2006,8 @@ async fn connector_count(
     if let Some(counts) = listing_count(state, req).await? {
         return Ok((counts.0, counts.1.clone()));
     }
-    let ranked = ranked_results_cached(
-        state,
-        req,
-        state.settings.leg_limit as i64,
-        state.settings.vchord_probes,
-        budget_key,
-    )
-    .await?;
+    let ranked =
+        ranked_results_cached(state, req, state.settings.leg_limit as i64, budget_key).await?;
     let (total, facets) = match ranked.comptage.get() {
         Some(panel) => panel,
         None => {
@@ -2120,14 +2120,8 @@ pub async fn suggest_instruments(
     let counters = if query_lacks_searchable_terms(&req.query) {
         aggregate_facets(&conn, req, Scope::Question(&[]), aggs).await
     } else {
-        let ranked = ranked_results_cached(
-            state,
-            req,
-            state.settings.leg_limit as i64,
-            state.settings.vchord_probes,
-            budget_key,
-        )
-        .await?;
+        let ranked =
+            ranked_results_cached(state, req, state.settings.leg_limit as i64, budget_key).await?;
         let served: Vec<i64> = ranked.fused.iter().map(|(d, _, _)| *d).collect();
         let scope = match ranked.query_mode {
             QueryMode::Reference => Scope::Served(&served),
@@ -2402,6 +2396,24 @@ mod tests {
                 "{q}"
             );
         }
+    }
+
+    #[test]
+    fn neither_the_written_day_nor_a_formation_nor_a_stop_word_is_a_name() {
+        let keys = |query: &str| {
+            let folded = lj_core::case_names::case_name_key(query);
+            let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
+            let (naming, _) = naming_words(query, &words, &HashSet::new());
+            fallback_keys(query, &naming)
+        };
+        assert!(keys("Cass. ass. plén. 6 avril 2007").is_empty());
+        assert!(keys("CE sect. 10 juillet 1957").is_empty());
+        let logement = keys("droit au logement opposable");
+        assert!(logement.contains(&"logement".to_string()));
+        assert!(!logement.contains(&"au".to_string()));
+        let marie = keys("Conseil d'État 17 février 1995 Marie");
+        assert!(marie.contains(&"marie".to_string()));
+        assert!(!marie.contains(&"fevrier".to_string()));
     }
 
     #[test]

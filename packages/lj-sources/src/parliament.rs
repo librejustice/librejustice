@@ -242,16 +242,10 @@ impl ParliamentClient {
             .get(reqwest::header::LAST_MODIFIED)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let total = response.content_length();
         let part = dest.with_extension("part");
         let mut out = tokio::fs::File::create(&part).await?;
-        let have = self.resumed(url, response, &mut out).await?;
+        self.resumed(url, response, &mut out).await?;
         out.flush().await?;
-        if total.is_some_and(|t| t != have) {
-            return Err(SourceError::Invalid(format!(
-                "{url}: {have} bytes of {total:?}"
-            )));
-        }
         tokio::fs::rename(&part, dest).await?;
         match stamp {
             Some(stamp) => tokio::fs::write(&stamp_path, stamp).await?,
@@ -266,7 +260,7 @@ impl ParliamentClient {
 
     /// `response`'s body into `out`, a cut transfer resumed by `Range` from the bytes it brought,
     /// or read again whole past them when the site answers the range with the whole page; their
-    /// count.
+    /// count, an error when it is not the length the first answer announced.
     async fn resumed(
         &self,
         url: &str,
@@ -290,14 +284,22 @@ impl ParliamentClient {
                     Err(e) => break Some(e),
                 }
             };
-            let Some(error) = cut else { return Ok(have) };
+            let Some(error) = cut else {
+                if total.is_some_and(|t| t != have) {
+                    return Err(SourceError::Invalid(format!(
+                        "{url}: {have} bytes of {total:?}"
+                    )));
+                }
+                return Ok(have);
+            };
             stalls = if have > before { 0 } else { stalls + 1 };
             if stalls == STALLS {
                 return Err(error.into());
             }
             tracing::debug!(url, have, error = %error, "parliament: transfer cut, resumed");
             response = loop {
-                // A range may come back empty, without its 206, or as the whole page.
+                // A range may come back empty, without its 206, or as the whole page: chunked, with
+                // no length, while the Assemblée's CDN has not cached the page (03/12/2026).
                 tokio::time::sleep(PACE * (1 << stalls)).await;
                 let range = self
                     .http
@@ -309,8 +311,10 @@ impl ParliamentClient {
                     break answer;
                 }
                 if answer.status() == reqwest::StatusCode::OK
-                    && total.is_some()
-                    && answer.content_length() == total
+                    && answer
+                        .content_length()
+                        .zip(total)
+                        .is_none_or(|(length, total)| length == total)
                 {
                     skip = have;
                     break answer;
@@ -513,10 +517,11 @@ mod tests {
     }
 
     /// Serves a page whose first transfer is cut, `first`, after `abc`, then
-    /// answers the first range it is asked with the whole page and the next with `def`; the ranges
+    /// answers the first range it is asked with `whole` and the next with `def`; the ranges
     /// asked, in turn.
     fn serve_cut_page(
         first: &'static str,
+        whole: &'static str,
     ) -> (
         String,
         std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
@@ -546,9 +551,7 @@ mod tests {
                 let mut asked = asked.lock().unwrap();
                 let response = match (&range, asked.len()) {
                     (None, _) => first,
-                    (Some(_), 1) => {
-                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef"
-                    }
+                    (Some(_), 1) => whole,
                     (Some(_), _) => {
                         "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-5/*\r\n\
                                 Content-Length: 3\r\nConnection: close\r\n\r\ndef"
@@ -562,10 +565,14 @@ mod tests {
         (proxy, ranges)
     }
 
+    const CUT: &str = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc";
+
     #[tokio::test]
     async fn a_page_cut_mid_transfer_is_resumed_from_its_last_byte_a_range_refused_asked_again() {
-        let (proxy, ranges) =
-            serve_cut_page("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n");
+        let (proxy, ranges) = serve_cut_page(
+            CUT,
+            "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nabcdefg",
+        );
         let client = ParliamentClient::new(&proxy).unwrap();
         let page = client
             .page("http://parliament.test/RAPP.html")
@@ -584,17 +591,37 @@ mod tests {
 
     #[tokio::test]
     async fn a_page_cut_mid_transfer_is_read_past_its_bytes_when_the_range_comes_whole() {
-        let (proxy, ranges) =
-            serve_cut_page("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc");
+        for whole in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+             6\r\nabcdef\r\n0\r\n\r\n",
+        ] {
+            let (proxy, ranges) = serve_cut_page(CUT, whole);
+            let client = ParliamentClient::new(&proxy).unwrap();
+            let page = client
+                .page("http://parliament.test/RINF.html")
+                .await
+                .unwrap();
+            assert_eq!(page.as_deref(), Some(&b"abcdef"[..]));
+            assert_eq!(
+                *ranges.lock().unwrap(),
+                [None, Some("bytes=3-".to_string())]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_whole_page_come_back_at_another_length_than_announced_is_an_error() {
+        let (proxy, _) = serve_cut_page(
+            CUT,
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+             7\r\nabcdefg\r\n0\r\n\r\n",
+        );
         let client = ParliamentClient::new(&proxy).unwrap();
-        let page = client
+        let error = client
             .page("http://parliament.test/RINF.html")
             .await
-            .unwrap();
-        assert_eq!(page.as_deref(), Some(&b"abcdef"[..]));
-        assert_eq!(
-            *ranges.lock().unwrap(),
-            [None, Some("bytes=3-".to_string())]
-        );
+            .unwrap_err();
+        assert!(error.to_string().contains("7 bytes of Some(6)"), "{error}");
     }
 }

@@ -10,6 +10,7 @@ pub struct ProvenanceUi {
     /// A source's standing, by the French label the API sends; `None` keeps that label.
     pub authority_value: fn(&str) -> Option<&'static str>,
     pub official_page: &'static str,
+    pub notice: &'static str,
     pub diffuser_page: &'static str,
     pub upstream: &'static str,
     pub permalink: &'static str,

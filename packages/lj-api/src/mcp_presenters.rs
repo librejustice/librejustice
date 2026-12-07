@@ -40,6 +40,14 @@ fn jurisdiction_type_code(jt: lj_dtos::JurisdictionType) -> &'static str {
         Caf => "CAF",
         Crtc => "CRTC",
         Cdbf => "CDBF",
+        Arcom => "ARCOM",
+        Cre => "CRE",
+        Arcep => "ARCEP",
+        Art => "ART",
+        Acpr => "ACPR",
+        Anj => "ANJ",
+        Cneser => "CNESER",
+        Cse => "CSE",
         Ceds => "CEDS",
         Onu => "ONU",
         Cij => "CIJ",
@@ -1974,6 +1982,8 @@ mod tests {
             citantes_total: None,
             lang: None,
             texts: Vec::new(),
+            notice: None,
+            unindexed: false,
         };
         let out = present_decision_detail(&detail, "https://librejustice.fr", &refs());
         assert_eq!(out.text, "Para 1.\n\nPara 2.");
@@ -2049,6 +2059,8 @@ mod tests {
             citantes_total: None,
             lang: None,
             texts: Vec::new(),
+            notice: None,
+            unindexed: false,
         };
         let out = present_decision_detail(&detail, "https://librejustice.fr", &refs());
         assert_eq!(out.case_chronology.len(), 2);
@@ -2118,6 +2130,8 @@ mod tests {
             citantes_total: None,
             lang: None,
             texts: Vec::new(),
+            notice: None,
+            unindexed: false,
         };
 
         let resolved = detail(vec![span(vec![target(Some(
@@ -2621,6 +2635,8 @@ mod tests {
             citantes_total: Some(12),
             lang: None,
             texts: Vec::new(),
+            notice: None,
+            unindexed: false,
         };
         let out = present_decision_detail(&detail, "https://librejustice.fr", &refs());
         let served = serde_json::to_value(&out).unwrap();

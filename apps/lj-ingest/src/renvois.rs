@@ -3,18 +3,20 @@
 //! chaque cible le nom que ses citantes lui donnent (`decisions.case_name`) et
 //! le réinjecte dans le titre, où la jambe BM25 titre le sert.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use anyhow::{anyhow, Result};
 use lj_core::address::CaseAddress;
-use lj_core::case_names::case_name_key;
-use lj_extract::eponyme::parse_renvoi;
+use lj_core::case_names::{case_name_key, short_case_name_key};
+use lj_extract::eponyme::{parse_jade_note, parse_renvoi, RenvoiCandidat};
 use lj_store::repository::{DecisionRepository, ElectedCaseName, Renvoi, TitleInputs};
 
 use crate::case_names::{add_ordinal_keys, add_short_keys, NOM_TROP_COURANT};
 use crate::config::Settings;
 
 const LOT: i64 = 2_000;
+/// ArianeWeb gives the Conseil d'État's analyses, JADE the Tribunal des conflits'.
+const JADE_COURT: &str = "tc";
 
 pub async fn run() -> Result<()> {
     let settings = Settings::from_env()?;
@@ -23,37 +25,42 @@ pub async fn run() -> Result<()> {
     conn.batch_execute("SET statement_timeout = 0").await?;
     let repo = DecisionRepository::new(&conn);
 
-    let (mut apres, mut sources, mut lus, mut ecrits) = (0i64, 0usize, 0usize, 0u64);
-    loop {
-        let lot = repo.ariane_renvois_batch(apres, LOT).await?;
+    let (mut sources, mut lus, mut ecrits) = (0usize, 0usize, 0u64);
+    let ariane = repo.ariane_decisions().await?;
+    for chunk in ariane.chunks(LOT as usize) {
+        let lot = repo.ariane_renvois(chunk).await?;
         if lot.is_empty() {
-            break;
+            continue;
         }
         let mut ids: Vec<i64> = Vec::with_capacity(lot.len());
         let mut rows: Vec<Renvoi> = Vec::new();
         for (id, renvois) in &lot {
-            apres = *id;
             sources += 1;
             ids.push(*id);
             let mut renvoi_no: i16 = 0;
             for brut in renvois {
                 lus += 1;
                 for c in parse_renvoi(brut) {
-                    let numeros = if c.dockets.is_empty() {
-                        vec![String::new()]
-                    } else {
-                        c.dockets.clone()
-                    };
-                    for num in numeros {
-                        rows.push(Renvoi {
-                            decision_id: *id,
-                            renvoi_no,
-                            address: CaseAddress::new(&c.juridiction, &num, &c.date_iso),
-                            nom: c.nom.clone(),
-                        });
-                    }
+                    push_renvoi(&mut rows, *id, renvoi_no, c);
                     renvoi_no += 1;
                 }
+            }
+        }
+        ecrits += repo.replace_renvois(&ids, &rows).await?;
+    }
+    let (mut after, mut notes) = (0i64, 0usize);
+    loop {
+        let batch = repo.jade_notes_batch(JADE_COURT, after, LOT).await?;
+        if batch.is_empty() {
+            break;
+        }
+        let ids: Vec<i64> = batch.iter().map(|(id, _)| *id).collect();
+        let mut rows: Vec<Renvoi> = Vec::new();
+        for (id, note) in &batch {
+            after = *id;
+            notes += 1;
+            for (no, c) in parse_jade_note(note, JADE_COURT).into_iter().enumerate() {
+                push_renvoi(&mut rows, *id, i16::try_from(no)?, c);
             }
         }
         ecrits += repo.replace_renvois(&ids, &rows).await?;
@@ -74,8 +81,25 @@ pub async fn run() -> Result<()> {
         elected.len(),
         effaces.len()
     );
+    println!("renvois: {notes} JADE notes of the Tribunal des conflits read");
     println!("renvois: {manual} decisions named by hand posed again");
     Ok(())
+}
+
+/// One row per number the renvoi writes, one without a number when it writes none.
+fn push_renvoi(rows: &mut Vec<Renvoi>, decision_id: i64, renvoi_no: i16, c: RenvoiCandidat) {
+    let numbers = match c.dockets.is_empty() {
+        true => vec![String::new()],
+        false => c.dockets,
+    };
+    for number in numbers {
+        rows.push(Renvoi {
+            decision_id,
+            renvoi_no,
+            address: CaseAddress::new(&c.juridiction, &number, &c.date_iso),
+            nom: c.nom.clone(),
+        });
+    }
 }
 
 /// The names the renvois elect, those the corpus writes too often dropped, with
@@ -84,10 +108,20 @@ async fn case_names(
     repo: &DecisionRepository<'_>,
 ) -> Result<(Vec<ElectedCaseName>, usize, usize, usize)> {
     let mut by_decision: BTreeMap<i64, ElectedCaseName> = BTreeMap::new();
-    for (decision_id, name) in repo.elected_case_names().await? {
+    let mut uncounted: BTreeSet<String> = BTreeSet::new();
+    let mut carried_shorts: Vec<(i64, String)> = Vec::new();
+    for (decision_id, name, carried) in repo.elected_case_names().await? {
         let key = case_name_key(&name);
         if key.is_empty() {
             continue;
+        }
+        // A key its decision carries was counted when it was posed: 4,300 counts
+        // a week, 0.2 s each, ran past the weekly step's 900 s.
+        if !carried.contains(&key) {
+            uncounted.insert(key.clone());
+        }
+        if let Some(short) = short_case_name_key(&key).filter(|s| carried.contains(s)) {
+            carried_shorts.push((decision_id, short));
         }
         by_decision.insert(
             decision_id,
@@ -100,11 +134,7 @@ async fn case_names(
         );
     }
 
-    let uniques: Vec<&str> = by_decision
-        .values()
-        .filter_map(|e| e.keys.first())
-        .map(String::as_str)
-        .collect();
+    let uniques: Vec<&str> = uncounted.iter().map(String::as_str).collect();
     let courants: HashSet<String> = repo
         .frequent_names(&uniques, NOM_TROP_COURANT)
         .await?
@@ -113,7 +143,15 @@ async fn case_names(
     let avant = by_decision.len();
     by_decision.retain(|_, e| !e.keys.iter().any(|k| courants.contains(k)));
     let ferraille = avant - by_decision.len();
+    let mut shorted: BTreeMap<i64, ElectedCaseName> = BTreeMap::new();
+    for (decision_id, short) in carried_shorts {
+        if let Some(mut e) = by_decision.remove(&decision_id) {
+            e.keys.push(short);
+            shorted.insert(decision_id, e);
+        }
+    }
     let courts = add_short_keys(repo, &mut by_decision).await?;
+    by_decision.append(&mut shorted);
 
     let ordinals = add_ordinal_keys(repo, &mut by_decision).await?;
     Ok((

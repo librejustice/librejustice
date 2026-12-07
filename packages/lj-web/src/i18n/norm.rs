@@ -181,6 +181,7 @@ pub struct NormUi {
     pub fact_nature: &'static str,
     pub fact_issuer: &'static str,
     pub in_force_text: &'static str,
+    pub printed_decision: &'static str,
     pub see_official: &'static str,
     pub fact_authors: &'static str,
     pub fact_fate: &'static str,

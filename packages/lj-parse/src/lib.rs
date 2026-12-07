@@ -41,6 +41,7 @@ mod contribution;
 mod court_sites;
 mod court_summary;
 mod court_summary_ocr;
+pub mod courtlistener;
 mod cssf;
 mod ctn;
 mod ddd;
@@ -66,6 +67,7 @@ mod joradp_ar;
 mod jors;
 mod jort;
 mod jort_ar;
+pub mod journal_ruling;
 mod juportal;
 mod juradm_site;
 mod juricaf;
@@ -79,7 +81,9 @@ mod legalis;
 mod legilux;
 mod legilux_ruling;
 mod legimonaco;
+mod leginova;
 mod lexfind;
+mod lexpol;
 mod lexwork;
 mod lims;
 mod manitoba;
@@ -94,6 +98,7 @@ pub mod parliament_text;
 mod pdf_articles;
 pub mod pdf_pages;
 mod peachjam;
+mod pseudonym;
 pub mod questions;
 mod raadvst;
 mod rechtspraak;
@@ -297,7 +302,16 @@ pub use legilux_ruling::{
 pub use legimonaco::{
     monaco_court, parse_legimonaco, LegimonacoParsed, MonacoCourt, MONACO, MONACO_COURTS,
 };
+pub use leginova::{
+    leginova_code, leginova_codes, leginova_text, leginova_texts, JoncRef, LeginovaArticle,
+    LeginovaChange, LeginovaCode, LeginovaDocument, LeginovaListed,
+};
 pub use lexfind::{lexfind_articles, LexfindLayout};
+pub use lexpol::{
+    jopf_ref, lexpol_document, lexpol_file_articles, lexpol_listing, lexpol_page, lexpol_part,
+    lexpol_parts, JopfRef, LexpolAct, LexpolArticle, LexpolDocument, LexpolEdition, LexpolFile,
+    LexpolListed, LexpolNode, LexpolPage, LexpolRelated, LexpolVersionRef,
+};
 pub use lexwork::lexwork_articles;
 pub use lims::{lims_document, LimsDocument};
 pub use manitoba::{manitoba_links, manitoba_text, MbLink, MbText};
@@ -1872,7 +1886,7 @@ impl FromSourceFields for Decision {
     /// `build_source_fields*`, and the one path the ingest, the re-extraction
     /// and the display read a decision through. A French text in capitals is read
     /// recased, which is the text the ingest stores. Dispatches on the `source_uid`
-    /// prefix for the fonds read from a site (`cedh/`, `cjue/`, `hudoc-esc/`, `undl/`, `icj/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `cada/`, `ccomptes/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `legilux/`, `juradm-site/`, `rgd/`, `gallica/`, a Decisia site's source such as `scc-csc/`, `cce/`, `raadvst-consetat/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
+    /// prefix for the fonds read from a site (`cedh/`, `cjue/`, `hudoc-esc/`, `undl/`, `icj/`, `cnda/`, `ddd/`, `ddd-jurisprudence/`, `amf/`, `adlc/`, `jorf/`, `bulletin/`, `cada/`, `ccomptes/`, `comeu/`, `consiliaweb/`, `juricaf/`, `entscheidsuche/`, `legalis/`, `legimonaco/`, `juportal/`, `rechtspraak/`, `justice-lu/`, `legilux/`, `juradm-site/`, `rgd/`, `gallica/`, a Decisia site's source such as `scc-csc/`, `cce/`, `raadvst-consetat/`, `opencaselaw/`, `a2aj/`, a court site's source such as `cc-bj/`) and the contributions, then on
     /// the shape of `source_fields`: `Dossier`/`Audience` for the opendata XML,
     /// `META_COMMUN` and `META_JURI` for the DILA bulk, the Judilibre JSON otherwise.
     fn from_source_fields(full_text: &str, source_fields: &Value, source_uid: &str) -> Decision {
@@ -1902,6 +1916,8 @@ impl FromSourceFields for Decision {
             amf::from_source_fields_amf(full_text, source_fields, source_uid)
         } else if adlc::source_uid_is_adlc(source_uid) {
             adlc::from_source_fields_adlc(full_text, source_fields, source_uid)
+        } else if journal_ruling::source_uid_is_journal(source_uid) {
+            journal_ruling::from_source_fields_journal(full_text, source_fields, source_uid)
         } else if cada::source_uid_is_cada(source_uid) {
             cada::from_source_fields_cada(full_text, source_fields, source_uid)
         } else if ccomptes::source_uid_is_ccomptes(source_uid) {

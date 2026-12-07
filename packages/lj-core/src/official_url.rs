@@ -156,9 +156,8 @@ pub fn official_url(src: &SourceRef<'_>) -> Option<String> {
         "adlc" | "amf" | "cada" | "ccomptes" | "hudoc-esc" | "undl" | "icj" | "juradm-site"
         | "cce" | "raadvst-consetat" | "cc-bj" | "cc-ci" | "cc-dj" | "cc-dz" | "cc-ma"
         | "hcc-mg" | "jurisprudence-mg" | "african-court" | "ccja" | "cassation-ci"
-        | "cassation-tn" | "cndj-ci" | "journalofficiel-dj" | "rgd" | "gallica" => {
-            src.published_url.map(str::to_string)
-        }
+        | "cassation-tn" | "cndj-ci" | "journalofficiel-dj" | "rgd" | "gallica" | "jorf"
+        | "bulletin" => src.published_url.map(str::to_string),
         "comeu" => uid
             .split_once("-DEC")
             .map(|(case, _)| format!("https://competition-cases.ec.europa.eu/cases/{case}")),

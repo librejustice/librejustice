@@ -347,7 +347,7 @@ impl Run<'_> {
             files.truncate(limit);
         }
         let cache_dir = self.cache.join("adala").join("ar");
-        let bucket = crate::config::Settings::from_env()?.bucket()?;
+        let bucket = crate::config::Settings::from_env()?.archive()?;
         let read_by_ocr = ocr_kept(&bucket).await?;
         let (mut scans, mut repealed, mut unkeyed, mut twice) = (0, 0, 0, 0);
         let (mut left, mut fetched, mut ocr) = (0, 0, 0);

@@ -134,6 +134,9 @@ pub struct ManualFields {
 /// Per judged `(slug, num)`, the `(jurisdiction, text_uid)` it can name.
 pub type DocTexts = HashMap<(String, String), Vec<(String, String)>>;
 
+/// The sources whose sanctions stay out of the sitemap, as CRPA R. 221-16 has the JO print them.
+const UNINDEXED_SOURCES: [&str; 2] = ["jorf", "bulletin"];
+
 impl DecisionRepository<'_> {
     /// The `(jurisdiction, text_uid)` each `(slug, num)` can name, French first: the
     /// text a former slug redirects to, else those under the slug holding `num`.
@@ -739,9 +742,10 @@ impl DecisionRepository<'_> {
                                  ORDER BY {order} LIMIT 1) t
              WHERE d.id % $3 = $2
                AND (d.embed_summary_engine, d.embed_summary_prompt_version)
-                   IS DISTINCT FROM (t.summary_engine, t.summary_prompt_version)
+                   IS DISTINCT FROM (nullif(t.summary_engine, {no_summary}::int2), t.summary_prompt_version)
                AND EXISTS (SELECT 1 FROM decision_chunks c WHERE c.decision_id = d.id)",
-                order = super::pick::order("p", "d")
+                order = super::pick::order("p", "d"),
+                no_summary = lj_summary::NO_SUMMARY
             ));
         }
         let sql = format!(
@@ -788,6 +792,7 @@ impl DecisionRepository<'_> {
                AND EXISTS (SELECT 1 FROM decision_text t WHERE t.decision_id = d.id AND {read})
                AND NOT EXISTS (
                  SELECT 1 FROM decision_text t WHERE t.decision_id = d.id AND {embedded}
+                   AND t.summary_engine IS DISTINCT FROM {no_summary}
                    AND (t.summary IS NULL
                         OR NOT ($7::bool
                                 OR coalesce(t.summary_prompt_version, 0::int2)
@@ -795,7 +800,8 @@ impl DecisionRepository<'_> {
                                 OR coalesce(t.summary_engine, 0::int2) = ANY($6::int2[]))))))
              ORDER BY k.n",
             read = super::pick::read("t"),
-            embedded = super::pick::embedded("t")
+            embedded = super::pick::embedded("t"),
+            no_summary = lj_summary::NO_SUMMARY
         );
         let collages: Vec<i16> = lj_summary::SummaryEngine::COLLAGES
             .iter()
@@ -1381,6 +1387,52 @@ impl DecisionRepository<'_> {
         Ok(())
     }
 
+    /// Marks a text without a summary as turned away, so the queue reads it no more.
+    #[tracing::instrument(name = "db.set_no_summary", skip(self), fields(db.system = "postgresql"))]
+    pub async fn set_no_summary(&self, decision_id: i64, lang: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE decision_text SET summary_engine = $3 \
+                 WHERE decision_id = $1 AND lang = $2 AND summary IS NULL AND summary_engine IS NULL",
+                &[&decision_id, &lang, &lj_summary::NO_SUMMARY],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Holds the seats' summary lock beside the other runs of the base's queue, until the session ends.
+    pub async fn lock_summaries_shared(&self) -> Result<()> {
+        self.conn
+            .execute(
+                "SELECT pg_advisory_lock_shared($1, $2)",
+                &[&SUMMARY_LOCK.0, &SUMMARY_LOCK.1],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Takes the seats' summary lock alone, false while a run of the base's queue holds it.
+    pub async fn try_lock_summaries(&self) -> Result<bool> {
+        let row = self
+            .conn
+            .query_one(
+                "SELECT pg_try_advisory_lock($1, $2)",
+                &[&SUMMARY_LOCK.0, &SUMMARY_LOCK.1],
+            )
+            .await?;
+        Ok(row.get(0))
+    }
+
+    pub async fn unlock_summaries(&self) -> Result<()> {
+        self.conn
+            .execute(
+                "SELECT pg_advisory_unlock($1, $2)",
+                &[&SUMMARY_LOCK.0, &SUMMARY_LOCK.1],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// [`Self::set_summary`] on the read text still below `target_version`, false when
     /// another writer reached the generation first.
     #[tracing::instrument(name = "db.set_stale_summary", skip(self, summary), fields(db.system = "postgresql"))]
@@ -1531,7 +1583,7 @@ impl DecisionRepository<'_> {
         Ok(rows.iter().map(missing_summary_row).collect())
     }
 
-    /// Iterates over every active decision, in PK order. `lastmod` =
+    /// Iterates over every active decision, in PK order, but a sanction a journal prints. `lastmod` =
     /// `GREATEST(date_lecture, updated_at::date)`. Decisions without a `public_id`
     /// are excluded; keyset pagination on `d.id`, materialised as a `Vec`.
     #[tracing::instrument(name = "db.iter_decisions_for_sitemap", skip(self), fields(db.system = "postgresql"))]
@@ -1540,29 +1592,48 @@ impl DecisionRepository<'_> {
         batch_size: i64,
     ) -> Result<Vec<SitemapDecision>> {
         let mut out: Vec<SitemapDecision> = Vec::new();
+        let unindexed: std::collections::HashSet<i64> = self
+            .conn
+            .query(
+                "SELECT decision_id FROM decision_sources
+                 WHERE source = ANY($1) AND deleted_at IS NULL
+                   AND source_fields->>'kind' = 'sanction'",
+                &[&UNINDEXED_SOURCES.as_slice()],
+            )
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
         let mut last_id: i64 = 0;
         loop {
             let rows = self
                 .conn
                 .query(
-                    "
+                    &format!(
+                        "
                 SELECT id, public_id,
                        GREATEST(date_lecture, updated_at::date) AS lastmod,
                        jurisdiction_type, jurisdiction_code
                 FROM decisions
                 WHERE public_id IS NOT NULL
                   AND deleted_at IS NULL
+                  AND {served}
                   AND id > $1
                 ORDER BY id
                 LIMIT $2
                 ",
+                        served = crate::held::served_in("seat_paths", crate::held::HELD_SEATS)
+                    ),
                     &[&last_id, &batch_size],
                 )
                 .await?;
             if rows.is_empty() {
                 return Ok(out);
             }
-            for row in &rows {
+            for row in rows
+                .iter()
+                .filter(|r| !unindexed.contains(&r.get::<_, i64>(0)))
+            {
                 let public_id: String = row.get(1);
                 let lastmod: Option<NaiveDate> = row.get(2);
                 out.push((public_id, row.get(3), row.get(4), lastmod));
@@ -1619,7 +1690,8 @@ impl DecisionRepository<'_> {
         let rows = self
             .conn
             .query(
-                "
+                &format!(
+                    "
                 SELECT public_id, jurisdiction_type, jurisdiction_code FROM (
                     SELECT DISTINCT ON (d.public_id)
                            d.public_id AS public_id, d.jurisdiction_type AS jurisdiction_type,
@@ -1630,12 +1702,15 @@ impl DecisionRepository<'_> {
                     WHERE s.ingested_at >= $1
                       AND s.deleted_at IS NULL
                       AND d.deleted_at IS NULL
+                      AND {served}
                       AND d.public_id IS NOT NULL
                     ORDER BY d.public_id, s.ingested_at DESC
                 ) f
                 ORDER BY f.ingested_at DESC
                 LIMIT $2
                 ",
+                    served = crate::held::served_in("d.seat_paths", crate::held::HELD_SEATS)
+                ),
                 &[&since, &limit],
             )
             .await?;
@@ -1684,10 +1759,12 @@ impl DecisionRepository<'_> {
                 FROM porteuses p
                 JOIN decision_text t ON t.decision_id = p.decision_id AND {read}
                 WHERE t.deleted_at IS NULL
+                  AND t.summary_engine IS DISTINCT FROM {no_summary}
                   AND (t.summary_engine IS NULL OR t.summary_engine <> ALL($1))
                 ORDER BY t.decision_id
                 ",
-                    read = super::pick::read("t")
+                    read = super::pick::read("t"),
+                    no_summary = lj_summary::NO_SUMMARY
                 ),
                 &[&collage_codes, &prose_min],
             )
@@ -1791,7 +1868,7 @@ impl DecisionRepository<'_> {
                   AND d.id <= $2
                   AND t.lang = ANY($6)
                   AND (
-                    t.summary IS NULL
+                    (t.summary IS NULL AND t.summary_engine IS NULL)
                     OR ($5 AND t.lang = 'fr' AND (
                       t.summary_prompt_version IS NULL
                       OR t.summary_prompt_version < CASE WHEN t.lang = 'fr' THEN $8::int2 ELSE $3::int2 END
@@ -1878,7 +1955,7 @@ impl DecisionRepository<'_> {
                   AND (NOT $6 OR d.case_name IS NOT NULL)
                   AND t.lang = ANY($7)
                   AND (
-                    t.summary IS NULL
+                    (t.summary IS NULL AND t.summary_engine IS NULL)
                     OR ($2 AND t.lang = 'fr' AND (
                       t.summary_prompt_version IS NULL
                       OR t.summary_prompt_version < CASE WHEN t.lang = 'fr' THEN $9::int2 ELSE $1::int2 END
@@ -1947,7 +2024,7 @@ impl DecisionRepository<'_> {
                 JOIN decision_text t ON t.decision_id = d.id AND {embedded}
                 LEFT JOIN jurisdiction j ON j.code = d.jurisdiction_code
                 WHERE (
-                    t.summary IS NULL
+                    (t.summary IS NULL AND t.summary_engine IS NULL)
                     OR ($2 AND t.lang = 'fr' AND (
                       t.summary_prompt_version IS NULL
                       OR t.summary_prompt_version < CASE WHEN t.lang = 'fr' THEN $10::int2 ELSE $1::int2 END
@@ -2020,6 +2097,7 @@ impl DecisionRepository<'_> {
                 LEFT JOIN decision_text_reader_summary r ON r.decision_text_id = t.id AND r.lang = $1
                 WHERE t.lang <> $1
                   AND t.lang = ANY($7)
+                  AND t.summary_engine IS DISTINCT FROM {no_summary}
                   AND (r.decision_text_id IS NULL OR ($2 AND r.summary_prompt_version < $3))
                   AND d.public_id IS NOT NULL
                   AND d.deleted_at IS NULL
@@ -2027,7 +2105,8 @@ impl DecisionRepository<'_> {
                          d.date_lecture DESC NULLS LAST, d.id DESC
                 LIMIT $4
                 ",
-                    read = super::pick::read("t")
+                    read = super::pick::read("t"),
+                    no_summary = lj_summary::NO_SUMMARY
                 ),
                 &[
                     &reader,
@@ -2192,8 +2271,11 @@ impl DecisionRepository<'_> {
 
 /// The columns of [`MissingSummaryRow`] over `d`, `j` and the text `t`, but whether
 /// `t` is the read text.
+/// The seats' summary lock, in the two-int4 space: `'LJ'`, `'sum'`.
+const SUMMARY_LOCK: (i32, i32) = (0x4C4A, 0x73756D);
+
 const SUMMARY_ROW: &str = "d.id, d.public_id, d.jurisdiction_type, j.label, \
-                           d.date_lecture::text, d.docket_numbers, t.lang";
+                           d.date_lecture::text, d.docket_numbers, t.lang, t.summary IS NOT NULL";
 
 /// A row selected as [`SUMMARY_ROW`] then whether its text is the read one.
 fn missing_summary_row(row: &tokio_postgres::Row) -> MissingSummaryRow {
@@ -2206,7 +2288,8 @@ fn missing_summary_row(row: &tokio_postgres::Row) -> MissingSummaryRow {
         date_lecture: row.get(4),
         docket_numbers: docket.filter(|v| !v.is_empty()),
         lang: row.get(6),
-        read: row.get(7),
+        summarised: row.get(7),
+        read: row.get(8),
     }
 }
 

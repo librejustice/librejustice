@@ -1,5 +1,6 @@
 //! `load-rgd`: the Conseil d'État's and the Tribunal des conflits' decisions of the Revue générale
-//! du droit, from the posts kept under the state dir.
+//! du droit, from the posts kept under the state dir; `merge-rgd-twins`: the decisions a second post
+//! of one decision created apart, and the posts carrying another decision's text.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -13,7 +14,7 @@ use lj_core::decision::Decision;
 use lj_parse::{
     rgd_head, rgd_post, rgd_source_fields, rgd_source_uid, rgd_text, FromSourceFields, RgdRefused,
 };
-use lj_store::repository::{DecisionRepository, ElectedCaseName};
+use lj_store::repository::{DecisionRepository, ElectedCaseName, SOURCE_TWIN_CONTAINMENT};
 
 use crate::case_names::add_short_keys;
 
@@ -26,6 +27,10 @@ use super::{
 
 /// A post under 200 characters holds a file's link and no text; the shortest decision holds 456.
 const MIN_TEXT_CHARS: usize = 200;
+
+/// The share a `day` pair's loser must hold in its keeper, below the 0.8 of a docket pair: of the
+/// six docketless pairs read by hand, an anonymised post holds its named twin at 0.745.
+const DAY_TWIN_CONTAINMENT: f64 = 0.7;
 
 /// Every `<prefix>*.json` under `dir/<sub>`, in name order.
 fn pages(dir: &Path, sub: &str, prefix: &str) -> Result<Vec<Vec<Value>>> {
@@ -174,6 +179,105 @@ pub async fn load_rgd(dir: &Path, dry_run: bool) -> Result<()> {
         names_changed = changed,
         short_keys_refused = short_refused,
         "rgd: loaded"
+    );
+    Ok(())
+}
+
+/// Merges each decision the Revue générale du droit alone holds into the decision the reviewed
+/// `pairs` file names beside it, `<keeper> <loser>` a line, when both share court, day and a
+/// docket key and the loser's text is held in the keeper's; retires each post a
+/// `retire <source_uid> <holder>` line names, whose text is the holder's decision, until the post
+/// changes. A pair an earlier run merged has its keeper's fields fused again, so a run stopped
+/// before its end is replayed whole. Writes nothing unless `apply`.
+pub async fn merge_rgd_twins(pairs: &Path, apply: bool) -> Result<()> {
+    let listed = fs::read_to_string(pairs).with_context(|| format!("{}", pairs.display()))?;
+    let (mut twins, mut misplaced) = (Vec::new(), Vec::new());
+    for line in listed.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let id = |f: &str| {
+            f.parse::<i64>()
+                .with_context(|| format!("pairs line {line:?}"))
+        };
+        match fields[..] {
+            ["day", keeper, loser] => twins.push((id(keeper)?, id(loser)?, true)),
+            ["retire", uid, holder] => misplaced.push((
+                uid.to_string(),
+                id(holder)?,
+            )),
+            [keeper, loser] => twins.push((id(keeper)?, id(loser)?, false)),
+            _ => bail!("pairs line {line:?}: `<keeper> <loser>`, `day <keeper> <loser>` or `retire <source_uid> <holder>` expected"),
+        }
+    }
+    let pool = europe_pool().await?;
+    let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
+    let repo = DecisionRepository::new(&conn);
+    let (mut merged, mut merged_before, mut retired, mut refused) =
+        (0usize, 0usize, 0usize, 0usize);
+    let mut keepers = Vec::new();
+    for (keeper, loser, by_day) in twins {
+        let floor = if by_day {
+            DAY_TWIN_CONTAINMENT
+        } else {
+            SOURCE_TWIN_CONTAINMENT
+        };
+        match repo.twin_containment(keeper, loser, "rgd", by_day).await? {
+            Some(c) if c >= floor => {
+                if apply {
+                    repo.absorb_into(loser, keeper).await?;
+                    keepers.push(keeper);
+                }
+                tracing::info!(
+                    keeper,
+                    loser,
+                    containment = c,
+                    by_day,
+                    apply,
+                    "merge-rgd-twins: merged"
+                );
+                merged += 1;
+            }
+            None if repo.absorbed(keeper, loser, "rgd").await? => {
+                if apply {
+                    keepers.push(keeper);
+                }
+                tracing::info!(
+                    keeper,
+                    loser,
+                    by_day,
+                    apply,
+                    "merge-rgd-twins: merged before"
+                );
+                merged_before += 1;
+            }
+            c => {
+                tracing::warn!(keeper, loser, containment = ?c, by_day, "merge-rgd-twins: refused");
+                refused += 1;
+            }
+        }
+    }
+    for (uid, holder) in misplaced {
+        if !repo.held_elsewhere(&uid, holder, "rgd").await? {
+            tracing::warn!(uid, holder, "merge-rgd-twins: retirement refused");
+            refused += 1;
+            continue;
+        }
+        if apply {
+            repo.expire_provenance(&uid).await?;
+        }
+        tracing::info!(uid, holder, apply, "merge-rgd-twins: retired");
+        retired += 1;
+    }
+    super::reextract::fuse_written(&repo, &keepers).await?;
+    tracing::warn!(
+        merged,
+        merged_before,
+        retired,
+        refused,
+        apply,
+        "merge-rgd-twins: done"
     );
     Ok(())
 }

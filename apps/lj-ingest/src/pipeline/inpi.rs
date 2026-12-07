@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use chrono::{Days, Months, NaiveDate, Utc};
@@ -60,7 +61,13 @@ impl Cache {
             let company: Company = serde_json::from_str(&line)?;
             companies.insert(company.siren.clone(), company);
         }
-        let stored = lines(&dir.join("stored.txt"))?.into_iter().collect();
+        let stored: HashSet<String> = lines(&dir.join("stored.txt"))?.into_iter().collect();
+        // A run cut before its compaction leaves its stored deeds in the pending it listed.
+        for company in companies.values_mut() {
+            company
+                .pending
+                .retain(|d| !stored.contains(&format!("{}/{}", company.siren, d.id)));
+        }
         Ok(Self {
             dir,
             companies,
@@ -225,6 +232,7 @@ struct Run {
     cache: Cache,
     puts: JoinSet<(String, String, usize, Result<()>)>,
     calls: u64,
+    deadline: Option<Instant>,
     listed: usize,
     relisted: usize,
     stored: usize,
@@ -236,6 +244,7 @@ struct Run {
 impl Run {
     fn spent(&self) -> bool {
         self.client.spent.calls() >= self.calls
+            || self.deadline.is_some_and(|d| Instant::now() >= d)
     }
 
     /// Lists again, the oldest listed first, the companies listed more than [`RELIST`] ago: a
@@ -443,8 +452,9 @@ async fn locked() -> Result<Option<deadpool_postgres::Object>> {
 }
 
 /// Lists again the companies due, then downloads, one call at a time, until `calls` INPI calls are
-/// spent or the INPI answers 429.
-pub async fn inpi_deeds(calls: u64) -> Result<()> {
+/// spent, `minutes` have passed or the INPI answers 429.
+pub async fn inpi_deeds(calls: u64, minutes: Option<u64>) -> Result<()> {
+    let deadline = minutes.map(|m| Instant::now() + Duration::from_secs(m * 60));
     let settings = Settings::from_env()?;
     let client = InpiClient::new(
         &settings.egress_proxy,
@@ -461,10 +471,11 @@ pub async fn inpi_deeds(calls: u64) -> Result<()> {
     let mut run = Run {
         conn,
         client,
-        bucket: settings.bucket()?,
+        bucket: settings.archive()?,
         cache: Cache::open(settings.paths().inpi())?,
         puts: JoinSet::new(),
         calls,
+        deadline,
         listed: 0,
         relisted: 0,
         stored: 0,
@@ -539,7 +550,7 @@ pub async fn inpi_deeds_index() -> Result<()> {
         }
     }
     cache.compact()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let mut reads = JoinSet::new();
     let (mut read, mut missing) = (0, 0);
     let mut queue = unread.into_iter();

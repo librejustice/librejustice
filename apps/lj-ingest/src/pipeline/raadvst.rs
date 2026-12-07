@@ -217,7 +217,7 @@ fn candidate(parsed: RaadvstParsed, pdf: &[u8]) -> Candidate {
 /// bucket every document it lacks, `limit` PDFs at most.
 async fn fetch(settings: &Settings, dir: &Path, limit: Option<usize>) -> Result<()> {
     let client = RaadvstClient::new(&settings.egress_proxy)?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let mut held: HashSet<String> = bucket.keys(BUCKET_PREFIX).await?.into_iter().collect();
     let refused = read_refused(dir)?;
     let started = Instant::now();
@@ -392,7 +392,7 @@ async fn load(
     again: bool,
     only: &HashSet<u32>,
 ) -> Result<()> {
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let held: HashSet<String> = bucket.keys(BUCKET_PREFIX).await?.into_iter().collect();
     let pool = europe_pool().await?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;

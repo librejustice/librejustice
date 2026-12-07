@@ -83,7 +83,8 @@ pub fn routed(decision: &Decision) -> Result<()> {
         Some(
             "TA" | "CAA" | "CE" | "CC" | "CA" | "TJ" | "TCOM" | "CPH" | "ASSISES" | "CCD"
             | "CONSTIT" | "TC" | "CEDH" | "CJUE" | "CNDA" | "CNIL" | "DDD" | "ADLC" | "AMF"
-            | "CADA" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF" | "COMEU" | "CEDS" | "ONU" | "CIJ",
+            | "CADA" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF" | "COMEU" | "CEDS" | "ONU" | "CIJ"
+            | "ARCOM" | "CRE" | "ARCEP" | "ART" | "ACPR" | "ANJ" | "CNESER" | "CSE",
         ) => Ok(()),
         _ => Err(lj_core::error::CoreError::UnknownJuridiction(
             decision.jurisdiction_type.clone(),
@@ -300,7 +301,25 @@ pub fn jurisdiction_name_scanned(
     }
     if matches!(
         d.jurisdiction_type.as_deref(),
-        Some("DDD" | "ADLC" | "AMF" | "COMEU" | "CCOMPTES" | "CAF" | "CRTC" | "CDBF" | "ONU")
+        Some(
+            "DDD"
+                | "ADLC"
+                | "AMF"
+                | "COMEU"
+                | "CCOMPTES"
+                | "CAF"
+                | "CRTC"
+                | "CDBF"
+                | "ONU"
+                | "ARCOM"
+                | "CRE"
+                | "ARCEP"
+                | "ART"
+                | "ACPR"
+                | "ANJ"
+                | "CNESER"
+                | "CSE"
+        )
     ) {
         return d.jurisdiction_name.clone();
     }

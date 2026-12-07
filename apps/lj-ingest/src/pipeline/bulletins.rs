@@ -10,7 +10,7 @@ use anyhow::{anyhow, Result};
 use chrono::NaiveDate;
 
 use lj_bucket::{key, Bucket};
-use lj_sources::bulletins::{self, BulletinClient, BulletinNotice, BulletinSite};
+use lj_sources::bulletins::{self, BulletinClient, BulletinNotice, BulletinSite, OcrMissed};
 use lj_store::repository::{BodyWrite, DecisionRepository, Edition, LegalTextRow, PublicationRow};
 use serde_json::Value;
 
@@ -37,8 +37,8 @@ const ACPR_NORMS: [&str; 6] = [
     "Principe d'application sectoriel",
 ];
 
-/// A scanned notice the OCR missed waits this long before a daily run asks
-/// again; `--full` asks at once.
+/// A scanned notice the OCR missed waits this long before a run asks again,
+/// listed or not; `--full` asks at once.
 const OCR_RETRY_DAYS: i64 = 7;
 const BULLETIN: Edition = Edition {
     language: "fr",
@@ -51,6 +51,7 @@ struct Counts {
     todo: usize,
     held_elsewhere: usize,
     norms: usize,
+    rulings: usize,
     publications: usize,
     ocr: usize,
     ocr_missed: usize,
@@ -68,15 +69,15 @@ enum Body {
     },
     /// Scanned, and no OCR key answered: left unvisited for the next run.
     OcrMissed,
-    /// No document, a dead link or an unreadable PDF.
+    /// No document, a dead link or an unreadable file.
     Missing,
 }
 
 pub async fn sync_bulletins(site: Option<BulletinSite>, full: bool, dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
     let client = BulletinClient::new(
-        (!settings.page_gateway.is_empty()).then(|| settings.page_gateway.clone()),
-        (!settings.egress_proxy.is_empty()).then(|| settings.egress_proxy.clone()),
+        settings.fetch_service.clone(),
+        &settings.egress_proxy,
         settings.cache_dir(),
     )?;
     // The year before is read only while it is under 60 days old, the sites
@@ -104,7 +105,7 @@ pub async fn sync_bulletins(site: Option<BulletinSite>, full: bool, dry_run: boo
         .map_err(|e| anyhow!("migrations: {e}"))?;
     let repo = DecisionRepository::new(&conn);
     let ocr = Ocr::from_pool(&repo).await?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let mut failed_sites = Vec::new();
     for &site in &sites {
         let dir = bulletins::site_dir(&settings.cache_dir(), site);
@@ -126,6 +127,7 @@ pub async fn sync_bulletins(site: Option<BulletinSite>, full: bool, dry_run: boo
                 todo = c.todo,
                 held_elsewhere = c.held_elsewhere,
                 norms = c.norms,
+                rulings = c.rulings,
                 publications = c.publications,
                 ocr = c.ocr,
                 ocr_missed = c.ocr_missed,
@@ -168,15 +170,8 @@ async fn sync_site(
     let mut filed = bulletins::load_filed(dir)?;
     let today = chrono::Utc::now().date_naive();
     let notices = client.list(site, since).await?;
-    let (todo, later): (Vec<BulletinNotice>, Vec<BulletinNotice>) = notices
-        .iter()
-        .filter(|n| !published.contains(&n.native_id))
-        .cloned()
-        .partition(|n| {
-            full || missed
-                .get(&n.native_id)
-                .is_none_or(|&d| (today - d).num_days() >= OCR_RETRY_DAYS)
-        });
+    missed.retain(|id, _| !published.contains(id));
+    let (todo, later) = queue(&notices, &published, &missed, today, full);
     let mut c = Counts {
         listed: notices.len(),
         todo: todo.len(),
@@ -184,6 +179,7 @@ async fn sync_site(
         ..Counts::default()
     };
     let mut written = Vec::new();
+    let mut rulings = Vec::new();
     for mut n in todo {
         let uid = n.text_uid();
         if let Err(e) = client.enrich(&mut n).await {
@@ -201,7 +197,13 @@ async fn sync_site(
                 }
                 Ok(Body::OcrMissed) => {
                     c.ocr_missed += 1;
-                    missed.insert(n.native_id, today);
+                    missed.insert(
+                        n.native_id.clone(),
+                        OcrMissed {
+                            on: today,
+                            notice: n,
+                        },
+                    );
                     save_ocr_missed(dir, &missed).await?;
                     continue;
                 }
@@ -225,7 +227,14 @@ async fn sync_site(
         {
             n.title = title;
         }
-        let mut nature = norm_nature(&n);
+        let journal = lj_norm::applicability::journal_code(&uid, "FR");
+        let ruling = body.as_deref().is_some_and(|b| {
+            super::journal_rulings::prints_ruling(&journal, &n.title, b, n.signed)
+        });
+        if ruling {
+            rulings.push(uid.clone());
+        }
+        let mut nature = norm_nature(&n).filter(|_| !ruling);
         if nature.is_some() && held_elsewhere(repo, &n, &uid).await? {
             c.held_elsewhere += 1;
             nature = None;
@@ -258,6 +267,9 @@ async fn sync_site(
     }
     save_published(dir, &published).await?;
     save_ocr_missed(dir, &missed).await?;
+    c.rulings = super::journal_rulings::sort_written(repo, &rulings)
+        .await?
+        .len();
 
     // A daily run files what it wrote; `--full` also what was written before
     // the files were kept.
@@ -287,6 +299,33 @@ async fn sync_site(
     }
     save_filed(dir, &filed).await?;
     Ok(c)
+}
+
+/// The notices to read and those left waiting: the listed ones not yet written and the missed
+/// ones the listing no longer shows, a missed one read once [`OCR_RETRY_DAYS`] have passed.
+fn queue(
+    listed: &[BulletinNotice],
+    published: &BTreeSet<String>,
+    missed: &BTreeMap<String, OcrMissed>,
+    today: NaiveDate,
+    full: bool,
+) -> (Vec<BulletinNotice>, Vec<BulletinNotice>) {
+    let shown: BTreeSet<&str> = listed.iter().map(|n| n.native_id.as_str()).collect();
+    listed
+        .iter()
+        .chain(
+            missed
+                .values()
+                .map(|m| &m.notice)
+                .filter(|n| !shown.contains(n.native_id.as_str())),
+        )
+        .filter(|n| !published.contains(&n.native_id))
+        .cloned()
+        .partition(|n| {
+            full || missed
+                .get(&n.native_id)
+                .is_none_or(|m| (today - m.on).num_days() >= OCR_RETRY_DAYS)
+        })
 }
 
 /// Keeps a written notice's PDF in the bucket: the issue it was cut from, else
@@ -481,6 +520,24 @@ async fn fetch_body(
     {
         return Ok(Body::Text { text, ocr: false });
     }
+    // Ecological transition and culture serve some texts as Word files.
+    if matches!(
+        lj_office::Format::of(&bytes),
+        Ok(lj_office::Format::Doc | lj_office::Format::Docx | lj_office::Format::Odt)
+    ) {
+        let doc = bytes.clone();
+        let read = tokio::task::spawn_blocking(move || lj_office::open(&doc).map(|d| d.text()))
+            .await
+            .map_err(|e| anyhow!("word task: {e}"))?;
+        return Ok(match read {
+            Ok(text) => body_from_text_layer(&text)
+                .map_or(Body::Missing, |text| Body::Text { text, ocr: false }),
+            Err(e) => {
+                tracing::warn!(uid = %n.text_uid(), error = %e, "bulletin: unreadable word document");
+                Body::Missing
+            }
+        });
+    }
     let pdf = bytes.clone();
     let layer = tokio::task::spawn_blocking(move || lj_sources::pdf::pdftotext_extract(&pdf))
         .await
@@ -497,16 +554,10 @@ async fn fetch_body(
     }
     let answer = key::ocr(&key);
     if let Some(pages) = ocr::kept::<Vec<Value>>(bucket, &answer).await? {
-        return Ok(Body::Text {
-            text: lj_parse::clean_ocr_markdown(&ocr::text(&pages)),
-            ocr: true,
-        });
+        return Ok(scanned(lj_parse::clean_ocr_markdown(&ocr::text(&pages))));
     }
     if let Some(md) = bulletins::load_cached_ocr(dir, &n.native_id)? {
-        return Ok(Body::Text {
-            text: lj_parse::clean_ocr_markdown(&md),
-            ocr: true,
-        });
+        return Ok(scanned(lj_parse::clean_ocr_markdown(&md)));
     }
     let Some(ocr) = ocr else {
         return Ok(Body::OcrMissed);
@@ -515,10 +566,7 @@ async fn fetch_body(
         .document_kept(bucket, &answer, &bytes, &n.text_uid())
         .await
     {
-        Ok(reading) => Ok(Body::Text {
-            text: lj_parse::clean_ocr_markdown(&reading.text()),
-            ocr: true,
-        }),
+        Ok(reading) => Ok(scanned(lj_parse::clean_ocr_markdown(&reading.text()))),
         Err(e) => {
             tracing::warn!(uid = %n.text_uid(), error = %e, "bulletin: scanned OCR fallback failed");
             Ok(Body::OcrMissed)
@@ -526,11 +574,20 @@ async fn fetch_body(
     }
 }
 
+/// A scan the OCR reads no text on, the blank page some sites serve, has no body.
+fn scanned(text: String) -> Body {
+    if text.trim().is_empty() {
+        Body::Missing
+    } else {
+        Body::Text { text, ocr: true }
+    }
+}
+
 /// Rewrites the body of every bulletin notice whose OCR answer the bucket keeps, from that
 /// answer: its publication's, and its norm's when it is one.
 pub async fn rebuild_bulletins_ocr() -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -572,7 +629,7 @@ pub async fn rebuild_bulletins_ocr() -> Result<()> {
 /// [`ocr::suspect`] ones, and rewrites the bodies from them.
 pub async fn blank_bulletins_ocr(dry_run: bool) -> Result<()> {
     let settings = Settings::from_env()?;
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let pool =
         lj_pg::db::build_pool(&settings.db_url, 1).map_err(|e| anyhow!("build_pool: {e}"))?;
     let conn = pool.get().await.map_err(|e| anyhow!("pool.get: {e}"))?;
@@ -640,7 +697,7 @@ pub async fn blank_bulletins_ocr(dry_run: bool) -> Result<()> {
     Ok(())
 }
 
-async fn save_ocr_missed(dir: &Path, missed: &BTreeMap<String, NaiveDate>) -> Result<()> {
+async fn save_ocr_missed(dir: &Path, missed: &BTreeMap<String, OcrMissed>) -> Result<()> {
     let (dir, missed) = (dir.to_path_buf(), missed.clone());
     tokio::task::spawn_blocking(move || bulletins::save_ocr_missed(&dir, &missed))
         .await
@@ -662,4 +719,53 @@ async fn save_published(dir: &Path, published: &BTreeSet<String>) -> Result<()> 
         .await
         .map_err(|e| anyhow!("published task: {e}"))?
         .map_err(|e| anyhow!("save_published: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice(id: &str) -> BulletinNotice {
+        BulletinNotice {
+            site: BulletinSite::Meae,
+            native_id: id.to_string(),
+            nor: None,
+            kind: "Arrêté".to_string(),
+            title: format!("Arrêté {id}"),
+            signed: None,
+            published: None,
+            notice_url: format!("https://example.org/{id}.pdf"),
+            body_url: Some(format!("https://example.org/{id}.pdf")),
+            body: None,
+            legifrance_uid: None,
+            doctrine: false,
+            abrogated: false,
+        }
+    }
+
+    #[test]
+    fn a_missed_notice_the_listing_no_longer_shows_is_read_again_after_its_wait() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).expect("valid date");
+        let missed: BTreeMap<String, OcrMissed> = [("old", 1), ("recent", 3)]
+            .into_iter()
+            .map(|(id, d)| {
+                let m = OcrMissed {
+                    on: day(d),
+                    notice: notice(id),
+                };
+                (id.to_string(), m)
+            })
+            .collect();
+        let published = BTreeSet::from(["done".to_string()]);
+        let listed = [notice("new"), notice("done"), notice("recent")];
+        let ids = |v: Vec<BulletinNotice>| v.into_iter().map(|n| n.native_id).collect::<Vec<_>>();
+
+        let (todo, later) = queue(&listed, &published, &missed, day(8), false);
+        assert_eq!(ids(todo), ["new", "old"]);
+        assert_eq!(ids(later), ["recent"]);
+
+        let (todo, later) = queue(&listed, &published, &missed, day(8), true);
+        assert_eq!(ids(todo), ["new", "recent", "old"]);
+        assert!(later.is_empty());
+    }
 }

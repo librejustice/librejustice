@@ -395,7 +395,7 @@ pub async fn sync_joradp(a: JoradpArgs) -> Result<()> {
             ocr
         }
     };
-    let bucket = settings.bucket()?;
+    let bucket = settings.archive()?;
     let client = JoradpClient::new(&settings.egress_proxy)?;
     if a.language == ARABIC.language {
         return arabic(&a, &repo, ocr.as_ref(), &bucket, &client).await;

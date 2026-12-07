@@ -284,7 +284,7 @@ impl Run<'_> {
             ),
             None => None,
         };
-        let bucket = crate::config::Settings::from_env()?.bucket()?;
+        let bucket = crate::config::Settings::from_env()?.archive()?;
         let mut reads = futures::stream::iter(issues)
             .map(|(issue, acts)| {
                 let (ocr, bucket) = (ocr.as_ref(), &bucket);

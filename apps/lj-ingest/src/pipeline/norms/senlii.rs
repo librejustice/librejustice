@@ -606,7 +606,7 @@ impl Run<'_> {
             .await
             .map_err(|e| anyhow!("pool.get: {e}"))?;
         let repo = DecisionRepository::new(&conn);
-        let bucket = crate::config::Settings::from_env()?.bucket()?;
+        let bucket = crate::config::Settings::from_env()?.archive()?;
         let reader = match self.dry_run {
             true => None,
             false => Ocr::from_pool(&repo).await?,

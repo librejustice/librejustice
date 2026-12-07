@@ -285,7 +285,7 @@ impl JuportalClient {
         let url = format!("{BASE_URL}/content/{ecli}/{language}");
         let Answer { status, body, .. } =
             self.pacer.send("juportal.be", self.http.get(&url)).await?;
-        if matches!(status, 400 | 404) && body.contains("Invalid ECLI") {
+        if unknown_ecli(status, &body) {
             return Ok(None);
         }
         if status != 200 || !lj_parse::is_juportal_page(&body) {
@@ -295,6 +295,13 @@ impl JuportalClient {
         }
         Ok(Some(body))
     }
+}
+
+/// The portal answers 400 to a malformed ECLI and 404 to a well-formed one it does not hold.
+fn unknown_ecli(status: u16, body: &str) -> bool {
+    matches!(status, 400 | 404)
+        && (body.contains("Invalid ECLI")
+            || (body.contains("ECLI number") && body.contains("NOT FOUND")))
 }
 
 #[derive(Deserialize)]
@@ -454,6 +461,20 @@ impl EcliClient {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn an_ecli_the_portal_does_not_hold_is_gone_and_another_404_is_not() {
+        assert!(unknown_ecli(
+            404,
+            "<h2>ECLI number ECLI:BE:CASS:2023:ARR.20230718.VAK.11 NOT FOUND </h2>"
+        ));
+        assert!(unknown_ecli(
+            400,
+            "<h2>Error: Invalid ECLI ID - 1 element(s) </h2>"
+        ));
+        assert!(!unknown_ecli(404, "<html><title>NOT FOUND</title></html>"));
+        assert!(!unknown_ecli(200, "ECLI number NOT FOUND"));
+    }
 
     #[test]
     fn a_feed_url_carries_the_portal_s_serialised_criteria_deflated() {
