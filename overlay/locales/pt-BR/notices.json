@@ -1,0 +1,172 @@
+{
+  "unavailable": {
+    "kind": "fn",
+    "params": ["error"],
+    "template": "Pesquisa indisponível ({error})."
+  },
+  "sort_deadline": "Prazo mais próximo",
+  "sort_seen": "Vistos por último",
+  "sort_published": "Publicação mais recente",
+  "open_notices": "Editais publicados, ainda abertos",
+  "sort_by": "Ordenar por",
+  "subscribe": "Assinar estes filtros",
+  "rss": "Feed RSS de novidades",
+  "ics": "Agenda de prazos (ICS)",
+  "no_account": "Sem conta: o endereço já é a assinatura.",
+  "closed_included": "Incluindo licitações encerradas",
+  "none_open": "Nenhum edital aberto para estes filtros.",
+  "due_before": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Envio até {day}"
+  },
+  "published_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "Publicado em {day}"
+  },
+  "filter": "Filtrar…",
+  "filter_zone": "Filtrar (ex. Guiana…)",
+  "filter_cpv": "Filtrar (ex. obras…)",
+  "filter_trade": "Filtrar (ex. marcenaria…)",
+  "see_all": {
+    "kind": "fn",
+    "params": ["total"],
+    "template": "{total} · ver tudo"
+  },
+  "channels": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "{n} canais"
+  },
+  "title": "Diários e editais - Justiça Livre",
+  "title_for": {
+    "kind": "fn",
+    "params": ["query"],
+    "template": "{query} - Diários e editais - Justiça Livre"
+  },
+  "heading": "Diários e editais",
+  "by_department": "Por departamento",
+  "public_markets": "Licitações públicas",
+  "index_description": {
+    "kind": "fn",
+    "params": ["total"],
+    "template": "As {total} licitações públicas abertas na França, departamento por departamento: objeto, órgão comprador e prazo limite para envio das propostas."
+  },
+  "index_title": "Licitações públicas por departamento - Justiça Livre",
+  "index_heading": "Licitações públicas por departamento",
+  "index_intro": {
+    "kind": "fn",
+    "params": ["total"],
+    "template": "{total} licitações abertas, coletadas dos portais de compradores e do BOAMP. Cada departamento leva aos seus avisos em andamento, do prazo mais próximo ao mais distante."
+  },
+  "search_all": "Buscar em todos os editais",
+  "departments": "Departamentos",
+  "by_nature": "Por natureza",
+  "department_empty": "Nenhuma licitação aberta neste departamento",
+  "department_title": {
+    "kind": "fn_arms",
+    "params": ["name", "page"],
+    "arms": {
+      "page_gt_1": "Licitações públicas: {name} (página {page}) - Justiça Livre",
+      "default": "Licitações públicas em andamento: {name} - Justiça Livre"
+    }
+  },
+  "department_description": {
+    "kind": "fn",
+    "params": ["total", "name"],
+    "template": "As {total} licitações públicas abertas em {name}: objeto, órgão comprador, prazo limite para envio das propostas e link para o edital."
+  },
+  "department_heading": {
+    "kind": "fn",
+    "params": ["name"],
+    "template": "Licitações públicas: {name}"
+  },
+  "department_intro": {
+    "kind": "fn",
+    "params": ["total"],
+    "template": "{total} licitações abertas, do prazo mais próximo ao mais distante."
+  },
+  "filter_by_trade": "Filtrar por área ou atividade",
+  "follow_department": "Acompanhar este departamento",
+  "follow_text": "Dois feeds, sem conta nem cadastro: as novidades no seu leitor e os prazos na sua agenda.",
+  "calendar": "Calendário de prazos (ICS)",
+  "merged": "Ver a ficha atualizada deste edital",
+  "description_awarded": {
+    "kind": "fn",
+    "params": ["buyer"],
+    "template": "Contrato adjudicado, {buyer}: vencedores, valores e número de propostas recebidas."
+  },
+  "description_open": {
+    "kind": "fn",
+    "params": ["department", "buyer", "day"],
+    "template": "Licitação pública ({department}): {buyer}, envio das propostas até {day}, edital e aviso em link direto."
+  },
+  "description_other": {
+    "kind": "fn",
+    "params": ["buyer"],
+    "template": "Licitação pública, {buyer}: objeto, referência, aviso e documentos do edital."
+  },
+  "closed": "Licitação encerrada: o prazo expirou ou o aviso saiu das plataformas.",
+  "fact_due": "Envio das propostas",
+  "not_published": "não publicado",
+  "fact_published": "Publicação",
+  "fact_nature": "Natureza",
+  "fact_cpv": "Categoria (CPV)",
+  "fact_cpv_inferred": "Categoria (CPV), deduzida do título",
+  "fact_trade": "Atividade",
+  "fact_trade_inferred": "Atividade, deduzida do título",
+  "fact_reference": "Referência do comprador",
+  "fact_procedure": "Modalidade",
+  "fact_place": "Local de execução",
+  "whole_country": "França inteira",
+  "department_count": {
+    "kind": "fn",
+    "params": ["count"],
+    "template": "{count} departamentos"
+  },
+  "fact_estimate": "Valor estimado",
+  "fact_seen": "Coletado em",
+  "see_notice": "Consultar o aviso",
+  "file_bid": "Enviar proposta, consultar edital",
+  "actors": "Participantes",
+  "boamp_notice": "Aviso no BOAMP",
+  "joue_notice": "Aviso no JOUE",
+  "platform_page": "Página da licitação na plataforma",
+  "lots": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "Divisão em lotes · 1 lote",
+      "other": "Divisão em lotes · {n} lotes"
+    }
+  },
+  "lot_n": {
+    "kind": "fn",
+    "params": ["n"],
+    "template": "Lote {n}"
+  },
+  "criteria": "Critérios de julgamento",
+  "award_notice": "Aviso de resultado",
+  "award": "Adjudicação",
+  "offers_received": {
+    "kind": "fn_arms",
+    "params": ["n"],
+    "arms": {
+      "1": "1 proposta recebida",
+      "other": "{n} propostas recebidas"
+    }
+  },
+  "awarded_on": {
+    "kind": "fn",
+    "params": ["day"],
+    "template": "adjudicado em {day}"
+  },
+  "previous": "Anterior",
+  "next": "Próxima",
+  "page_of": {
+    "kind": "fn",
+    "params": ["page", "pages"],
+    "template": "Página {page} de {pages}"
+  }
+}

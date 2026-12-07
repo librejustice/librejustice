@@ -1,0 +1,90 @@
+{
+  "title": "API pública - Justiça Livre",
+  "description": "A API REST do Justiça Livre: busca de jurisprudência e normas jurídicas com chave gratuita.",
+  "eyebrow": "API pública · beta",
+  "heading": "Uma API ",
+  "heading_law": {
+    "kind": "fn_arms",
+    "params": ["adjective"],
+    "arms": {
+      "some": "para o direito {adjective}.",
+      "none": "para o direito."
+    }
+  },
+  "intro": "A API oferece acesso REST à mesma base do site e do conector MCP. A jurisprudência e as normas são atualizadas diariamente a partir das fontes oficiais, e a chave de acesso é gratuita.",
+  "key_heading": "Gerar uma chave",
+  "key_steps": [
+    {"type": "Text", "text": "Crie uma conta e depois gere uma chave em "},
+    {"type": "Local", "label": "seu perfil", "href": "/profile"},
+    {"type": "Text", "text": ". O segredo é exibido uma única vez. Uma chave pode ser revogada a qualquer momento."}
+  ],
+  "example": {
+    "kind": "fn",
+    "params": ["base"],
+    "template": "curl -H 'Authorization: Bearer ljk_sua_chave' \\\n  '{base}/api/search?query=dano+moral+consumidor&limit=3'"
+  },
+  "key_header": [
+    {"type": "Text", "text": "O cabeçalho "},
+    {"type": "Code", "text": "x-lj-api-key"},
+    {"type": "Text", "text": " é aceito no lugar de "},
+    {"type": "Code", "text": "Bearer"},
+    {"type": "Text", "text": "."}
+  ],
+  "served_heading": "O que a API oferece",
+  "routes": [
+    [
+      "GET /api/search",
+      "Busca de decisões judiciais, com os parâmetros da ferramenta MCP `search_decisions`: `query`, `limit`, `offset`, filtros de tribunal e de data."
+    ],
+    [
+      "GET /api/search-textes",
+      "Busca de artigos no repositório de normas. Use `query`, `code` para restringir a um texto e `as_of` para consultar versões vigentes em uma data."
+    ],
+    [
+      "GET /api/decision/{id}",
+      "Uma decisão judicial completa, com texto integral e metadados."
+    ],
+    [
+      "GET /api/norm/{jurisdiction}/{code}",
+      "Um texto sem artigos retorna seu conteúdo; um texto articulado retorna seu sumário. A jurisdição usa o código em minúsculas (`br`, `fr`, `be`); o código é identificado por seu slug, nome ou sigla."
+    ],
+    [
+      "GET /api/norm/{jurisdiction}/{code}/{article}",
+      "Um artigo em sua redação vigente hoje ou conforme vigorava na data informada em `as_of`."
+    ],
+    [
+      "GET /api/norm/{jurisdiction}/{code}/{path}",
+      "Uma divisão da norma e seus artigos, indicada pelo caminho do sumário (`livre-i/titre-v`)."
+    ],
+    [
+      "GET /api/article/{LEGIARTI…}",
+      "O mesmo artigo, endereçado por seu identificador oficial, que também pode designar uma norma ou seção."
+    ]
+  ],
+  "beta": [
+    {"type": "Text", "text": "A API está em fase beta: os nomes de parâmetros e campos ainda podem mudar. O contrato completo, com parâmetros e respostas, está disponível em OpenAPI: "},
+    {"type": "File", "label": "openapi.json", "path": "/openapi.json"},
+    {"type": "Text", "text": ". Se o seu uso exigir outro recurso, "},
+    {"type": "Local", "label": "fale conosco", "href": "/feedback"},
+    {"type": "Text", "text": "."}
+  ],
+  "rate_heading": "Limite de requisições e boas práticas",
+  "rate": [
+    {"type": "Text", "text": "As chamadas à API, ao conector MCP e as pesquisas no site compartilham o mesmo limite. Exceder a cota retorna "},
+    {"type": "Code", "text": "429"},
+    {"type": "Text", "text": " com um cabeçalho "},
+    {"type": "Code", "text": "Retry-After"},
+    {"type": "Text", "text": ". Se o seu uso legítimo ultrapassar esse limite, escreva para nós em vez de tentar contorná-lo: o acervo é público e gratuito, e queremos mantê-lo assim com uso responsável por todos."}
+  ],
+  "terms": [
+    {"type": "Text", "text": "O uso da API é regido pelos "},
+    {"type": "Local", "label": "termos de uso", "href": "/terms"},
+    {"type": "Text", "text": " do serviço."}
+  ],
+  "assistant_heading": "Prefere usar com um assistente?",
+  "assistant": [
+    {"type": "Text", "text": "Se quem consome os dados é uma IA e não o seu código, o "},
+    {"type": "Local", "label": "conector MCP", "href": "/mcp-guide"},
+    {"type": "Text", "text": " faz o mesmo trabalho sem precisar escrever requisições: o próprio assistente encadeia as buscas."}
+  ]
+}

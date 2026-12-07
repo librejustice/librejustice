@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://librejustice.org/overlay/contracts/dated-lookups.schema.json",
+  "title": "Justica Livre Dated Lookups Fixtures",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "cases"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["1.1.0"]
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "provision",
+          "as_of",
+          "expected_status",
+          "expected_jurisdiction",
+          "capture_file",
+          "reviewed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^DL-[0-9]+$"
+          },
+          "doc_id": {
+            "type": "string",
+            "anyOf": [
+              {
+                "pattern": "^urn:lex:br([;:][a-z0-9._-]+)+:[0-9]{4}(-[0-9]{2}-[0-9]{2})?;[a-z0-9._-]+$"
+              },
+              {
+                "pattern": "^urn:jl:[a-z0-9_]+:[a-z0-9._-]+:[0-9]{4}-[0-9]{2}-[0-9]{2};[a-zA-Z0-9._-]+$"
+              }
+            ]
+          },
+          "article": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "as_of": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "expected_status": {
+            "type": "string",
+            "enum": [
+              "in_force",
+              "revoked",
+              "unknown",
+              "not_yet_in_force",
+              "superseded"
+            ]
+          },
+          "expected_jurisdiction": {
+            "type": "string",
+            "enum": [
+              "br.federal",
+              "br.sp.estadual",
+              "br.sp.municipal.sao_paulo",
+              "br.federal.cvm"
+            ]
+          },
+          "capture_file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reviewed": {
+            "type": "boolean",
+            "const": true
+          },
+          "expected_text_contains": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_text_excludes": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_history": {
+            "type": "string",
+            "enum": ["verified", "unavailable"]
+          },
+          "expected_evidence": {
+            "type": "string",
+            "enum": ["commencement_clause", "publisher_note", "publication"]
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

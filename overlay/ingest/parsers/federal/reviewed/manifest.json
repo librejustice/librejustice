@@ -1,0 +1,10 @@
+{
+  "source_url": "https://www2.camara.leg.br/legin/fed/declei/1940-1949/decreto-lei-3992-30-dezembro-1941-414017-anexo-pe.pdf",
+  "edition": "Coleção de Leis, vol. I, p. 420, mapa 2",
+  "method": "Field labels and instructions transcribed from the two full-resolution printed pages. Ellipses stand for blank spaces. Bracketed notes describe repeated columns. The original scans retain typography and layout.",
+  "assets": {
+    "a0d0fd6b290bb891d6bc27ee14ba74f5c90b320569f57a9421962469282290ef": ["boletim-frente.txt", "boletim-verso.txt"],
+    "d8811277f5d8730d50454357d574094a0ff06a97a55d933a698f410f0880c9b1": ["boletim-frente.txt"],
+    "eb10ed6089cdd51d13f872fca14ae331bad43cf6c72d0dbd7a2a61d32174b2c6": ["boletim-verso.txt"]
+  }
+}

@@ -905,16 +905,21 @@ async fn reader_home(
     if !(unscoped && read) {
         return next.run(req).await;
     }
-    let known = match lj_api::referential::referential(&state).await {
-        Ok(refs) => lj_api::jurisdictions::known(&refs),
-        Err(e) => return e.into_response(),
-    };
     let headers = req.headers();
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| lj_api::session::read_cookie(v, lj_dtos::READER_JURISDICTION_COOKIE));
     let country = headers.get("cf-ipcountry").and_then(|v| v.to_str().ok());
+    // The overlay has a configured home even before its first index refresh.
+    let known = if lj_dtos::BRAZIL_OVERLAY && cookie.is_none() && country.is_none() {
+        Vec::new()
+    } else {
+        match lj_api::referential::referential(&state).await {
+            Ok(refs) => lj_api::jurisdictions::known(&refs),
+            Err(e) => return e.into_response(),
+        }
+    };
     let code = reader_jurisdiction(cookie.as_deref(), country, &known);
     let mut target = format!("/{code}{}", req.uri().path().trim_end_matches('/'));
     if let Some(q) = req.uri().query() {
@@ -930,18 +935,20 @@ async fn reader_home(
 }
 
 /// The jurisdiction the reader chose, else the country Cloudflare places their
-/// address in, else France; a code the corpus does not hold is passed over.
+/// address in, else the deployment default; a code the corpus does not hold is passed over.
 fn reader_jurisdiction(
     cookie: Option<&str>,
     country: Option<&str>,
     known: &[lj_dtos::ReaderJurisdiction],
 ) -> String {
-    let held = |code: &str| known.iter().any(|j| j.code == code);
+    let held = |code: &str| {
+        (lj_dtos::BRAZIL_OVERLAY && code == "br") || known.iter().any(|j| j.code == code)
+    };
     cookie
         .filter(|c| held(c))
         .map(str::to_string)
         .or_else(|| country.map(str::to_ascii_lowercase).filter(|c| held(c)))
-        .unwrap_or_else(|| "fr".to_string())
+        .unwrap_or_else(|| if lj_dtos::BRAZIL_OVERLAY { "br" } else { "fr" }.to_string())
 }
 
 /// The French text slug a norm address names, under its jurisdiction or an older shape.
@@ -1302,7 +1309,7 @@ mod tests {
         assert!(!fixe.is_end_stream());
     }
 
-    /// The cookie wins, then the country Cloudflare reads, then France; a code
+    /// The cookie wins, then the country Cloudflare reads, then the deployment default; a code
     /// the corpus does not hold, `XX` and Tor's `T1` included, is passed over.
     #[test]
     fn a_reader_goes_to_the_jurisdiction_they_chose_else_their_country() {
@@ -1314,16 +1321,23 @@ mod tests {
                 seats: Vec::new(),
             })
             .collect();
+        let default = if lj_dtos::BRAZIL_OVERLAY { "br" } else { "fr" };
         let cases = [
             (Some("ch"), Some("BE"), "ch"),
             (Some("zz"), Some("BE"), "be"),
-            (Some("CH"), None, "fr"),
+            (Some("CH"), None, default),
             (None, Some("CH"), "ch"),
-            (None, Some("US"), "fr"),
-            (None, Some("XX"), "fr"),
-            (None, Some("T1"), "fr"),
-            (Some(""), Some(""), "fr"),
-            (None, None, "fr"),
+            (None, Some("US"), default),
+            (None, Some("XX"), default),
+            (None, Some("T1"), default),
+            (Some(""), Some(""), default),
+            (None, None, default),
+            (Some("fr"), Some("BR"), "fr"),
+            (
+                Some("br"),
+                Some("CH"),
+                if lj_dtos::BRAZIL_OVERLAY { "br" } else { "ch" },
+            ),
         ];
         for (cookie, country, expected) in cases {
             assert_eq!(

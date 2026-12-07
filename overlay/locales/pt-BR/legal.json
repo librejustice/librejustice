@@ -1,0 +1,657 @@
+{
+  "terms": {
+    "title": "Termos de uso - Justiça Livre",
+    "heading": "Termos de uso",
+    "in_force": "Em vigor desde 6 de novembro de 2026",
+    "sections": [
+      {
+        "title": "Objeto",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Estes termos regem o uso de "
+              },
+              {
+                "type": "Strong",
+                "text": "librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": ", de seu conector MCP e de sua API (em conjunto, «o serviço»), editados por Iris Sainte Fare Garnot (empresário individual, SIRET 922 108 600 00029). Eles são aceitos na criação de uma conta e se aplicam a qualquer utilização do serviço. São regidos pelo direito francês. Contato: "
+              },
+              {
+                "type": "Local",
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Acesso",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O serviço é gratuito e aberto a qualquer uso, inclusive comercial. A busca no site não exige conta. O conector MCP e a API exigem uma conta. A API é utilizada com uma chave pessoal, criada na "
+              },
+              {
+                "type": "Local",
+                "label": "página de perfil",
+                "href": "/profile"
+              },
+              {
+                "type": "Text",
+                "text": ". O titular da conta responde pelo uso que dela for feito e pode excluí-la a qualquer momento."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Uso",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O serviço permite pesquisar e consultar decisões judiciais, normas jurídicas, fichas de entidades e avisos de licitações públicas. Ele não se destina à reprodução integral desses conteúdos em massa. Cada conta dispõe de uma cota de requisições, compartilhada entre o site, o conector MCP e a API, para que a capacidade do serviço permaneça distribuída entre todos os usuários. Essa cota não pode ser contornada. Para uma necessidade maior, escreva para nós. É proibido perturbar o serviço, acessar dados ou contas que não lhe pertençam ou testar sua segurança sem autorização."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Também é proibido usar o serviço para:"
+              }
+            ]
+          },
+          {
+            "type": "List",
+            "items": [
+              [
+                {
+                  "type": "Text",
+                  "text": "identificar uma pessoa que a fonte dos dados ocultou ou subtraiu da divulgação;"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "elaborar listas de pessoas ou associações segundo a origem, a nacionalidade, a religião, a orientação sexual, o estado de saúde ou a filiação sindical, reais ou supostos, dessas pessoas, dos membros dessas associações ou daqueles que elas defendem;"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "excluir alguém de moradia ou de emprego em razão dos processos que lhe dizem respeito;"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "reunir informações para localizar pessoas, associações, sindicatos ou locais de culto, com o objetivo de expô-los a violências ou danos;"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "avaliar, analisar, comparar ou prever as práticas profissionais de magistrados e servidores do cartório a partir de sua identidade, conduta punida pelos artigos "
+                },
+                {
+                  "type": "Local",
+                  "label": "L. 111-13 do Código de Organização Judiciária francês",
+                  "href": "/norm/fr/code-de-l-organisation-judiciaire/l111-13"
+                },
+                {
+                  "type": "Text",
+                  "text": " e "
+                },
+                {
+                  "type": "Local",
+                  "label": "L. 10 do Código de Justiça Administrativa francês",
+                  "href": "/norm/fr/code-de-justice-administrative/l10"
+                },
+                {
+                  "type": "Text",
+                  "text": "."
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Decisões enviadas",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Ao enviar uma decisão, você atesta que a anonimizou e que tem o direito de compartilhá-la, e concorda que ela seja publicada e reutilizada livremente. O editor pode recusá-la."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Reutilização",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Qualquer serviço que se apoie no Justiça Livre para fornecer resultados aos próprios usuários, pela API, pelo conector MCP ou por qualquer outro meio, deve indicar essa procedência de forma visível onde esses resultados aparecerem. Caso cobre pelo acesso a esses resultados, deve indicar também que eles podem ser consultados gratuitamente no Justiça Livre. O usuário é o único responsável pelo uso dos dados obtidos e pelo que apresenta a terceiros. Os conteúdos permanecem sujeitos à licença de sua fonte, indicada na página "
+              },
+              {
+                "type": "Local",
+                "label": "Dados e fontes",
+                "href": "/sources"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Responsabilidade",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O serviço é fornecido no estado em que se encontra. O editor não garante a exatidão, a integralidade nem a disponibilidade dos dados e do serviço. As informações exibidas não constituem aconselhamento jurídico. Os dados pessoais são tratados nos termos da "
+              },
+              {
+                "type": "Local",
+                "label": "política de privacidade",
+                "href": "/privacy"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Alteração e suspensão",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O editor pode modificar, limitar, suspender ou encerrar todo ou parte do serviço a qualquer momento e sem aviso prévio. Da mesma forma, pode suspender ou excluir, sem aviso prévio nem indenização, uma conta ou uma chave cujo uso viole estes termos ou perturbe o serviço. Seu titular recebe o motivo e pode responder. Estes termos podem ser alterados. Aplicam-se os termos publicados online no momento do uso."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "privacy": {
+    "title": "Privacidade - Justiça Livre",
+    "heading": "Política de privacidade",
+    "in_force": "Em vigor desde 8 de novembro de 2026",
+    "sections": [
+      {
+        "title": "Controlador de dados",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Iris Sainte Fare Garnot (empresário individual, SIRET 922 108 600 00029), editora de "
+              },
+              {
+                "type": "Strong",
+                "text": "librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": ". Contato: "
+              },
+              {
+                "type": "Local",
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Dados coletados",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Strong",
+                "text": "Conta de usuário."
+              },
+              {
+                "type": "Text",
+                "text": " Seu endereço de e-mail, seu nome caso o tenha informado e seu identificador Google ou Microsoft caso entre por um deles. Registramos também o idioma do seu navegador, seu país, a data de cadastro e a da sua última visita. Se você conectar um assistente de IA à sua conta, transmitimos a ele o seu endereço de e-mail. Também mantemos o registro dos e-mails enviados e de eventual cancelamento de inscrição. Tudo é apagado quando você exclui sua conta."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Strong",
+                "text": "Registros técnicos."
+              },
+              {
+                "type": "Text",
+                "text": " O funcionamento do serviço se apoia em logs de aplicação e rastros de desempenho, usados para medir tempos de resposta, diagnosticar erros, acompanhar o uso do serviço e identificar usos proibidos pelos termos de uso. Eles podem conter os parâmetros das requisições, incluindo os termos pesquisados, bem como o tipo de cliente utilizado (navegador, API ou assistente de IA). Esses dados são pseudonimizados: não contêm nome nem endereço de e-mail, e o usuário aparece apenas sob um identificador técnico derivado. São excluídos automaticamente após 30 dias."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Strong",
+                "text": "Medição de audiência."
+              },
+              {
+                "type": "Text",
+                "text": " Para acompanhar o uso do serviço e orientar suas melhorias, geramos indicadores de acesso consolidados por dia: volume de buscas e consultas, páginas mais acessadas, recursos e filtros utilizados, site de origem dos visitantes e distribuição por canal de acesso. Esses indicadores se limitam a contagens: não armazenam os termos buscados nem as páginas lidas por uma pessoa. Não utilizam cookies e nenhum endereço IP é registrado."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Strong",
+                "text": "Decisões enviadas."
+              },
+              {
+                "type": "Text",
+                "text": " O arquivo que você envia e sua conta. O arquivo é apagado após a revisão. Se a decisão for publicada, sua conta permanece associada à procedência e nunca é exibida."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Strong",
+                "text": "Comunicação de problema."
+              },
+              {
+                "type": "Text",
+                "text": " O texto da sua mensagem, o endereço da página relacionada (incluindo os termos de busca quando houver), a informação de estar ou não conectado e seu endereço de e-mail se você o informar ou estiver conectado. Esses dados chegam à nossa caixa de suporte, onde ficam guardados para o acompanhamento do pedido."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Cookies e armazenamento local",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Não utilizamos nenhum cookie publicitário nem rastreador sujeito a consentimento. Nossa medição de audiência é configurada para respeitar sua privacidade, em conformidade com as recomendações da CNIL: por isso este site não exibe banner de cookies. Se você estiver conectado, seu navegador guarda um token de sessão que é apagado ao sair. Um cookie armazena a jurisdição e o idioma escolhidos por você. A aba também mantém o contexto da sua busca até ser fechada, para voltar aos resultados e destacar os termos buscados em uma decisão."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Suboperadores",
+        "blocks": [
+          {
+            "type": "List",
+            "items": [
+              [
+                {
+                  "type": "Strong",
+                  "text": "OVH"
+                },
+                {
+                  "type": "Text",
+                  "text": " (Roubaix): hospedagem, banco de dados, telemetria, mensageria."
+                }
+              ],
+              [
+                {
+                  "type": "Strong",
+                  "text": "Cloudflare Lda."
+                },
+                {
+                  "type": "Text",
+                  "text": " (Lisboa): CDN, proteção, medição de audiência e análise semântica das buscas. Seus "
+                },
+                {
+                  "type": "Link",
+                  "label": "termos de uso de dados",
+                  "href": "https://developers.cloudflare.com/workers-ai/platform/data-usage/"
+                },
+                {
+                  "type": "Text",
+                  "text": " excluem o treinamento de seus modelos com essas buscas."
+                }
+              ],
+              [
+                {
+                  "type": "Strong",
+                  "text": "Grafana Cloud"
+                },
+                {
+                  "type": "Text",
+                  "text": " (Nova York, dados em Frankfurt): logs, rastros e medição de audiência."
+                }
+              ],
+              [
+                {
+                  "type": "Strong",
+                  "text": "Mistral AI"
+                },
+                {
+                  "type": "Text",
+                  "text": " (Paris): resumos das decisões e reclassificação dos resultados de busca. O treinamento de seus modelos sobre o que lhe enviamos está desativado, e sua "
+                },
+                {
+                  "type": "Link",
+                  "label": "política de privacidade",
+                  "href": "https://legal.mistral.ai/terms/privacy-policy/"
+                },
+                {
+                  "type": "Text",
+                  "text": " define o prazo de retenção."
+                }
+              ],
+              [
+                {
+                  "type": "Strong",
+                  "text": "Resend"
+                },
+                {
+                  "type": "Text",
+                  "text": " (São Francisco, envio via AWS Dublin): e-mails de serviço (confirmação, redefinição) e e-mails informativos."
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Pessoas citadas nos dados publicados",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Os dados servidos provêm de publicações oficiais e registros públicos. As decisões são reproduzidas tais como sua fonte as publica, com a ocultação que ela aplicou."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Qualquer decisão enviada por um usuário foi anonimizada por ele antes de sua publicação."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Para solicitar a ocultação ou correção de um dado que lhe diga respeito, dirija-se ao tribunal ou ao órgão que o publica. Caso figure em uma decisão enviada por um usuário, escreva para "
+              },
+              {
+                "type": "Local",
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Seus direitos",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Você possui direito de acesso, retificação, exclusão, limitação, oposição e portabilidade (RGPD, lei francesa Informatique et Libertés)."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O botão «Excluir minha conta» na sua "
+              },
+              {
+                "type": "Local",
+                "label": "página de perfil",
+                "href": "/profile"
+              },
+              {
+                "type": "Text",
+                "text": " apaga imediatamente sua conta."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Para qualquer outra solicitação, escreva para "
+              },
+              {
+                "type": "Local",
+                "label": "contact@librejustice.fr",
+                "href": "mailto:contact@librejustice.fr"
+              },
+              {
+                "type": "Text",
+                "text": " ou recorra à "
+              },
+              {
+                "type": "Link",
+                "label": "CNIL",
+                "href": "https://www.cnil.fr/fr/plaintes"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "notice": {
+    "title": "Aviso legal - Justiça Livre",
+    "heading": "Aviso legal",
+    "in_force": "Em vigor desde 15 de maio de 2026",
+    "sections": [
+      {
+        "title": "Editor do site",
+        "blocks": [
+          {
+            "type": "Address",
+            "items": [
+              [
+                {
+                  "type": "Strong",
+                  "text": "Iris Sainte Fare Garnot"
+                },
+                {
+                  "type": "Text",
+                  "text": ", empresário individual"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "também diretora da publicação"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "SIRET: 922 108 600 00029"
+                }
+              ],
+              [
+                {
+                  "type": "Text",
+                  "text": "E-mail: "
+                },
+                {
+                  "type": "Local",
+                  "label": "contact@librejustice.fr",
+                  "href": "mailto:contact@librejustice.fr"
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Hospedagem",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Site, motor de busca, API e banco de dados: "
+              },
+              {
+                "type": "Strong",
+                "text": "OVH SAS"
+              },
+              {
+                "type": "Text",
+                "text": " (Roubaix)."
+              }
+            ]
+          },
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Rede de distribuição de conteúdo (CDN) e proteção: "
+              },
+              {
+                "type": "Strong",
+                "text": "Cloudflare Lda."
+              },
+              {
+                "type": "Text",
+                "text": " (Lisboa)."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Dados publicados",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "Os dados divulgados pelo Justiça Livre provêm de fontes públicas e de fontes cuja reutilização é autorizada. Cada uma é apresentada, com suas condições de reutilização, na página "
+              },
+              {
+                "type": "Local",
+                "label": "Dados e fontes",
+                "href": "/sources"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "title": "Propriedade intelectual",
+        "blocks": [
+          {
+            "type": "Para",
+            "runs": [
+              {
+                "type": "Text",
+                "text": "O "
+              },
+              {
+                "type": "Link",
+                "label": "código do site",
+                "href": "https://github.com/librejustice/librejustice"
+              },
+              {
+                "type": "Text",
+                "text": " é publicado sob licença Apache 2.0. Os componentes de terceiros nos quais se apoia, bibliotecas, fontes e ferramentas de leitura de documentos, permanecem sob "
+              },
+              {
+                "type": "Local",
+                "label": "suas próprias licenças",
+                "href": "/open-source"
+              },
+              {
+                "type": "Text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

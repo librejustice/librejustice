@@ -1,0 +1,38 @@
+# Merge after infra/docker-compose.yml. Paths resolve from infra/.
+x-build: &overlay-build
+  context: ..
+  dockerfile: overlay/docker/Dockerfile.runtime
+  args:
+    UPSTREAM_IMAGE: jl-brazil-upstream:${JL_BUILD_COMMIT:?set JL_BUILD_COMMIT to the packaged revision}
+services:
+  app:
+    command: ["/bin/sh", "-ec", "check-runtime && exec lj-server"]
+    build: *overlay-build
+    image: jl-brazil:${JL_BUILD_COMMIT}
+    environment:
+      LIBREJUSTICE_API_VERSION: ${JL_BUILD_COMMIT}
+      LIBREJUSTICE_API_PUBLIC_BASE_URL: ${LIBREJUSTICE_API_PUBLIC_BASE_URL:-https://librejustice.fr}
+      LIBREJUSTICE_STATE_DIR: /var/lib/jl-snapshot
+      JL_OVERLAY_STORE_DIR: ${JL_CONTAINER_STORE:-/data/store}
+    volumes:
+      - jl-snapshot:/var/lib/jl-snapshot
+      - type: bind
+        source: ${JL_STORE_PATH:?set JL_STORE_PATH to the published JSONL directory}
+        target: /data/store
+        read_only: true
+        bind:
+          create_host_path: false
+  cron:
+    environment:
+      JL_OVERLAY_STORE_DIR: ${JL_CONTAINER_STORE:-/data/store}
+    build: *overlay-build
+    image: jl-brazil:${JL_BUILD_COMMIT}
+    volumes:
+      - type: bind
+        source: ${JL_STORE_PATH}
+        target: /data/store
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  jl-snapshot:

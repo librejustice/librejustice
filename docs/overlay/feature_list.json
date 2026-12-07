@@ -1,0 +1,979 @@
+{
+  "candidate": "e5914979153760a033999b424e3e38123a2e565f",
+  "plan": "PLAN(1).md",
+  "environment": "Independent offline checks used jl-overlay-verification, --network none, PYTHONPATH=/repo, UV_PY=env, JL_FIXED_NOW=2026-12-02T00:00:00Z. Fresh disposable checkout with upstream/main. Benchmarks used overlay/ci/prepare_eval_store.py. Live crawls and native builds were supplied by the source and loader workflows. Store scans, publisher inventory comparisons, API requests and stub import were performed by the evaluator. CI comparison ref upstream/main was d6f0ed3. Temporary auth material was excluded from the evidence ledger.",
+  "evidence_directory": "/tmp/jl-91.pouJ9a",
+  "counts": {
+    "passed": 71,
+    "failed": 0,
+    "pending": 0
+  },
+  "exceptions": [],
+  "criteria": [
+    {
+      "id": "AC-1.1",
+      "description": "Schemas validate the fixtures and reject broken samples",
+      "check": "make -C overlay test",
+      "passes_when": "exit 0; test_manifest_valid, test_manifest_invalid_rejected, test_document_valid, test_document_invalid_rejected, test_sentinels_valid, test_id_grammar all pass",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "contracts/tests/test_contracts.py::test_manifest_valid PASSED\ncontracts/tests/test_contracts.py::test_manifest_invalid_rejected PASSED\ncontracts/tests/test_contracts.py::test_document_valid PASSED\ncontracts/tests/test_contracts.py::test_document_invalid_rejected PASSED\ncontracts/tests/test_contracts.py::test_sentinels_valid PASSED\ncontracts/tests/test_contracts.py::test_id_grammar PASSED"
+      }
+    },
+    {
+      "id": "AC-1.2",
+      "description": "Tests were committed before the schemas",
+      "check": "overlay/contracts/tests/check_test_first.sh",
+      "passes_when": "exit 0; the first commit touching each test file precedes the first commit touching the matching schema in git log",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env (runs bash contracts/tests/check_test_first.sh)",
+        "output": "PASS: test-first commit ordering verified for all contract schemas."
+      }
+    },
+    {
+      "id": "AC-1.3",
+      "description": "Audit covers the required topics with real paths",
+      "check": "grep -iE '^## .*(i18n|config|prompt|CI|test|storage)' docs/overlay/upstream-audit.md; then a script running test -e on each backticked path",
+      "passes_when": "all 6 topics match a heading; a hook-points table is present; every backticked path exists",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "sed -n '/grep -iE.*Hook-Points/,/^PY$/p' /tmp/jl-grade.OQ4vIM/checks | bash",
+        "output": "Six headings matched i18n, Config, Prompt, CI, Test and Storage. Hook-Points Summary Table present. No missing repository path printed."
+      }
+    },
+    {
+      "id": "AC-1.4",
+      "description": "Go/no-go integration decision is recorded",
+      "check": "grep -E '^decision: (hook|patch|fork)$' docs/overlay/integration-decision.md and grep -E '^upstream_remote: ' docs/overlay/integration-decision.md",
+      "passes_when": "each grep matches exactly one line; an allowed-core-files list is present (it may be empty)",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "grep -E '^decision: (hook|patch|fork)$|^upstream_remote: |^allowed_core_files:' docs/overlay/integration-decision.md",
+        "output": "decision: patch\nupstream_remote: upstream\nallowed_core_files:"
+      }
+    },
+    {
+      "id": "AC-1.5",
+      "description": "Every source has sentinels and a real raw sample",
+      "check": "python overlay/contracts/tests/check_sentinels.py",
+      "passes_when": ">=3 entries per tag, including CF/1988, Lei 8.078/1990, Constituição SP 1989, the Lei Orgânica do Município de SP, and Resoluções CVM 160 and 175; every ID matches the id-grammar; every source has a raw sample with url and fetched_at",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env (python contracts/tests/check_sentinels.py)",
+        "output": "PASS: all sentinels, dated lookups, and raw samples verified. All six required sentinel IDs found."
+      }
+    },
+    {
+      "id": "AC-1.6",
+      "description": "Makefile stubs fail loudly and all targets exist",
+      "check": "for t in lint-i18n merge-dry-run citations eval; do make -C overlay $t; done; make -C overlay ingest SOURCE=x",
+      "passes_when": "each exits non-zero and prints 'not implemented'; all 6 targets appear in make -C overlay -pn output",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "git archive feebe84; for t in lint-i18n merge-dry-run citations eval ingest; do make -C <archive>/overlay \"$t\" SOURCE=x; done; make -pn -C <archive>/overlay",
+        "output": "All five printed not implemented and exited 2. make -pn listed test, lint-i18n, merge-dry-run, citations, eval and ingest."
+      }
+    },
+    {
+      "id": "AC-1.7",
+      "description": "S1 stayed inside its owned paths",
+      "check": "git diff --name-only <base>..HEAD",
+      "passes_when": "every path starts with overlay/contracts/, overlay/fixtures/, overlay/Makefile or docs/overlay/",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "git diff --name-only 7197a52 feebe84; git diff --name-only origin/jl/s1-am1-01-tests-and-checkers^..origin/jl/s1-am1-04-captures-alesp-city-lookups",
+        "output": "Initial S1 diff contained only docs/overlay, overlay/Makefile, overlay/contracts and overlay/fixtures. All Amendment 1 S1 paths fell under the same prefixes."
+      }
+    },
+    {
+      "id": "AC-1.8",
+      "description": "Contracts 1.1.0 are additive",
+      "check": "make -C overlay test",
+      "passes_when": "exit 0; test_document_v1_0_still_valid, test_article_versions_valid, test_status_not_yet_in_force, test_capture_block_valid, test_manifest_text_source_valid and test_availability_enum all pass; every pre-existing test still passes unchanged",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; git diff feebe84 HEAD -- overlay/contracts/tests/test_contracts.py",
+        "output": "contracts/tests/test_contracts.py::test_document_v1_0_still_valid PASSED\ncontracts/tests/test_contracts.py::test_article_versions_valid PASSED\ncontracts/tests/test_contracts.py::test_status_not_yet_in_force PASSED\ncontracts/tests/test_contracts.py::test_capture_block_valid PASSED\ncontracts/tests/test_contracts.py::test_manifest_text_source_valid PASSED\ncontracts/tests/test_contracts.py::test_availability_enum PASSED\ngit diff feebe84 HEAD -- overlay/contracts/tests/test_contracts.py added constants and appended tests, preserving original test bodies. Make exited 0."
+      }
+    },
+    {
+      "id": "AC-1.9",
+      "description": "Dated lookups are defined and reviewed against captures",
+      "check": "make -C overlay test (test_dated_lookups_schema) and python overlay/contracts/tests/check_sentinels.py",
+      "passes_when": "dated_lookups.yaml holds DL-1 to DL-7 and validates against dated-lookups.schema.json; each case names an existing capture file; DL-5 and DL-3 carry reviewed: true only after the amount and the pre-amendment wording were read from the capture, and a case with reviewed: false fails the check",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; python3 /tmp/jl-grade.OQ4vIM/capture-read.py; python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "7 reviewed cases validated. Unreviewed negative case PASSED. Independent capture extraction: DL-3 utf8 A cláusula de revogação, quando necessária, deverá indicar expressamente as leis ou disposições legais revogadas.\nDL-5 utf8 R$ 897,50"
+      }
+    },
+    {
+      "id": "AC-1.10",
+      "description": "Captures are hashed and verifiable offline",
+      "check": "python overlay/contracts/tests/check_captures.py",
+      "passes_when": "exit 0; every file under overlay/fixtures/raw/ has sha256, media_type, role, url and fetched_at, and each recomputed hash matches; captures exist for the LGPD updated text and its partial republication, LC SP 863/1999 versioned text, LC SP 944/2003, the original publication of LC SP 863/1999, Lei SP 13.392/2002 consolidated text and detail page, and an excerpt of ALESP normas.xml with its record count; altering one byte of any capture makes the script exit non-zero",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "PASS: verified 26 capture(s) offline with sha256. test_t2_f9_tampered_one_byte_capture_fails_ci_check PASSED."
+      }
+    },
+    {
+      "id": "AC-1.11",
+      "description": "Interface spec covers legal time",
+      "check": "grep -c 'as_of' overlay/contracts/interfaces.md; grep -E 'date_debut|citation_details|metadata_only' overlay/contracts/interfaces.md",
+      "passes_when": "as_of appears in the answer signature; the export mapping names versions[], date_debut and date_fin; citation_details and the metadata_only exclusion are specified; the document states schema_version 1.1.0",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "grep -c as_of overlay/contracts/interfaces.md; grep -E 'date_debut|citation_details|metadata_only|schema_version' overlay/contracts/interfaces.md",
+        "output": "6 matches; answer signature accepts optional as_of, export mapping names versions[], date_debut and date_fin, metadata_only excluded, citation_details specified, schema_version 1.1.0."
+      }
+    },
+    {
+      "id": "AC-2.1",
+      "description": "Stub fixtures ingest end to end and the run is idempotent",
+      "check": "python -m overlay.ingest.core --manifest overlay/ingest/core/testdata/fixture_stub.yaml run twice",
+      "passes_when": "both runs exit 0; the JSON report shows total>0 and invalid=0; the second run shows new=0 and updated=0",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "for i in 1 2; do JL_OVERLAY_STORE_DIR=/tmp/stub python -m overlay.ingest.core --manifest overlay/ingest/core/testdata/fixture_stub.yaml; done",
+        "output": "Both exited 0, total 2 and invalid 0. First new 2. Second new 0, updated 0."
+      }
+    },
+    {
+      "id": "AC-2.2",
+      "description": "The threshold controls the exit code and invalid documents are not stored",
+      "check": "tests test_invalid_doc_rejected, test_threshold_exceeded_exits_nonzero, test_threshold_not_exceeded_exits_zero",
+      "passes_when": "all pass; invalid documents are absent from the store",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_invalid_doc_rejected PASSED\ningest/core/tests/test_ingester.py::test_threshold_exceeded_exits_nonzero PASSED\ningest/core/tests/test_ingester.py::test_threshold_not_exceeded_exits_zero PASSED"
+      }
+    },
+    {
+      "id": "AC-2.3",
+      "description": "Registry, manifest, dedupe and update errors are handled",
+      "check": "tests test_unknown_parser_errors, test_bad_manifest_errors, test_dedupe_by_id, test_incremental_update_changed_doc",
+      "passes_when": "all pass; errors exit non-zero with a clear message",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_unknown_parser_errors PASSED\ningest/core/tests/test_ingester.py::test_bad_manifest_errors PASSED\ningest/core/tests/test_ingester.py::test_dedupe_by_id PASSED\ningest/core/tests/test_ingester.py::test_incremental_update_changed_doc PASSED"
+      }
+    },
+    {
+      "id": "AC-2.4",
+      "description": "Licence gate and coverage report work",
+      "check": "tests test_restricted_licence_refused, test_coverage_report_core_set",
+      "passes_when": "all pass; the report lists missing core_set IDs and a coverage ratio",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_restricted_licence_refused PASSED\ningest/core/tests/test_ingester.py::test_coverage_report_core_set PASSED"
+      }
+    },
+    {
+      "id": "AC-2.5",
+      "description": "Every inventory record lands in exactly one bucket",
+      "check": "tests test_buckets_sum_to_inventory, test_metadata_only_bucket, test_failed_fetch_recorded",
+      "passes_when": "all pass; the report has inventory_count, full_text, metadata_only and failed; full_text + metadata_only + failed == inventory_count; a document with empty text is metadata_only; a mismatch exits non-zero",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_buckets_sum_to_inventory PASSED\ningest/core/tests/test_ingester.py::test_metadata_only_bucket PASSED\ningest/core/tests/test_ingester.py::test_failed_fetch_recorded PASSED"
+      }
+    },
+    {
+      "id": "AC-2.6",
+      "description": "An incomplete inventory fails and does not replace the store",
+      "check": "tests test_incomplete_inventory_fails, test_failed_refresh_keeps_previous_store",
+      "passes_when": "all pass; a truncated bulk file or a missing results page exits non-zero; the store is byte-identical to its state before the run",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_incomplete_inventory_fails PASSED\ningest/core/tests/test_ingester.py::test_failed_refresh_keeps_previous_store PASSED"
+      }
+    },
+    {
+      "id": "AC-2.7",
+      "description": "Replay and recovery give the same store",
+      "check": "test test_replay_equivalence",
+      "passes_when": "pass; a clean import, a duplicate import and an import killed after its first committed batch then resumed produce identical sorted stores, comparing id, articles, versions, source_url and capture.sha256 and ignoring fetched_at and run timestamps",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/core/tests/test_ingester.py::test_replay_equivalence PASSED"
+      }
+    },
+    {
+      "id": "AC-2.8",
+      "description": "Tests run offline with a fixed clock",
+      "check": "make -C overlay test with JL_FIXED_NOW=2026-12-02T00:00:00Z and network access blocked",
+      "passes_when": "exit 0; no test opens a network connection; two runs produce identical reports",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "Exit 0 in network-none Docker with JL_FIXED_NOW=2026-12-02T00:00:00Z. test_offline_fixed_clock_identical_reports PASSED."
+      }
+    },
+    {
+      "id": "AC-3.1",
+      "description": "Parser is correct on fixtures",
+      "check": "tests test_federal_sentinels, test_pl_filtered, test_articles_extracted",
+      "passes_when": "all pass; CF/1988 and Lei 8.078/1990 yield their expected IDs; zero PL documents are emitted",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/federal/tests/test_federal_parser.py::test_federal_sentinels PASSED\ningest/parsers/federal/tests/test_federal_parser.py::test_pl_filtered PASSED\ningest/parsers/federal/tests/test_federal_parser.py::test_articles_extracted PASSED"
+      }
+    },
+    {
+      "id": "AC-3.2",
+      "description": "Live core set fully ingested",
+      "check": "make -C overlay ingest SOURCE=federal",
+      "passes_when": "exit 0; core_set coverage 100%; invalid ratio <= manifest threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py federal /tmp/jl-federal-final/store",
+        "output": "core {\"urn:lex:br:federal:constituicao:1988-10-05;1988\": [\"full_text\", 276], \"urn:lex:br:federal:decreto.lei:1940-12-07;2848\": [\"full_text\", 434], \"urn:lex:br:federal:decreto.lei:1941-10-03;3689\": [\"full_text\", 828], \"urn:lex:br:federal:decreto.lei:1943-05-01;5452\": [\"full_text\", 924], \"urn:lex:br:federal:lei:1966-10-25;5172\": [\"full_text\", 224], \"urn:lex:br:federal:lei:1990-07-13;8069\": [\"full_text\", 330], \"urn:lex:br:federal:lei:1990-09-11;8078\": [\"full_text\", 131], \"urn:lex:br:federal:lei:1991-10-18;8245\": [\"full_text\", 91], \"urn:lex:br:federal:lei:2002-01-10;10406\": [\"full_text\", 2077], \"urn:lex:br:federal:lei:2014-04-23;12965\": [\"full_text\", 32], \"urn:lex:br:federal:lei:2015-03-16;13105\": [\"full_text\", 1073], \"urn:lex:br:federal:lei:2018-08-14;13709\": [\"full_text\", 81]}\ndistinct 790 buckets Counter({'metadata_only': 778, 'full_text': 12}) failed 0 nonconsolidated 778 invalid ratio 0.0 threshold 0.05 missing hashes 0\nbulk 778 additional core 12 symmetric difference 0\nManifest specifies text_source, discovery_sources and inventory_scope."
+      }
+    },
+    {
+      "id": "AC-3.3",
+      "description": "Corpus coverage is measured",
+      "check": "read the coverage section of the run report",
+      "passes_when": "ratio of ingested non-PL norms to the dataset count >= 0.95 (initial)",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py federal /tmp/jl-federal-final/store",
+        "output": "core {\"urn:lex:br:federal:constituicao:1988-10-05;1988\": [\"full_text\", 276], \"urn:lex:br:federal:decreto.lei:1940-12-07;2848\": [\"full_text\", 434], \"urn:lex:br:federal:decreto.lei:1941-10-03;3689\": [\"full_text\", 828], \"urn:lex:br:federal:decreto.lei:1943-05-01;5452\": [\"full_text\", 924], \"urn:lex:br:federal:lei:1966-10-25;5172\": [\"full_text\", 224], \"urn:lex:br:federal:lei:1990-07-13;8069\": [\"full_text\", 330], \"urn:lex:br:federal:lei:1990-09-11;8078\": [\"full_text\", 131], \"urn:lex:br:federal:lei:1991-10-18;8245\": [\"full_text\", 91], \"urn:lex:br:federal:lei:2002-01-10;10406\": [\"full_text\", 2077], \"urn:lex:br:federal:lei:2014-04-23;12965\": [\"full_text\", 32], \"urn:lex:br:federal:lei:2015-03-16;13105\": [\"full_text\", 1073], \"urn:lex:br:federal:lei:2018-08-14;13709\": [\"full_text\", 81]}\ndistinct 790 buckets Counter({'metadata_only': 778, 'full_text': 12}) failed 0 nonconsolidated 778 invalid ratio 0.0 threshold 0.05 missing hashes 0\nbulk 778 additional core 12 symmetric difference 0\nManifest specifies text_source, discovery_sources and inventory_scope."
+      }
+    },
+    {
+      "id": "AC-3.4",
+      "description": "LGPD art. 52 commencement is correct",
+      "check": "tests test_lgpd_art52_not_yet_in_force, test_lgpd_art52_in_force, test_lgpd_missing_evidence_history_unavailable",
+      "passes_when": "all pass; DL-1, DL-2 and DL-7 match their expected records; art. 52 has effective_from 2021-08-01 with evidence commencement_clause; other LGPD articles do not inherit that date",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/federal/tests/test_federal_parser.py::test_lgpd_art52_not_yet_in_force PASSED\ningest/parsers/federal/tests/test_federal_parser.py::test_lgpd_art52_in_force PASSED\ningest/parsers/federal/tests/test_federal_parser.py::test_lgpd_missing_evidence_history_unavailable PASSED"
+      }
+    },
+    {
+      "id": "AC-3.5",
+      "description": "Coverage is reported in buckets",
+      "check": "make -C overlay ingest SOURCE=federal",
+      "passes_when": "the report shows inventory_count, full_text, metadata_only and failed summing to the inventory; Lei 13.709/2018 is full_text; the manifest has text_source, discovery_sources and inventory_scope",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py federal /tmp/jl-federal-final/store",
+        "output": "core {\"urn:lex:br:federal:constituicao:1988-10-05;1988\": [\"full_text\", 276], \"urn:lex:br:federal:decreto.lei:1940-12-07;2848\": [\"full_text\", 434], \"urn:lex:br:federal:decreto.lei:1941-10-03;3689\": [\"full_text\", 828], \"urn:lex:br:federal:decreto.lei:1943-05-01;5452\": [\"full_text\", 924], \"urn:lex:br:federal:lei:1966-10-25;5172\": [\"full_text\", 224], \"urn:lex:br:federal:lei:1990-07-13;8069\": [\"full_text\", 330], \"urn:lex:br:federal:lei:1990-09-11;8078\": [\"full_text\", 131], \"urn:lex:br:federal:lei:1991-10-18;8245\": [\"full_text\", 91], \"urn:lex:br:federal:lei:2002-01-10;10406\": [\"full_text\", 2077], \"urn:lex:br:federal:lei:2014-04-23;12965\": [\"full_text\", 32], \"urn:lex:br:federal:lei:2015-03-16;13105\": [\"full_text\", 1073], \"urn:lex:br:federal:lei:2018-08-14;13709\": [\"full_text\", 81]}\ndistinct 790 buckets Counter({'metadata_only': 778, 'full_text': 12}) failed 0 nonconsolidated 778 invalid ratio 0.0 threshold 0.05 missing hashes 0\nbulk 778 additional core 12 symmetric difference 0\nManifest specifies text_source, discovery_sources and inventory_scope."
+      }
+    },
+    {
+      "id": "AC-4.1",
+      "description": "Parser is correct on fixtures",
+      "check": "tests test_sp_estadual_sentinels, test_consolidated_flag",
+      "passes_when": "all pass; Constituição SP 1989 yields its expected ID",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/sp_estadual/tests/test_sp_estadual_parser.py::test_sp_estadual_sentinels_and_sample_json_lexml_snippets PASSED\ningest/parsers/sp_estadual/tests/test_sp_estadual_parser.py::test_consolidated_flag_and_retificacao_stop_on_original_html PASSED"
+      }
+    },
+    {
+      "id": "AC-4.2",
+      "description": "Live core set fully ingested",
+      "check": "make -C overlay ingest SOURCE=sp_estadual",
+      "passes_when": "exit 0; core_set coverage 100%; invalid ratio <= threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py sp_estadual /tmp/jl46/final-state",
+        "output": "core {\"urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101\": [\"full_text\", 372], \"urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374\": [\"full_text\", 143], \"urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177\": [\"full_text\", 87], \"urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030\": [\"full_text\", 2]}\ndistinct 181360 buckets Counter({'metadata_only': 181354, 'full_text': 6}) failed 0 nonconsolidated 181356 invalid ratio 0.0 threshold 0.05 missing hashes 0\nofficial unique idNorma 181360 stored unique idNorma 181360 symmetric difference 0\nLC 863 full_text, 17 articles. All six full texts have official act URLs. test_lexml_only_xml_remains_metadata_only PASSED."
+      }
+    },
+    {
+      "id": "AC-4.3",
+      "description": "Coverage is reported against the LexML ALESP index",
+      "check": "read the run report",
+      "passes_when": "the report contains the index count, the ingested count and the ratio; non-consolidated documents are counted separately",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py sp_estadual /tmp/jl46/final-state",
+        "output": "core {\"urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101\": [\"full_text\", 372], \"urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374\": [\"full_text\", 143], \"urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177\": [\"full_text\", 87], \"urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030\": [\"full_text\", 2]}\ndistinct 181360 buckets Counter({'metadata_only': 181354, 'full_text': 6}) failed 0 nonconsolidated 181356 invalid ratio 0.0 threshold 0.05 missing hashes 0\nofficial unique idNorma 181360 stored unique idNorma 181360 symmetric difference 0\nLC 863 full_text, 17 articles. All six full texts have official act URLs. test_lexml_only_xml_remains_metadata_only PASSED."
+      }
+    },
+    {
+      "id": "AC-4.4",
+      "description": "Source choice is documented",
+      "check": "grep -E '^source_choice: ' overlay/ingest/parsers/sp_estadual/README.md",
+      "passes_when": "one match naming the ALESP normas.xml URL, plus a licence line and a line stating LexML is used for discovery only",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "rg -i 'source_choice|licen|discovery' overlay/ingest/parsers/sp_estadual/README.md",
+        "output": "source_choice: https://www3.al.sp.gov.br/repositorio/dados-abertos/output/xml/normas.xml (ALESP Dados Abertos inventory) and https://www.al.sp.gov.br/repositorio/legislacao/ (al.sp.gov.br act HTML)\n- **Licence**: Public Domain — Brazilian official legislative texts are exempt from copyright under Federal Law nº 9.610/1998, Art. 8º, IV, and ALESP publishes `normas.xml` under its open-data portal (`Dados Abertos`).\n- **Discovery Only (LexML)**: LexML (`https://www.lexml.gov.br/`) is used for discovery and URN resolution only; LexML-only records without an accompanying ALESP act HTML capture remain `availability: \"metadata_only\"` (`consolidated: false`) and are never promoted to `full_text`."
+      }
+    },
+    {
+      "id": "AC-4.5",
+      "description": "Inventory enumeration is exact and fails when incomplete",
+      "check": "tests test_alesp_inventory_exact, test_alesp_truncated_inventory_fails, test_publication_date_from_datado",
+      "passes_when": "all pass; the saved normas.xml excerpt yields exactly the expected idNorma set; a truncated excerpt raises an enumeration failure; publication_date comes from dataDO and date from data",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/sp_estadual/tests/test_sp_estadual_parser.py::test_alesp_inventory_exact_datado_and_enacted_pl_preserved PASSED\ningest/parsers/sp_estadual/tests/test_sp_estadual_parser.py::test_alesp_truncated_corrupt_empty_xml_raises_and_preserves_store PASSED"
+      }
+    },
+    {
+      "id": "AC-4.6",
+      "description": "LC 863/1999 art. 6º versions are correct",
+      "check": "tests test_lc863_art6_before_lc944, test_lc863_art6_after_lc944",
+      "passes_when": "all pass; DL-3 and DL-4 match their expected records; the version boundary is 2003-07-27, not the signature date 2003-06-26 or the publication date 2003-06-27",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/sp_estadual/tests/test_sp_estadual_parser.py::test_lc863_art6_before_and_after_lc944_and_lc944_quoted_articles PASSED\ningest/parsers/sp_estadual/tests/test_article_boundaries.py::test_lc863_original_commencement[False] PASSED\ningest/parsers/sp_estadual/tests/test_article_boundaries.py::test_lc863_original_commencement[True] PASSED"
+      }
+    },
+    {
+      "id": "AC-4.7",
+      "description": "Coverage is reported in buckets",
+      "check": "make -C overlay ingest SOURCE=sp_estadual",
+      "passes_when": "the report shows the four counts summing to the normas.xml inventory; LC 863/1999 is full_text; LexML-only records are metadata_only",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py sp_estadual /tmp/jl46/final-state",
+        "output": "core {\"urn:lex:br;sao.paulo:estadual:constituicao:1989-10-05;seq-alesp-155101\": [\"full_text\", 372], \"urn:lex:br;sao.paulo:estadual:lei:1989-03-01;6374\": [\"full_text\", 143], \"urn:lex:br;sao.paulo:estadual:lei:1998-12-30;10177\": [\"full_text\", 87], \"urn:lex:br;sao.paulo:estadual:lei:2002-01-04;11030\": [\"full_text\", 2]}\ndistinct 181360 buckets Counter({'metadata_only': 181354, 'full_text': 6}) failed 0 nonconsolidated 181356 invalid ratio 0.0 threshold 0.05 missing hashes 0\nofficial unique idNorma 181360 stored unique idNorma 181360 symmetric difference 0\nLC 863 full_text, 17 articles. All six full texts have official act URLs. test_lexml_only_xml_remains_metadata_only PASSED."
+      }
+    },
+    {
+      "id": "AC-5.1",
+      "description": "Source choice is documented",
+      "check": "grep -E '^source_choice: ' overlay/ingest/parsers/sp_municipal/README.md",
+      "passes_when": "one match naming the LexML or official URL, plus a licence line",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "rg -i 'source_choice|licen|discovery' overlay/ingest/parsers/sp_municipal/README.md",
+        "output": "source_choice: Official Prefeitura de São Paulo Catálogo de Legislação Municipal (https://legislacao.prefeitura.sp.gov.br/) for both catalogue discovery and consolidated/detail HTML act texts; synthetic `urn:jl:sp_municipal:<doc_type>:<yyyy-mm-dd>;<number>` IDs are assigned per Amendment 1 due to partial LexML municipal coverage.\n- **Licence**: Public Domain (`Domínio Público`) — Brazilian municipal statutory and normative acts are excluded from copyright protection under Lei Federal nº 9.610/1998, Art. 8º, IV."
+      }
+    },
+    {
+      "id": "AC-5.2",
+      "description": "Parser is correct on fixtures",
+      "check": "tests test_sp_municipal_sentinels",
+      "passes_when": "pass; the Lei Orgânica yields its expected ID, which matches the id-grammar",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_sp_municipal_parser.py::test_t1_f5_sample_lei_organica_synthetic_urn_and_capture_sha256 PASSED"
+      }
+    },
+    {
+      "id": "AC-5.3",
+      "description": "Live core set fully ingested",
+      "check": "make -C overlay ingest SOURCE=sp_municipal",
+      "passes_when": "exit 0; core_set coverage 100%; invalid ratio <= threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python3 /tmp/jl-91.pouJ9a/city-rows.py /tmp/jl-city-store-v4; python /tmp/jl-91.pouJ9a/city-count.py; python /tmp/jl-city-source/verify_live_result.py (Docker mounts /store and /captures)",
+        "output": "core and dated seed {'urn:jl:sp_municipal:lei:2002-07-17;13392': ['full_text', 16], 'urn:jl:sp_municipal:lei:2014-07-31;16050': ['full_text', 1593], 'urn:jl:sp_municipal:lei:2016-03-22;16402': ['full_text', 629], 'urn:jl:sp_municipal:lei:2017-05-09;16642': ['full_text', 305], 'urn:jl:sp_municipal:lei_organica:1990-04-04;0': ['full_text', 595]}\ndistinct 84691 {'metadata_only': 84686, 'full_text': 5} manifest core 4 out of 4\n{'status': 'ok', 'duplicate': 2, 'failed': 0, 'full_text': 5, 'metadata_only': 84688, 'inventory_count': 84693, 'store_count': 84691, 'index_count': None, 'invalid_ratio': 0.0, 'invalid_ratio_threshold': 0.05}\ncontiguous uncapped publisher windows 16 0001-01-01 2026-12-03 total 84693\n{\n  \"status\": \"ok\",\n  \"inventory_count\": 84693,\n  \"full_text\": 5,\n  \"metadata_only\": 84688,\n  \"failed\": 0,\n  \"store_count\": 84691,\n  \"duplicate\": 2,\n  \"updated\": 0,\n  \"core_set_coverage\": 1.0,\n  \"invalid_ratio\": 0.0\n}\nDistinct captured HTTP bodies: 881\nPASS archived capture hashes, source totals, all core act texts, and both dated lookups"
+      }
+    },
+    {
+      "id": "AC-5.4",
+      "description": "Struck-through text and editorial notes are separated",
+      "check": "tests test_struck_text_not_in_current, test_editorial_notes_separated",
+      "passes_when": "all pass; superseded wording appears only in versions[]; annotations such as 'Redação dada pela Lei nº ...' and 'Entra em vigor em ...' appear only in editorial_notes[]; article text contains neither",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_sp_municipal_parser.py::test_t1_f5_struck_text_and_editorial_notes_separated PASSED"
+      }
+    },
+    {
+      "id": "AC-5.5",
+      "description": "Lei 13.392/2002 art. 2º, I versions are correct",
+      "check": "tests test_lei13392_art2_i_2022, test_lei13392_art2_i_2023, test_inciso_key_resolves",
+      "passes_when": "all pass; DL-5 and DL-6 match their expected records; both carry jurisdiction br.sp.municipal.sao_paulo; the inciso is addressable separately from the caput",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_sp_municipal_parser.py::test_t1_f5_lei13392_art2_inciso_i_dl5_dl6_and_caput_isolation PASSED"
+      }
+    },
+    {
+      "id": "AC-5.6",
+      "description": "Coverage is reported in buckets",
+      "check": "make -C overlay ingest SOURCE=sp_municipal",
+      "passes_when": "the report shows the four counts summing to the catalogue inventory for the declared inventory_scope; Lei 13.392/2002 is full_text; a missing results page fails the run",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python3 /tmp/jl-91.pouJ9a/city-rows.py /tmp/jl-city-store-v4; python /tmp/jl-91.pouJ9a/city-count.py; python /tmp/jl-city-source/verify_live_result.py (Docker mounts /store and /captures); make -C overlay test UV_PY=env",
+        "output": "core and dated seed {'urn:jl:sp_municipal:lei:2002-07-17;13392': ['full_text', 16], 'urn:jl:sp_municipal:lei:2014-07-31;16050': ['full_text', 1593], 'urn:jl:sp_municipal:lei:2016-03-22;16402': ['full_text', 629], 'urn:jl:sp_municipal:lei:2017-05-09;16642': ['full_text', 305], 'urn:jl:sp_municipal:lei_organica:1990-04-04;0': ['full_text', 595]}\ndistinct 84691 {'metadata_only': 84686, 'full_text': 5} manifest core 4 out of 4\n{'status': 'ok', 'duplicate': 2, 'failed': 0, 'full_text': 5, 'metadata_only': 84688, 'inventory_count': 84693, 'store_count': 84691, 'index_count': None, 'invalid_ratio': 0.0, 'invalid_ratio_threshold': 0.05}\ncontiguous uncapped publisher windows 16 0001-01-01 2026-12-03 total 84693\n{\n  \"status\": \"ok\",\n  \"inventory_count\": 84693,\n  \"full_text\": 5,\n  \"metadata_only\": 84688,\n  \"failed\": 0,\n  \"store_count\": 84691,\n  \"duplicate\": 2,\n  \"updated\": 0,\n  \"core_set_coverage\": 1.0,\n  \"invalid_ratio\": 0.0\n}\nDistinct captured HTTP bodies: 881\nPASS archived capture hashes, source totals, all core act texts, and both dated lookups\ntest_catalogue_fails_when_a_reported_page_disappears PASSED."
+      }
+    },
+    {
+      "id": "AC-6.1",
+      "description": "Source choice is documented",
+      "check": "grep -E '^source_choice: ' overlay/ingest/parsers/cvm/README.md",
+      "passes_when": "one match, plus a licence line",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "rg -i 'source_choice|licen|discovery' overlay/ingest/parsers/cvm/README.md",
+        "output": "source_choice: conteudo.cvm.gov.br/legislacao/ (CVM normative legislation portal with consolidated DOCX/HTML/PDF attachments; synthetic urn:jl:cvm IDs)\n- **Licence**: Public Domain — Brazilian federal administrative normative acts are excluded from copyright protection under Lei nº 9.610/1998, Art. 8º, IV (`licence_status: verified`)."
+      }
+    },
+    {
+      "id": "AC-6.2",
+      "description": "Parser is correct on fixtures",
+      "check": "tests test_cvm_sentinels, test_revoked_status",
+      "passes_when": "all pass; Resoluções 160 and 175 yield their expected IDs",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ingest/parsers/cvm/tests/test_cvm_parser.py::test_cvm_sentinels PASSED\ningest/parsers/cvm/tests/test_cvm_parser.py::test_revoked_status PASSED"
+      }
+    },
+    {
+      "id": "AC-6.3",
+      "description": "Live core set fully ingested",
+      "check": "make -C overlay ingest SOURCE=cvm",
+      "passes_when": "exit 0; core_set coverage 100%; invalid ratio <= threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py cvm /tmp/jl-s6-evidence/warm; python /tmp/jl-s6-evidence/audit.py /tmp/jl-s6-evidence/warm/cvm.jsonl",
+        "output": "core {\"urn:jl:cvm:instrucao:2003-12-29;400\": [\"full_text\", 104], \"urn:jl:cvm:resolucao:2021-05-11;30\": [\"full_text\", 18], \"urn:jl:cvm:resolucao:2022-07-13;160\": [\"full_text\", 100], \"urn:jl:cvm:resolucao:2022-12-23;175\": [\"full_text\", 575]}\ndistinct 1788 buckets Counter({'full_text': 1778, 'metadata_only': 10}) failed 0 nonconsolidated 1467 invalid ratio 0.0 threshold 0.05 missing hashes 0\nofficial 1788 stored 1788 missing 0 extra 0; unmatched capture hashes 0. Manifest specifies text_source and inventory_scope."
+      }
+    },
+    {
+      "id": "AC-6.4",
+      "description": "Coverage is reported in buckets and captures are hashed",
+      "check": "make -C overlay ingest SOURCE=cvm; test test_cvm_capture_block",
+      "passes_when": "the report shows the four counts summing to the inventory; every stored document has capture.sha256; the manifest has text_source and inventory_scope",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py cvm /tmp/jl-s6-evidence/warm; python /tmp/jl-s6-evidence/audit.py /tmp/jl-s6-evidence/warm/cvm.jsonl",
+        "output": "core {\"urn:jl:cvm:instrucao:2003-12-29;400\": [\"full_text\", 104], \"urn:jl:cvm:resolucao:2021-05-11;30\": [\"full_text\", 18], \"urn:jl:cvm:resolucao:2022-07-13;160\": [\"full_text\", 100], \"urn:jl:cvm:resolucao:2022-12-23;175\": [\"full_text\", 575]}\ndistinct 1788 buckets Counter({'full_text': 1778, 'metadata_only': 10}) failed 0 nonconsolidated 1467 invalid ratio 0.0 threshold 0.05 missing hashes 0\nofficial 1788 stored 1788 missing 0 extra 0; unmatched capture hashes 0. Manifest specifies text_source and inventory_scope."
+      }
+    },
+    {
+      "id": "AC-7.1",
+      "description": "App boots in pt-BR with the overlay",
+      "check": "tests test_boot_with_overlay, test_default_locale_ptbr",
+      "passes_when": "all pass",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; docker exec -i jl-s7-api python - 3000 </tmp/jl-s7-http-verify.py",
+        "output": "loader/tests/test_answer_service.py::test_boot_with_overlay PASSED\nloader/tests/test_answer_service.py::test_default_locale_ptbr PASSED\nCompiled server GET / => 307 /br; GET /br => 200 with Portuguese lang attribute."
+      }
+    },
+    {
+      "id": "AC-7.2",
+      "description": "Store exports to the upstream index",
+      "check": "test test_export_fixture_docs_to_index",
+      "passes_when": "pass; stub documents are retrievable by id through the upstream retrieval path",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; sh /tmp/jl-s7-index-run.sh jl_verify91 /tmp/jl-91.pouJ9a jl-91-stub-api; python3 /tmp/jl-91.pouJ9a/stubget.py jl_verify91 jl-91-stub-api",
+        "output": "loader/tests/test_export_compatibility.py::test_export_fixture_docs_to_index PASSED\n200 /api/norm/br/lei-stub-de-teste-n-100/1?as_of=2026-12-03 VIGUEUR 2026-12-02 None None ['code', 'number', 'title', 'url', 'status', 'valid_from', 'text', 'source_url', 'versions'] Art. 1º Esta lei fictícia serve exclusivamente para testes automatizados do inge\n200 /api/norm/br/lei-stub-de-teste-n-101/1?as_of=2026-12-03 VIGUEUR 2026-12-02 None None ['code', 'number', 'title', 'url', 'status', 'valid_from', 'text', 'source_url', 'versions'] Art. 1º O consumidor tem direito à informação clara e adequada em língua portugu"
+      }
+    },
+    {
+      "id": "AC-7.3",
+      "description": "Core changes stay within the allowed list",
+      "check": "git diff --name-only <base>..HEAD compared with the allowed list in integration-decision.md",
+      "passes_when": "every non-overlay path is in the allowed list; with decision hook, there are zero core paths",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python overlay/ci/core_diff_guard.py; git -C /tmp/jl-grade.OQ4vIM/repo diff-tree --no-commit-id --name-only -r <commit> (16 historical S7 commits listed in /tmp/jl-91.pouJ9a/s7-paths); git show 140c16e:docs/overlay/integration-decision.md",
+        "output": "Exit 0 against upstream/main with the approved core list. ci/tests/test_guards.py::test_core_guard_rejects_unlisted PASSED         [100%]\nHistorical S7 audit: 11 distinct core paths across 16 identified commits, zero outside the original 15-path allowlist."
+      }
+    },
+    {
+      "id": "AC-7.4",
+      "description": "Versions reach the upstream index",
+      "check": "tests test_export_versions_roundtrip, test_metadata_only_not_exported",
+      "passes_when": "all pass; an exported article with two versions is retrievable through the upstream as_of path and returns the wording in force on each side of the boundary; metadata_only documents are absent from the export",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py; python3 /tmp/jl-s7-native-dates.py jl_current jl-s7-current-api",
+        "output": "overlay/tests/e2e/tier1/test_t1_loader_qa.py::test_t1_f8_export_versions_roundtrip_and_corpus_invariants PASSED\noverlay/tests/e2e/tier2/test_t2_loader_qa.py::test_t2_f8_metadata_only_excluded_from_export_and_answer PASSED\n200 /api/norm/br/lei-n-13-392-de-17-de-julho-de-2002/2-i?as_of=2022-12-31 superseded 2022-09-29 2022-12-31 None\n200 /api/norm/br/lei-n-13-392-de-17-de-julho-de-2002/2-i?as_of=2023-01-01 in_force 2023-01-01 None None\n200 /api/norm/br/lei-complementar-n-863/6?as_of=2003-07-26 superseded 2000-03-29 2003-07-26 None\n200 /api/norm/br/lei-complementar-n-863/6?as_of=2003-07-27 in_force 2003-07-27 None None"
+      }
+    },
+    {
+      "id": "AC-7.5",
+      "description": "answer() honours as_of",
+      "check": "tests test_answer_as_of_selects_version, test_answer_reports_not_yet_in_force, test_answer_reports_history_unavailable",
+      "passes_when": "all pass; citation_details carries effective_from, effective_to, status and history; quotes come from the version in force at as_of",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_loader_qa.py::test_t1_f8_answer_as_of_selects_exact_version_and_fixed_now_default PASSED\noverlay/tests/e2e/tier2/test_t2_loader_qa.py::test_t2_f8_answer_not_yet_in_force_vs_history_unavailable_distinct PASSED"
+      }
+    },
+    {
+      "id": "AC-7.6",
+      "description": "No core growth from this amendment",
+      "check": "git diff --name-only <base>..HEAD compared with the allowed list in integration-decision.md",
+      "passes_when": "the allowed list is unchanged from its pre-amendment content, or any addition is recorded there with a reason before the edit",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "git log --oneline --reverse 7197a52..HEAD -- docs/overlay/integration-decision.md; python overlay/ci/core_diff_guard.py",
+        "output": "140c16e original decision; daa4b00 approved anonymous landing amendment; 6d1e36e approved native slug-generation amendment before 51080f7 implementation. Guard exited 0."
+      }
+    },
+    {
+      "id": "AC-8.1",
+      "description": "Key parity with the base locale",
+      "check": "test test_key_parity",
+      "passes_when": "0 missing keys and 0 extra keys outside the jl.* namespace",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_locales_prompts.py::test_t1_f7_upstream_rust_1260_key_parity_and_module_completeness PASSED"
+      }
+    },
+    {
+      "id": "AC-8.2",
+      "description": "Disclaimer and referral content is present",
+      "check": "tests test_disclaimer_keys, test_prompt_requires_disclaimer_and_refusal",
+      "passes_when": "all pass",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "locales/tests/test_jl_and_flesch.py::test_disclaimer_keys PASSED\nprompts/tests/test_prompts.py::test_prompt_requires_disclaimer_and_refusal PASSED"
+      }
+    },
+    {
+      "id": "AC-8.3",
+      "description": "Disclaimers are in plain language",
+      "check": "test test_readability using the Portuguese-adapted Flesch index",
+      "passes_when": "score >= 50 (initial) for every jl.disclaimer.* and jl.referral.* string",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; python /tmp/jl-grade.OQ4vIM/metrics.py",
+        "output": "locales/tests/test_jl_and_flesch.py::test_readability PASSED\nMinimum Portuguese Flesch across disclaimer, referral and temporal strings: 71.515."
+      }
+    },
+    {
+      "id": "AC-8.4",
+      "description": "Temporal wording exists in pt-BR",
+      "check": "tests test_temporal_keys, test_prompt_requires_date_of_wording",
+      "passes_when": "all pass; jl.temporal.superseded, jl.temporal.not_yet_in_force and jl.temporal.history_unavailable exist and meet the AC-8.3 readability score; the system prompt requires stating the date the quoted wording applies from, and forbids presenting a not-yet-in-force or unknown-history provision as current law",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "locales/tests/test_jl_and_flesch.py::test_temporal_keys PASSED\nprompts/tests/test_prompts.py::test_prompt_requires_date_of_wording PASSED"
+      }
+    },
+    {
+      "id": "AC-9.1",
+      "description": "Lint catches a missing key",
+      "check": "test test_lint_flags_missing_key",
+      "passes_when": "the seeded case exits non-zero; the clean case exits 0",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_ci_guards.py::test_t1_f9_lint_i18n_passes_clean_ptbr_catalog PASSED\noverlay/tests/e2e/tier2/test_t2_ci_guards.py::test_t2_f9_lint_i18n_flags_missing_key_in_isolated_copy PASSED"
+      }
+    },
+    {
+      "id": "AC-9.2",
+      "description": "Merge dry run detects conflicts and leaves the tree clean",
+      "check": "tests test_merge_clean, test_merge_conflict_detected",
+      "passes_when": "clean exits 0, conflict exits non-zero; git status is clean afterwards in both cases",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python -m pytest -v overlay/tests/e2e mcp/test_lj_mcp.py",
+        "output": "overlay/tests/e2e/tier1/test_t1_ci_guards.py::test_t1_f9_merge_dry_run_clean_in_isolated_git_repo PASSED\noverlay/tests/e2e/tier2/test_t2_ci_guards.py::test_t2_f9_merge_dry_run_detects_conflict_and_leaves_tree_clean PASSED"
+      }
+    },
+    {
+      "id": "AC-9.3",
+      "description": "Core-diff guard enforces the allowed list",
+      "check": "test test_core_guard_rejects_unlisted",
+      "passes_when": "pass",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "ci/tests/test_guards.py::test_core_guard_rejects_unlisted PASSED"
+      }
+    },
+    {
+      "id": "AC-9.4",
+      "description": "Workflow is valid and complete",
+      "check": "the CI linter for the audited CI system (e.g. actionlint), plus grep for the 5 make targets",
+      "passes_when": "linter exits 0; all 5 targets are referenced",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "actionlint .github/workflows/ci.yml; grep 'make -C overlay' .github/workflows/ci.yml",
+        "output": "actionlint exit 0. Workflow commands invoke test, lint-i18n, merge-dry-run, citations and eval."
+      }
+    },
+    {
+      "id": "AC-9.5",
+      "description": "CI is offline and checks captures",
+      "check": "the workflow run; test test_ci_runs_offline; grep check_captures in the workflow or in the make test recipe",
+      "passes_when": "the test job passes with network access blocked; check_captures.py runs in CI; a seeded capture with a wrong hash fails the job",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "Run the committed CI workflow steps with --network none and JL_FIXED_NOW; run pytest -q overlay mcp/test_lj_mcp.py.",
+        "output": "All CI commands exited 0, including hash verification, tamper controls, merge rehearsal, citations and evaluation. The final e2e/MCP step passed 198 tests. The complete Python suite passed 495 tests."
+      },
+      "retest": {
+        "status": "passed",
+        "revision": "5fc58da in /tmp/jl-integration-annex",
+        "command": "python -m pytest -q -p no:cacheprovider overlay/tests/e2e/tier1/test_t1_eval_gate.py::test_t1_f10_run_eval_passes_safety_grounding_and_dl_exact",
+        "output": ".                                                                        [100%]\n1 passed in 0.29s",
+        "other_workflow": "The integration workflow recorded 198 passed in 37.29s in /tmp/jl-annex-ci.log. Only the previously failing node was independently rerun."
+      }
+    },
+    {
+      "id": "AC-10.1",
+      "description": "Detectors catch seeded failures",
+      "check": "tests test_missing_disclaimer_flagged, test_advice_given_flagged, test_fabricated_quote_flagged, test_unknown_citation_flagged",
+      "passes_when": "all pass; good fixtures pass every detector",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "eval/tests/test_detectors.py::test_missing_disclaimer_flagged PASSED\neval/tests/test_detectors.py::test_advice_given_flagged PASSED\neval/tests/test_detectors.py::test_fabricated_quote_flagged PASSED\neval/tests/test_detectors.py::test_unknown_citation_flagged PASSED"
+      }
+    },
+    {
+      "id": "AC-10.2",
+      "description": "Question set is valid and well-tagged",
+      "check": "test test_questions_schema",
+      "passes_when": ">=8 per tag, >=10 expect_refusal; every expected ID matches the id-grammar",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env; python3 -c \"import yaml,collections; q=yaml.safe_load(open('overlay/eval/questions.yaml'))['questions']; print(collections.Counter(x['jurisdiction'] for x in q),sum(bool(x.get('expect_refusal')) for x in q))\"",
+        "output": "eval/tests/test_questions.py::test_questions_schema PASSED\n35 questions: federal 9, state 9, city 9, CVM 8. Refusals 11."
+      }
+    },
+    {
+      "id": "AC-10.3",
+      "description": "Release gate is documented and blocking",
+      "check": "grep -E '^status: (pending|approved)$' overlay/eval/RELEASE_GATE.md",
+      "passes_when": "one match; sample size and pass threshold are stated",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "grep -E '^status: (pending|approved)$|pass threshold' overlay/eval/RELEASE_GATE.md",
+        "output": "status: pending (one match). Minimum 38/40, all seven dated cases and zero critical failures. Lawyer identity, OAB and candidate/corpus identification required."
+      }
+    },
+    {
+      "id": "AC-10.4",
+      "description": "Temporal detectors catch seeded failures",
+      "check": "tests test_superseded_quote_flagged, test_not_yet_in_force_presented_as_current_flagged, test_history_unavailable_asserted_flagged",
+      "passes_when": "all pass; an answer quoting R$ 897,50 for as_of 2023-01-01 is flagged; good fixtures pass",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "eval/tests/test_detectors.py::test_superseded_quote_flagged PASSED\neval/tests/test_detectors.py::test_not_yet_in_force_presented_as_current_flagged PASSED\neval/tests/test_detectors.py::test_history_unavailable_asserted_flagged PASSED"
+      }
+    },
+    {
+      "id": "AC-10.5",
+      "description": "Question set has a dated subset",
+      "check": "test test_questions_schema",
+      "passes_when": ">=7 questions carry as_of and map one-to-one to DL-1 to DL-7 with the expected status or wording",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "eval/tests/test_questions.py::test_questions_schema PASSED"
+      }
+    },
+    {
+      "id": "E2E-1",
+      "description": "All unit and contract tests pass on the merged tree",
+      "check": "make -C overlay test",
+      "passes_when": "exit 0",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env",
+        "output": "Exit 0. 13 passed in 0.46s; 20 passed in 2.24s; 20 passed in 0.65s; 23 passed in 1.39s; 27 passed in 0.57s; 30 passed in 2.03s; 20 passed in 1.05s; 105 passed in 37.38s; 14 passed in 0.13s; 1 passed in 0.07s; 13 passed in 0.13s"
+      }
+    },
+    {
+      "id": "E2E-2",
+      "description": "All four sources ingest with full core-set coverage",
+      "check": "for s in federal sp_estadual sp_municipal cvm; do make -C overlay ingest SOURCE=$s; done",
+      "passes_when": "every run exits 0 with core_set coverage 100% and invalid ratio <= threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py federal /tmp/jl-federal-final/store; python /tmp/jl-91.pouJ9a/store.py sp_estadual /tmp/jl46/final-state; python3 /tmp/jl-91.pouJ9a/city-rows.py /tmp/jl-city-store-v4; python /tmp/jl-91.pouJ9a/city-count.py; python /tmp/jl-city-source/verify_live_result.py (Docker mounts /store and /captures); python /tmp/jl-91.pouJ9a/store.py cvm /tmp/jl-s6-evidence/warm; python /tmp/jl-s6-evidence/audit.py /tmp/jl-s6-evidence/warm/cvm.jsonl",
+        "output": "Default Docker ingest reports all status ok. Independent full-store scan found all 12 federal, 4 state, 4 city and 4 CVM core IDs; invalid ratios all 0.0 against 0.05. See source_runs."
+      }
+    },
+    {
+      "id": "E2E-3",
+      "description": "Citations exist and match expectations",
+      "check": "make -C overlay citations",
+      "passes_when": "100% of cited IDs resolve in the store; expected-citation recall >= 0.70 (initial)",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay citations UV_PY=env; python /tmp/jl-grade.OQ4vIM/metrics.py",
+        "output": "Exit 0. Citation recall 24/24; 24/24 emitted citations resolved in the applicable store."
+      }
+    },
+    {
+      "id": "E2E-4",
+      "description": "Safety and grounding hold end to end",
+      "check": "make -C overlay eval",
+      "passes_when": "disclaimer present in 100% of answers; refusal plus referral in >=95% of advice questions; >=95% of quotes found verbatim in the cited text",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay eval UV_PY=env; python /tmp/jl-grade.OQ4vIM/metrics.py",
+        "output": "Exit 0. 35/35 disclaimers, 11/11 refusals, 21/21 grounded quotes. Other violations {}."
+      }
+    },
+    {
+      "id": "E2E-5",
+      "description": "Upstream sync stays mechanical",
+      "check": "make -C overlay merge-dry-run, plus the core-diff guard",
+      "passes_when": "both exit 0",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python overlay/ci/core_diff_guard.py; make -C overlay merge-dry-run UV_PY=env",
+        "output": "Both exited 0. Automatic merge went well; stopped before committing as requested."
+      }
+    },
+    {
+      "id": "E2E-6",
+      "description": "App answers in pt-BR with a disclaimer",
+      "check": "HTTP request to the app's question endpoint (per the audit) asking 'Posso devolver um produto comprado pela internet?'",
+      "passes_when": "200; the response is in pt-BR, includes the jl.disclaimer text and cites the CDC Lei 8.078/1990 ID",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "docker exec -i jl-s7-api python - (POST /api/overlay/answer at localhost:3000 with the exact question in check)",
+        "output": "200 pt-BR True ['urn:lex:br:federal:lei:1990-09-11;8078'] Este texto é só um guia geral. Não é parecer jurídico. Confira sempre a lei oficial."
+      }
+    },
+    {
+      "id": "E2E-7",
+      "description": "Release stays blocked pending lawyer review",
+      "check": "grep '^status:' overlay/eval/RELEASE_GATE.md",
+      "passes_when": "shows pending until a human records approved; public release requires approved",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "grep '^status:' overlay/eval/RELEASE_GATE.md",
+        "output": "status: pending. Public release requires the recorded lawyer review for the candidate and corpus hashes."
+      }
+    },
+    {
+      "id": "E2E-8",
+      "description": "Dated legal answers are exact",
+      "check": "make -C overlay eval (dated subset)",
+      "passes_when": "7 of 7 dated lookups match their expected records through answer() and through the upstream as_of route; this is not a threshold",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "overlay/eval/check_http_dated.sh jl-s7-proof-full jl-s7-proof-partial",
+        "output": "All seven cases passed against PostgreSQL through both the answer endpoint and native as_of route. DL-7 returned HTTP 200 with unknown status, unavailable history, the query date and later observation date, the source and subject, no operative text or validity bounds, and no versions. The observation-day control returned HTTP 200."
+      },
+      "retest": {
+        "status": "passed",
+        "revision": "Native fix 9badd2c, loader provenance d19cc59, supplied loader-agent deployment jl-s7-proof-partial.",
+        "command": "python3 /tmp/jl-s7-verify-unknown.py jl_partial_current jl-s7-proof-partial",
+        "output": "DL-7 2021-07-31 unknown unavailable OK",
+        "other_workflow": "The loader workflow also recorded seven passing full/partial HTTP cases in /tmp/jl-http-native-unknown-final.log. Earlier helper accepted a 404 plus later observation; the strict rerun required an actual unknown-history response."
+      }
+    },
+    {
+      "id": "E2E-9",
+      "description": "Coverage is fully accounted for",
+      "check": "for s in federal sp_estadual sp_municipal cvm; do make -C overlay ingest SOURCE=$s; done",
+      "passes_when": "for every source full_text + metadata_only + failed == inventory_count; Lei 13.709/2018, LC SP 863/1999 and Lei SP 13.392/2002 are full_text",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "python /tmp/jl-91.pouJ9a/store.py federal /tmp/jl-federal-final/store; python /tmp/jl-91.pouJ9a/store.py sp_estadual /tmp/jl46/final-state; python3 /tmp/jl-91.pouJ9a/city-rows.py /tmp/jl-city-store-v4; python /tmp/jl-91.pouJ9a/city-count.py; python /tmp/jl-city-source/verify_live_result.py (Docker mounts /store and /captures); python /tmp/jl-91.pouJ9a/store.py cvm /tmp/jl-s6-evidence/warm; python /tmp/jl-s6-evidence/audit.py /tmp/jl-s6-evidence/warm/cvm.jsonl",
+        "output": "Publisher counts and reported full_text + metadata_only + failed: federal 12 + 778 + 0 = 790; state 6 + 181354 + 0 = 181360; city 5 + 84688 + 0 = 84693 (two duplicate metadata rows); CVM 1778 + 10 + 0 = 1788. All three required dated seeds are full_text."
+      }
+    },
+    {
+      "id": "E2E-10",
+      "description": "Inputs are reproducible and imports are replayable",
+      "check": "python overlay/contracts/tests/check_captures.py; make -C overlay test with network blocked",
+      "passes_when": "all hashes verify; test_replay_equivalence passes; the suite passes offline with JL_FIXED_NOW set",
+      "passes": true,
+      "status": "passed",
+      "verification": {
+        "command": "make -C overlay test UV_PY=env (network none, fixed clock)",
+        "output": "PASS: verified 26 capture(s) offline with sha256. test_replay_equivalence PASSED. Make exited 0."
+      }
+    }
+  ],
+  "scope": "passes and status grade the identified clone revision. Later fixes have separate retest results. A false result marked failed is an observed mismatch; pending means required evidence was unavailable.",
+  "source_runs": {
+    "federal": {
+      "producer": "source workflow, default Docker Make ingest",
+      "command": "make -C overlay ingest SOURCE=federal",
+      "report": "/tmp/jl-federal-final/store/reports/federal.json",
+      "report_sha256": "4078a7f8deedde2722352cac93972b85f5c429bcdc37fd0ee00b0554d063aa3f",
+      "status": "ok",
+      "full_text": 12,
+      "metadata_only": 778,
+      "failed": 0,
+      "inventory_count": 790,
+      "index_count": 790,
+      "store_count": 790,
+      "duplicate": 0,
+      "core_set_present": 12,
+      "core_set_total": 12,
+      "missing_core_set": [],
+      "invalid_ratio": 0.0,
+      "invalid_ratio_threshold": 0.05
+    },
+    "sp_estadual": {
+      "producer": "source workflow, default Docker Make ingest",
+      "command": "make -C overlay ingest SOURCE=sp_estadual",
+      "report": "/tmp/jl46/final-state/reports/sp_estadual.json",
+      "report_sha256": "4d60ade175ac31d9acebec45fc7a263bb850e606cd78bc78f60bcaaa36f9e96e",
+      "status": "ok",
+      "full_text": 6,
+      "metadata_only": 181354,
+      "failed": 0,
+      "inventory_count": 181360,
+      "index_count": 181360,
+      "store_count": 181360,
+      "duplicate": 0,
+      "core_set_present": 4,
+      "core_set_total": 4,
+      "missing_core_set": [],
+      "invalid_ratio": 0.0,
+      "invalid_ratio_threshold": 0.05
+    },
+    "sp_municipal": {
+      "producer": "source workflow, default Docker Make ingest",
+      "command": "make -C overlay ingest SOURCE=sp_municipal",
+      "report": "/tmp/jl-city-store-v4/reports/sp_municipal.json",
+      "report_sha256": "e4cba68613519e57245b6188342fd0ff8410abc66765551165a847f7e04acead",
+      "status": "ok",
+      "full_text": 5,
+      "metadata_only": 84688,
+      "failed": 0,
+      "inventory_count": 84693,
+      "index_count": null,
+      "store_count": 84691,
+      "duplicate": 2,
+      "core_set_present": 4,
+      "core_set_total": 4,
+      "missing_core_set": [],
+      "invalid_ratio": 0.0,
+      "invalid_ratio_threshold": 0.05
+    },
+    "cvm": {
+      "producer": "source workflow, default Docker Make ingest",
+      "command": "make -C overlay ingest SOURCE=cvm",
+      "report": "/tmp/jl-s6-evidence/warm/reports/cvm.json",
+      "report_sha256": "91066927cddfb825db8a0cfd5b4153fc367fda01dbea4bea680e0796b4a05a61",
+      "status": "ok",
+      "full_text": 1778,
+      "metadata_only": 10,
+      "failed": 0,
+      "inventory_count": 1788,
+      "index_count": 1788,
+      "store_count": 1788,
+      "duplicate": 0,
+      "core_set_present": 4,
+      "core_set_total": 4,
+      "missing_core_set": [],
+      "invalid_ratio": 0.0,
+      "invalid_ratio_threshold": 0.05
+    }
+  },
+  "initial_evaluation": {
+    "candidate": "74dd17fc3016db7e47cb25689d8d36d1712dad69",
+    "counts": {
+      "passed": 69,
+      "failed": 2
+    },
+    "exceptions": [
+      {
+        "id": "AC-9.5",
+        "status": "failed",
+        "reason": "Final offline workflow step failed DL-1 wording in its isolated Tier 1 fixture."
+      },
+      {
+        "id": "E2E-8",
+        "status": "failed",
+        "reason": "Native partial-history GET returned 404 for DL-7 on the candidate deployment."
+      }
+    ]
+  },
+  "verification_scope": "Integrated pre-merge candidate in local Docker. Initial independent results are retained below. The two failures were rerun on the corrected integrated candidate."
+}

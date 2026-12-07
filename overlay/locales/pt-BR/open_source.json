@@ -1,0 +1,43 @@
+{
+  "title": "Componentes de código aberto - Justiça Livre",
+  "heading": "Componentes de código aberto",
+  "intro": [
+    {
+      "type": "Text",
+      "text": "O "
+    },
+    {
+      "type": "Link",
+      "label": "código do Justiça Livre",
+      "href": "https://github.com/librejustice/librejustice"
+    },
+    {
+      "type": "Text",
+      "text": " é publicado sob licença Apache 2.0. Ele utiliza os componentes de terceiros abaixo, bibliotecas, fontes e modelos de leitura de documentos, que mantêm suas respectivas licenças."
+    }
+  ],
+  "component": "Componente",
+  "version": "Versão",
+  "licence": "Licença",
+  "notes": "Observações",
+  "ocr_weights": "As duas redes PP-OCRv5 são fornecidas com seus pesos convertidos para float16 e suas dimensões simbólicas renomeadas. O PyLaia RIMES é exportado do PyTorch para ONNX, com pesos em int8.",
+  "word_lists": "As listas FrequencyWords, de Hermit Dave, são construídas a partir do corpus OpenSubtitles 2018 do OPUS. São fornecidas sem modificações.",
+  "font_sources": "Os códigos-fonte das fontes sob copyleft são fornecidos com elas. ",
+  "liberation_sources": "Para Liberation Sans Narrow, ",
+  "tahoma_sources": "Para a Tahoma do Wine, ",
+  "opensymbol_sources": "Para OpenSymbol, ",
+  "and": " e ",
+  "named": {
+    "kind": "match",
+    "params": ["french"],
+    "returns_option": true,
+    "arms": {
+      "GPL-2.0 avec exception de police": "GPL-2.0 com exceção de fonte",
+      "Liberation Sans, Serif et Mono": "Liberation Sans, Serif e Mono",
+      "Noto Sans et Noto Serif": "Noto Sans e Noto Serif",
+      "Tahoma de Wine": "Tahoma do Wine",
+      "licence avec exception de police": "licença com exceção de fonte"
+    },
+    "default": null
+  }
+}

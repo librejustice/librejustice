@@ -1248,6 +1248,9 @@ struct LangQuery {
 }
 
 fn checked_lang(v: &str) -> Result<&str> {
+    if matches!(v, "pt-BR" | "pt_BR") {
+        return Ok("pt");
+    }
     if v.len() == 2 && v.bytes().all(|b| b.is_ascii_lowercase()) {
         Ok(v)
     } else {
@@ -1816,6 +1819,10 @@ fn publique(state: AppState) -> Router<AppState> {
             crate::api_keys::garde,
         ))
         .route("/texte/{*rest}", get(texte_moved))
+        .route(
+            "/overlay/answer",
+            post(crate::overlay_qa::answer).layer(axum::extract::DefaultBodyLimit::max(32768)),
+        )
 }
 
 /// One `Auth` token per network, before any session exists.
@@ -1970,7 +1977,12 @@ async fn place_corpus(
     State(state): State<AppState>,
     Query(q): Query<LegiDateQuery>,
 ) -> Result<Response> {
-    let body = legi::place_corpus(&state, q.place.as_deref(), None).await?;
+    let body = legi::place_corpus(
+        &state,
+        q.place.as_deref().or(lj_dtos::OVERLAY_READER_PLACE),
+        None,
+    )
+    .await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -1981,7 +1993,12 @@ async fn place_corpus_at_date(
     Query(q): Query<LegiDateQuery>,
 ) -> Result<Response> {
     let date = parse_legi_date(&date)?;
-    let body = legi::place_corpus(&state, q.place.as_deref(), Some(date)).await?;
+    let body = legi::place_corpus(
+        &state,
+        q.place.as_deref().or(lj_dtos::OVERLAY_READER_PLACE),
+        Some(date),
+    )
+    .await?;
     Ok(with_cache(CACHE_DECISION, body))
 }
 
@@ -2141,6 +2158,45 @@ async fn legi_article_public(
                 &article.url,
             );
             Ok(with_cache(CACHE_DECISION, article))
+        }
+        Err(err @ ApiError::NoVersionAtDate(_)) if url_juris(&juris) == Some("BR") => {
+            let Some(day) = q.as_of.as_deref() else {
+                return Err(err);
+            };
+            let current = article_public(&state, &code, Some("BR"), &num, None).await?;
+            let Some(observed) = current.valid_from.as_deref() else {
+                return Err(err);
+            };
+            // The overlay importer explicitly marks snapshot-only articles. A gap in
+            // an ordinary versioned article must retain its upstream semantics.
+            let marker = format!("Redação observada na fonte em {observed}. ");
+            if day >= observed
+                || current.versions.len() != 1
+                || !current
+                    .note
+                    .as_deref()
+                    .is_some_and(|note| note.starts_with(&marker))
+            {
+                return Err(err);
+            }
+            api_read(
+                &state,
+                user_id.as_deref(),
+                &headers,
+                &uri,
+                lj_dtos::ReadKind::Article,
+                &current.url,
+            );
+            Ok(with_cache(
+                CACHE_DECISION,
+                serde_json::json!({
+                    "code": current.code, "number": current.number, "title": current.title,
+                    "url": current.url, "source_url": current.source_url, "note": current.note,
+                    "as_of": day, "observed_on": observed, "history": "unavailable",
+                    "status": "unknown", "text": null, "valid_from": null, "valid_to": null,
+                    "versions": [],
+                }),
+            ))
         }
         Err(ApiError::NotFound) => {
             let read = (user_id.as_deref(), &headers, &uri);
@@ -2650,9 +2706,14 @@ fn textes_args(p: &ArticleSearchQuery, raw: Option<&str>) -> Result<TextesArgs> 
             "valid_from must not be after as_of, which defaults to today",
         )));
     }
+    let mut places = repeated("place");
+    let jurisdictions = repeated("jurisdiction");
+    if places.is_empty() && jurisdictions.is_empty() && p.code.is_none() {
+        places.extend(lj_dtos::OVERLAY_READER_PLACE.map(str::to_owned));
+    }
     Ok(TextesArgs {
-        places: repeated("place"),
-        jurisdictions: repeated("jurisdiction")
+        places,
+        jurisdictions: jurisdictions
             .into_iter()
             .map(lj_norm::jurisdictions::union_as_eu)
             .collect(),
@@ -2928,10 +2989,9 @@ async fn corpus_stats(State(state): State<AppState>) -> Result<Response> {
 
 async fn reader_jurisdictions(State(state): State<AppState>) -> Result<Response> {
     let refs = crate::referential::referential(&state).await?;
-    Ok(with_cache(
-        CACHE_DECISION,
-        crate::jurisdictions::known(&refs),
-    ))
+    let mut known = crate::jurisdictions::known(&refs);
+    lj_dtos::include_overlay_jurisdiction(&mut known);
+    Ok(with_cache(CACHE_DECISION, known))
 }
 
 async fn open_source_list() -> Response {

@@ -1,0 +1,9 @@
+ARG PACKAGED_IMAGE
+FROM ${PACKAGED_IMAGE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3-psycopg postgresql-client && rm -rf /var/lib/apt/lists/*
+# The upstream image already includes the original supercronic schedule.
+COPY overlay/native/crontab /tmp/br-crontab
+RUN cat /tmp/br-crontab >> /etc/librejustice/crontab && rm /tmp/br-crontab
+COPY overlay/ingest/judiciary /app/overlay/ingest/judiciary
+COPY overlay/native /app/overlay/native
